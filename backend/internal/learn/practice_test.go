@@ -49,11 +49,16 @@ func TestOutcome(t *testing.T) {
 
 func TestAppSaid(t *testing.T) {
 	a := AppSaidFrom(true, "BUY", "weak", 0.56, 0.54)
-	if a.Lean != "up" || a.Tested || a.Text != "◐ weak evidence · buy call · 56% chance higher in a month (usually 54%)." {
+	if a.Lean != "up" || a.Tested || a.Text != "◐ weak evidence · up call · 56% chance higher in a month (usually 54%)." {
 		t.Fatalf("got %+v", a)
 	}
 	if b := AppSaidFrom(true, "BUY", "validated", 0.6, 0.54); !b.Tested {
 		t.Fatal("a validated buy should count as tested")
+	}
+	// A round stored with the old wording is reworded when read.
+	old := store.PracticeRound{Body: []byte(`{}`), App: []byte(`{"available":true,"text":"✓ tested edge · sell call · 40% chance higher in a month (usually 54%).","lean":"down","status":"validated","pUp":0.4,"baseRate":0.54}`)}
+	if _, app := decode(old); app.Text != "✓ tested edge · down call · 40% chance higher in a month (usually 54%)." {
+		t.Fatalf("old wording shown: %q", app.Text)
 	}
 	if d := AppSaidFrom(true, "HOLD", "weak", 0.4958, 0.54); d.Lean != "" {
 		t.Fatalf("49.58%% shows as 50%%, so it isn't a lean: %+v", d)

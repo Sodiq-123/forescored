@@ -24,6 +24,8 @@ const ResearchHome = lazy(() => import('./pages/Research').then((m) => ({ defaul
 const Welcome = lazy(() => import('./pages/Welcome'))
 const AboutYou = lazy(() => import('./pages/AboutYou'))
 const Admin = lazy(() => import('./pages/Admin'))
+const Landing = lazy(() => import('./public/Landing'))
+const PublicTrackRecord = lazy(() => import('./public/PublicTrackRecord'))
 
 export default function App() {
   const { me, loadError, retry } = useAuth()
@@ -35,18 +37,25 @@ export default function App() {
       </div>
     ) : <Loading label="Loading…" />
   }
-  if (!me) {
-    return (
+  if (!me) return <SignedOut />
+  return <SignedIn />
+}
+
+function SignedOut() {
+  const { pathname } = useLocation()
+  return (
+    <ErrorBoundary page={pathname}><Suspense fallback={<Loading label="Loading…" />}>
       <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/track-record" element={<PublicTrackRecord />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/forgot" element={<Forgot />} />
         <Route path="/reset" element={<Reset />} />
         <Route path="*" element={<ToLogin />} />
       </Routes>
-    )
-  }
-  return <SignedIn />
+    </Suspense></ErrorBoundary>
+  )
 }
 
 /** Signing in again after a session ends returns to the page the person was on. */

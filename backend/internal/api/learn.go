@@ -130,7 +130,7 @@ func handleLearnExport(log *slog.Logger, st *store.Store, lrn *learn.Service) ht
 			serverError(log, w, r, err)
 			return
 		}
-		w.Header().Set("Content-Disposition", `attachment; filename="hindcast-what-it-learned.json"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="forescored-what-it-learned.json"`)
 		respond(log, w, r, http.StatusOK, map[string]any{
 			"exportedAt": time.Now().UTC(), "learned": x["overview"], "events": x["events"], "practice": x["practice"],
 		})

@@ -173,7 +173,7 @@ func handleAccountExport(log *slog.Logger, st *store.Store, jr *journal.Service,
 			serverError(log, w, r, err)
 			return
 		}
-		w.Header().Set("Content-Disposition", `attachment; filename="hindcast-my-data.json"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="forescored-my-data.json"`)
 		respond(log, w, r, http.StatusOK, out)
 	})
 }

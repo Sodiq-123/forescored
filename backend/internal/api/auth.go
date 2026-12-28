@@ -326,8 +326,8 @@ func sendResetEmail(ctx context.Context, cfg Config, st *store.Store, mailer *ma
 	if err != nil {
 		return err
 	}
-	return mailer.Send(u.Email, "Reset your Hindcast password",
-		"Someone (hopefully you) asked to reset the password for your Hindcast account.\n\n"+
+	return mailer.Send(u.Email, "Reset your Forescored password",
+		"Someone (hopefully you) asked to reset the password for your Forescored account.\n\n"+
 			"Choose a new password here (the link works once, for one hour):\n"+link+
 			"\n\nIf you didn't ask, ignore this email: your password stays the same.")
 }

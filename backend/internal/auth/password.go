@@ -53,7 +53,7 @@ var common = map[string]bool{
 	"password12": true, "password123": true, "password1234": true, "1234567890": true, "12345678910": true,
 	"qwertyuiop": true, "qwerty12345": true, "iloveyou12": true, "letmein123": true, "welcome123": true,
 	"administrator": true, "passw0rd123": true, "abcdefghij": true, "0987654321": true, "1111111111": true,
-	"marketoracle": true, "hindcast": true, "hindcast123": true, "trading123": true, "bitcoin123": true,
+	"marketoracle": true, "hindcast": true, "hindcast123": true, "forescored": true, "forescored123": true, "trading123": true, "bitcoin123": true,
 }
 
 // HashPassword returns a self-describing argon2id hash

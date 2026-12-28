@@ -185,7 +185,7 @@ func briefing(in Input, asOf *time.Time) []Line {
 		}
 		for _, h := range a.Report.Horizons {
 			if h.Available && h.Status == "validated" && (strings.Contains(h.Signal, "BUY") || strings.Contains(h.Signal, "SELL")) {
-				sig = append(sig, fmt.Sprintf("%s: a tested %s signal for %s", display(a), strings.ToLower(h.Signal), horizonPhrase(h.Key)))
+				sig = append(sig, fmt.Sprintf("%s: a tested %s for %s", display(a), leanNoun(h.Signal), horizonPhrase(h.Key)))
 				if strings.Contains(h.Signal, "BUY") {
 					buys++
 				} else {
@@ -194,7 +194,7 @@ func briefing(in Input, asOf *time.Time) []Line {
 			}
 		}
 	}
-	tone := "muted" // also when buy and sell signals are mixed
+	tone := "muted" // also when up and down signals are mixed
 	switch {
 	case buys > 0 && sells == 0:
 		tone = "up"
@@ -494,6 +494,18 @@ func tradeName(in Input, symbol string) string {
 		return symbol[:6] + "…"
 	}
 	return symbol
+}
+
+// leanNoun words a tested BUY or SELL code as a forecast: "strong lean up".
+func leanNoun(signal string) string {
+	n := "lean up"
+	if strings.Contains(signal, "SELL") {
+		n = "lean down"
+	}
+	if strings.HasPrefix(signal, "STRONG ") {
+		n = "strong " + n
+	}
+	return n
 }
 
 func horizonPhrase(k string) string {

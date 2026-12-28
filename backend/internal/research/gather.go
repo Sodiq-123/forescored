@@ -91,7 +91,7 @@ func (s *Service) getJSON(ctx context.Context, u string, v any, header map[strin
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "hindcast-research")
+	req.Header.Set("User-Agent", "forescored-research")
 	for k, val := range header {
 		req.Header.Set(k, val)
 	}

@@ -1,4 +1,4 @@
-// Package mail sends plain-text emails (password resets) over SMTP.
+// Package mail sends plain-text emails (password resets and invites) over SMTP.
 package mail
 
 import (
@@ -14,7 +14,7 @@ import (
 )
 
 type Sender struct {
-	Host, Port, User, Pass, From string // From may carry a name: Hindcast <noreply@example.com>
+	Host, Port, User, Pass, From string // From may carry a name: Forescored <noreply@example.com>
 
 	timeout time.Duration // for a whole message, so a stuck server can't hold Send for ever
 

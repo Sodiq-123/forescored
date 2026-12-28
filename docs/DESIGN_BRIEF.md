@@ -21,9 +21,8 @@ should feel like a sharp friend who knows markets and keeps you safe, not a trad
 - **No character:** the app has one consistent voice, but no name, face or mascot.
 - **Voice adapts to level:** friendly and explanatory for beginners, short and technical for experienced people. Each
   person can change it.
-- **Name: Hindcast** (chosen 19 Nov 2026, replacing "Market Oracle", which promised certainty). A hindcast is a
-  forecast made for the past to test the method, which is exactly how the app earns trust. Sign-in and the glossary
-  explain the word for beginners.
+- **Name: Forescored** (chosen 28 Dec 2026): forecasts, scored. It replaced Hindcast (19 Nov 2026), which other products
+  already use, and before that "Market Oracle", which promised certainty.
 
 ## First screen
 

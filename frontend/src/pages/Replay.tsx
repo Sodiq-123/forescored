@@ -228,7 +228,7 @@ function SeriesResults({ s }: { s: ReplaySeries }) {
         <thead>
           <tr>
             <th>Horizon</th><th className="r">Dates</th><th className="r">Probability side right</th><th className="r">Went up (bar to beat)</th>
-            <th className="r">BUY/SELL calls</th><th className="r">Calls right</th><th className="r">Avg return per call</th><th className="r">Inside 80% range</th>
+            <th className="r">Up/down calls</th><th className="r">Calls right</th><th className="r">Avg return per call</th><th className="r">Inside 80% range</th>
           </tr>
         </thead>
         <tbody>

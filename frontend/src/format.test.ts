@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ago, isTokenAddress, longDate, money, pct, pp, pressable, price, shortDate, shortName, spct, verdict } from './format'
+import { ago, isTokenAddress, longDate, money, pct, pp, pressable, price, shortDate, shortName, signalText, spct, verdict } from './format'
 
 // Numbers and dates follow the reader's language, so expected values are built the same way.
 const num = (x: number, digits: number) => x.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -91,9 +91,26 @@ describe('verdict', () => {
   it('only claims what the evidence supports', () => {
     expect(verdict('BUY', 'validated').text).toBe('Likely higher')
     expect(verdict('SELL', 'weak').text).toBe('Leaning lower')
+    expect(verdict('LEAN UP', 'weak')).toEqual({ mark: '◐', text: 'Leaning higher', cls: 'up' })
+    expect(verdict('LEAN DOWN', 'weak').text).toBe('Leaning lower')
+    expect(verdict('HOLD', 'weak').text).toBe('Too close to call')
     expect(verdict('HOLD', 'validated').text).toBe('No clear lean')
     // Without proof the signal is not repeated, not even as a colour.
     expect(verdict('STRONG BUY', 'no_edge')).toEqual({ mark: '○', text: 'No proven edge', cls: '' })
+  })
+})
+
+describe('signalText', () => {
+  it('words stored codes as a forecast, and keeps weak ones distinct', () => {
+    expect(signalText('Next month: BUY')).toBe('Next month: Leans up')
+    expect(signalText('STRONG SELL')).toBe('Leans strongly down')
+    expect(signalText('LEAN UP')).toBe('Weak lean up')
+    expect(signalText('HOLD')).toBe('No clear lean')
+    expect(signalText('so it does not count as a signal to sell.')).toBe('so it does not count as a lean down.')
+  })
+  it('leaves other text alone', () => {
+    expect(signalText('Token check: High risk (62/100)')).toBe('Token check: High risk (62/100)')
+    expect(signalText('Buy & hold')).toBe('Buy & hold')
   })
 })
 

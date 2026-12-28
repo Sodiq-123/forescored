@@ -3,12 +3,13 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { auth, type AuthConfig } from '../api'
 import { useAuth } from '../session'
 import { PasswordInput } from '../components'
+import { usePageTitle } from '../pageTitle'
 
 function Brand() {
   return (
     <span className="brand">
       <span className="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 16l5-5 4 3 7-8" /></svg></span>
-      Hindcast
+      Forescored
     </span>
   )
 }
@@ -17,17 +18,18 @@ function Brand() {
 const MOTIF: [string, number, number, number][] = [['Day', 44, 56, 51], ['Week', 36, 64, 53], ['Month', 24, 78, 56], ['Year', 8, 96, 62]]
 
 function Card({ title, lead, children }: { title: string; lead?: ReactNode; children: ReactNode }) {
+  usePageTitle(`${title} · Forescored`)
   return (
     <div className="auth-wrap">
       <aside className="auth-side" aria-hidden="true">
         <Brand />
         <div>
           <h2 className="auth-claim">Honest forecasts that show their working.</h2>
-          <p className="auth-def"><strong>hind·cast</strong> <em>noun</em> · a forecast made for the past, to test whether the method works before anyone trusts it.</p>
+          <p className="auth-def">Each model is tested on the past before you see it, and each forecast is marked right or wrong when its day comes.</p>
           <ul className="auth-points">
             <li>Every forecast is a range, not a promise.</li>
-            <li>Only signals that passed testing are worth acting on, and the app says which.</li>
-            <li>Every forecast is scored when its date arrives.</li>
+            <li>Most models don’t beat guessing, and the app says which ones do.</li>
+            <li>The misses stay on the record, next to the hits.</li>
           </ul>
         </div>
         <div className="auth-motif">
@@ -81,7 +83,7 @@ export function Login() {
 
   if (cfg?.needsSetup) {
     return (
-      <Card title="Set up Hindcast" lead="No account exists yet.">
+      <Card title="Set up Forescored" lead="No account exists yet.">
         <div className="callout info">
           The first account becomes the admin and takes over the existing watchlist and journal. Open the sign-up link printed in the
           server's log (it contains a one-time setup code).
@@ -151,7 +153,7 @@ export function Signup() {
   const lead = cfg?.needsSetup
     ? 'This first account becomes the admin and takes over the existing watchlist and journal.'
     : needsInvite
-      ? 'Joining needs an invite from an admin.'
+      ? <>Joining needs an invite. <Link to="/#invite">Ask for one</Link></>
       : undefined
   return (
     <Card title={cfg?.needsSetup ? 'Create the admin account' : 'Create your account'} lead={lead}>
@@ -167,6 +169,7 @@ export function Signup() {
           <label className="field">
             {cfg?.needsSetup ? 'Setup code' : 'Invite code'}
             <input value={invite} onChange={(e) => setInvite(e.target.value.trim())} required={needsInvite} spellCheck={false} />
+            {cfg?.needsSetup && !invite && <span className="hint">It's at the end of the sign-up link printed in the server's log.</span>}
             {inviteOk === false && <span className="hint down">This code isn't valid: it may have expired or been used up.</span>}
             {inviteOk === true && <span className="hint up">Code accepted.</span>}
           </label>

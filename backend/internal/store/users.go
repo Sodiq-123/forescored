@@ -111,6 +111,9 @@ func (s *Store) CreateAccount(ctx context.Context, p Signup) (*auth.User, error)
 			return nil, err
 		}
 	}
+	if err := dropInviteRequest(ctx, tx, u.ID); err != nil {
+		return nil, err
+	}
 	return u, tx.Commit()
 }
 
@@ -264,6 +267,9 @@ func (s *Store) DeleteUser(ctx context.Context, uid int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = $1`, JournalSettingsKey(uid)); err != nil {
 			return err
 		}
+		if err := dropInviteRequest(ctx, tx, uid); err != nil {
+			return err
+		}
 		return affected(tx.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, uid))
 	})
 }
@@ -411,8 +417,15 @@ type Invite struct {
 }
 
 func (s *Store) CreateInvite(ctx context.Context, hash []byte, note, role string, maxUses int, expires time.Time, by int64) (int64, error) {
+	return createInvite(ctx, s.db, hash, note, role, maxUses, expires, by)
+}
+
+// createInvite works on the database or inside a transaction.
+func createInvite(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
+}, hash []byte, note, role string, maxUses int, expires time.Time, by int64) (int64, error) {
 	var id int64
-	err := s.db.QueryRowContext(ctx, `INSERT INTO invites(code_hash, note, role, max_uses, expires_at, created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
+	err := db.QueryRowContext(ctx, `INSERT INTO invites(code_hash, note, role, max_uses, expires_at, created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
 		hash, strings.TrimSpace(note), role, maxUses, expires, by).Scan(&id)
 	return id, err
 }

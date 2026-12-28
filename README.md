@@ -1,4 +1,4 @@
-# Hindcast: open-source stock, ETF and crypto forecasts, tested before you trust them
+# Forescored: open-source stock, ETF and crypto forecasts, tested before you trust them
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2dd4bf.svg)](LICENSE)
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
@@ -6,7 +6,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14+-4169E1?logo=postgresql&logoColor=white)
 
-**Hindcast** is a self-hosted, open-source **market forecasting app** for stocks on any exchange, ETFs, indices,
+**Forescored** is a self-hosted, open-source **market forecasting app** for stocks on any exchange, ETFs, indices,
 commodities and crypto. It estimates the probability that a price will be higher in **a day, a week, a month and a
 year**. Every model is **walk-forward tested against history** (a hindcast) before it may show a signal. When a
 forecast is no better than how often the price usually rises, it says so plainly. A coin flip is called a coin flip.
@@ -212,4 +212,4 @@ frontend/src/
 
 ## Licence
 
-[MIT](LICENSE). Hindcast is for research and education. It is not financial advice, and past performance in testing does not guarantee future results.
+[MIT](LICENSE). Forescored is for research and education. It is not financial advice, and past performance in testing does not guarantee future results.

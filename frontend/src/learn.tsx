@@ -309,7 +309,7 @@ function ModelCard({ m, onClear }: { m: ModelRead; onClear: () => void }) {
   return (
     <section className="panel pad-card">
       <h3 className="learn-h">Your personal model</h3>
-      <p className="small muted learn-sub">A model trained only on your own trades, to spot which of your setups tend to lose. It compares your trades on a few plain questions (after a big week? near a high? did the app say buy?), because with tens of trades anything bigger would only learn noise.</p>
+      <p className="small muted learn-sub">A model trained only on your own trades, to spot which of your setups tend to lose. It compares your trades on a few plain questions (after a big week? near a high? did the app make an up call?), because with tens of trades anything bigger would only learn noise.</p>
 
       {m.stage === 'collecting' ? (
         <>

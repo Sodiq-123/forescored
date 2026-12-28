@@ -8,21 +8,21 @@ Fill in every [bracketed] item.
 
 Last updated: [date]
 
-These terms cover the Hindcast service at [your domain], run by [operator name] ("we"). By creating an account
+These terms cover the Forescored service at [your domain], run by [operator name] ("we"). By creating an account
 or using the service you agree to them. If you don't agree, please don't use it.
 
-Hindcast's source code is open source under the MIT licence. That licence covers the code. These terms cover this
+Forescored's source code is open source under the MIT licence. That licence covers the code. These terms cover this
 hosted service.
 
 ## 1. Not financial advice
 
-Hindcast is a research and education tool. Nothing in it is financial, investment, tax or legal advice, or a
+Forescored is a research and education tool. Nothing in it is financial, investment, tax or legal advice, or a
 recommendation to buy, sell or hold anything.
 
 - **Forecasts are estimates, and many have no proven edge.** The app shows probabilities and likely ranges from
   statistical models, says how each model did in testing, and marks most forecasts "not proven". A model that did well
   in testing can do badly later.
-- **The "buy" and "sell" labels describe what a model sees.** They are not instructions, and they don't take your
+- **Labels such as "Leans up" and "Leans down" describe what a model sees.** They are not instructions, and they don't take your
   situation into account.
 - **The research reports are written by an AI** (Anthropic's Claude) from public web pages. They can be wrong, out of
   date or incomplete, even when they cite sources.

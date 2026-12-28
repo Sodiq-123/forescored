@@ -22,7 +22,7 @@ const WORDS: [string, string][] = [
   ['Brier score', 'How close stated chances were to what happened. 0.25 is a coin flip; lower is better.'],
   ['AUC', 'How well the model ranks ups above downs. 0.5 is chance; 0.52 is the minimum it must reach here.'],
   ['Walk-forward', 'Testing that steps through history, retraining each time on the past only, like living through it.'],
-  ['Hindcast', 'A forecast made for the past, to check the method before trusting it. Every signal here passed hundreds of them, which is where the app’s name comes from.'],
+  ['Hindcast', 'A forecast made for the past, to check the method before trusting it. Every signal here is tested on hundreds of them.'],
 ]
 
 const SECTIONS: { title: string; sum: string; body: ReactNode }[] = [

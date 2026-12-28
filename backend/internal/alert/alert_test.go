@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/tracker"
 )
@@ -38,5 +39,22 @@ func TestFailedAlertIsSentLater(t *testing.T) {
 	}
 	if strings.Contains(logged.String(), "secret-token") {
 		t.Error("the bot token reached the log")
+	}
+}
+
+func TestSignalChangeReadsAsAForecast(t *testing.T) {
+	var sent string
+	n := New("t", "1", "http://app", store.OpenTest(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(r.Body)
+		sent = string(b)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}
+	rep := func(signal string) *engine.Report {
+		return &engine.Report{Symbol: "AAPL", Horizons: []engine.HorizonForecast{{Key: "1w", Label: "Next week", Available: true, Signal: signal, Status: "validated"}}}
+	}
+	n.SignalChanges(context.Background(), rep("LEAN UP"), rep("BUY"))
+	if !strings.Contains(sent, "Next week: Weak lean up") || !strings.Contains(sent, "Leans up") || strings.Contains(sent, "BUY") {
+		t.Errorf("sent %q", sent)
 	}
 }

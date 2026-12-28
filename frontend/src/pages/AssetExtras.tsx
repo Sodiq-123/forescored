@@ -123,7 +123,7 @@ export function LevelsPanel({ report }: { report: Report }) {
   const f618 = t?.levels.find((l) => l.ratio === 0.618)
   const hist = v.history ?? []
   return (
-    <Panel title="Chart levels (weekly)" sub="Fibonacci retracements of the last major up-leg (+30% or more within three years), support zones from weekly lows, and the buy-zone / stop plan, with a test of whether these levels have worked.">
+    <Panel title="Chart levels (weekly)" sub="Fibonacci retracements of the last major up-leg (+30% or more within three years), support zones from weekly lows, and the 0.618 zone with its stop, with a test of whether these levels have worked.">
       <div className="stack">
         {!v.swing ? (
           <p className="small muted">{v.note}</p>
@@ -132,7 +132,7 @@ export function LevelsPanel({ report }: { report: Report }) {
             <div className="grid grid-4">
               <Stat label="Up-leg" value={`${price(v.swing.low)} → ${price(v.swing.high)}`} hint={`${v.swing.lowDate} → ${v.swing.highDate}`} />
               <Stat label="Retraced so far" value={pct(v.retracement, 0)} hint="0% = at the high, 100% = back at the low" />
-              {v.plan && <Stat label="0.618 buy zone" value={`${price(v.plan.zoneLow)}–${price(v.plan.zoneHigh)}`} hint={v.plan.state === 'above' ? 'price is above the zone' : v.plan.state === 'in_zone' ? 'price is IN the zone' : 'price is below the zone'} tone={v.plan.state === 'in_zone' ? 'up' : ''} />}
+              {v.plan && <Stat label="0.618 zone" value={`${price(v.plan.zoneLow)}–${price(v.plan.zoneHigh)}`} hint={v.plan.state === 'above' ? 'price is above the zone' : v.plan.state === 'in_zone' ? 'price is IN the zone' : 'price is below the zone'} tone={v.plan.state === 'in_zone' ? 'up' : ''} />}
               {v.plan && <Stat label="Stop (next support below)" value={price(v.plan.stop)} tone="down" hint={`${spct(v.plan.riskFromMid)} from the middle of the zone`} />}
             </div>
             {v.plan && <p className="small faint">Stop: {v.plan.stopReason}.</p>}

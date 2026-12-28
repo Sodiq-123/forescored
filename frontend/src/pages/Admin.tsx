@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { auth, type Invite, type UserRow } from '../api'
+import { auth, type Invite, type InviteRequest, type UserRow } from '../api'
 import { useMe } from '../session'
 import { copyText } from '../clipboard'
 import { Loading, Panel } from '../components'
@@ -23,6 +23,7 @@ export default function Admin() {
         <p className="answer-more" style={{ marginTop: 8 }}>Invite people, and manage who can sign in. You can’t see anyone’s watchlist or journal here, only how many items they have.</p>
       </header>
       {err && <div className="callout bad">{err}</div>}
+      <InviteRequests onError={setErr} />
       <Invites onError={setErr} />
       <Users onError={setErr} />
     </>
@@ -94,6 +95,68 @@ function Invites({ onError }: { onError: (e: string) => void }) {
           </div>
         )}
       </div>
+    </Panel>
+  )
+}
+
+function InviteRequests({ onError }: { onError: (e: string) => void }) {
+  const [list, setList] = useState<InviteRequest[] | null>(null)
+  const [busy, setBusy] = useState(0) // the request being invited
+  const [made, setMade] = useState<{ email: string; link: string; emailed: boolean } | null>(null)
+  const load = useCallback(() => auth.inviteRequests().then((l) => setList(l ?? [])).catch((e) => onError((e as Error).message)), [onError])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const invite = async (r: InviteRequest) => {
+    onError('')
+    setBusy(r.id)
+    try {
+      setMade({ email: r.email, ...(await auth.sendInvite(r.id)) })
+      await load()
+    } catch (e) {
+      onError((e as Error).message)
+    } finally {
+      setBusy(0)
+    }
+  }
+  const remove = (r: InviteRequest) => {
+    if (!confirm(`Remove ${r.email} from this list? Their email is deleted.`)) return
+    auth.deleteInviteRequest(r.id).then(() => onError('')).then(load).catch((e) => onError((e as Error).message))
+  }
+
+  return (
+    <Panel title="People asking for an invite" sub="They left their email on the front page. Inviting someone makes a link just for them." pad={false}>
+      <div role="status">
+        {made && (
+          <div className="callout good stack" style={{ margin: 12 }}>
+            <strong>{made.emailed ? `Invite emailed to ${made.email}. Here is the same link in case it doesn't arrive.` : `Invite link made for ${made.email}. It was not emailed, so copy it and send it to them.`}</strong>
+            <div className="row"><div className="secret" style={{ flex: 1 }}>{made.link}</div><Copy text={made.link} /></div>
+          </div>
+        )}
+      </div>
+      {!list ? <Loading label="Loading…" /> : list.length === 0 ? <p className="panel-body muted">Nobody is waiting for an invite.</p> : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Email</th><th>Asked</th><th>Invited</th><th /></tr></thead>
+            <tbody>
+              {list.map((r) => (
+                <tr key={r.id}>
+                  <td>{r.email}</td>
+                  <td className="small muted">{ago(r.createdAt)}</td>
+                  <td className="small muted">{r.invitedAt ? ago(r.invitedAt) : 'not yet'}</td>
+                  <td className="r">
+                    <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                      <button className={r.invitedAt ? 'small' : 'small primary'} disabled={busy !== 0} onClick={() => invite(r)}>{busy === r.id ? 'Inviting…' : r.invitedAt ? 'Invite again' : 'Invite'}</button>
+                      <button className="small danger ghost" onClick={() => remove(r)}>Remove</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </Panel>
   )
 }

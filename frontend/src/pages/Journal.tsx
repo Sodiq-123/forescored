@@ -5,7 +5,7 @@ import { api, type Journal as JournalT, type JournalSettings, type PracticeState
 import { WorthALook } from '../learn'
 import { Loading } from '../components'
 import { useLatest } from '../hooks'
-import { isTokenAddress as isToken, pct, price, shortDate } from '../format'
+import { isTokenAddress as isToken, pct, price, shortDate, signalText } from '../format'
 
 const clean = (x: number) => (Math.abs(x) < 0.005 ? 0 : x)
 const money = (x: number) => {
@@ -238,7 +238,7 @@ function OpenTrade({ p, j, onChange }: { p: Position; j: JournalT; onChange: () 
         <div><p className="tag faint">Lost if stop hit</p><p className={`mono ${!p.stop ? 'down' : ''}`}>{p.stop ? `${money(p.riskToStop)} · ${pct(p.riskPct)}` : 'No stop set'}</p></div>
         <div><p className="tag faint">Fees</p><p className="mono">{money(p.fees)}</p></div>
       </div>
-      {(p.note || p.signal) && <p className="small faint">{p.note && `“${p.note}”`}{p.note && p.signal && ' · '}{p.signal && `Signal then: ${p.signal}`}</p>}
+      {(p.note || p.signal) && <p className="small faint">{p.note && `“${p.note}”`}{p.note && p.signal && ' · '}{p.signal && `Signal then: ${signalText(p.signal)}`}</p>}
       <div className="row" style={{ gap: 14 }}>
         <button onClick={close} disabled={busy}>{busy ? 'Closing…' : 'Close at today’s price'}</button>
         <button className="linkish small" style={{ color: 'var(--faint)' }} onClick={() => confirm('Delete this entry? Use Close to keep it in your record.') && api.deletePosition(p.id).then(onChange).catch((e) => alert((e as Error).message))}>Delete (a mistake)</button>
@@ -256,7 +256,7 @@ function ClosedTrade({ p }: { p: Position }) {
         <span className="small muted">{kindOf(p)} · {day(p.openedAt)} → {day(p.closedAt)} · {days(p.days)}</span>
         {gapped && <p className="small down" style={{ marginTop: 4 }}>▼ Closed {Math.round((1 - p.exit! / p.stop!) * 100)}% below its stop</p>}
         {p.note && <p className="small faint" style={{ marginTop: 4 }}>“{p.note}”</p>}
-        {p.signal && <p className="small faint" style={{ marginTop: 2 }}>Signal then: {p.signal}</p>}
+        {p.signal && <p className="small faint" style={{ marginTop: 2 }}>Signal then: {signalText(p.signal)}</p>}
       </div>
       <div className="mono small muted">{tp(p.entry)} → {tp(p.exit)}<br /><span className="faint">fees {money(p.fees)}</span></div>
       <div className="r"><Move x={p.pnl} pc={p.pnlPct} /></div>
@@ -427,7 +427,7 @@ function TradeForm({ j, onDone, onCancel }: { j: JournalT; onDone: () => void; o
         <div className="tstep">
           <p><span className="n">4</span><strong>Why</strong></p>
           <label>Why buy, and what would prove you wrong?<textarea rows={3} value={note} onChange={(x) => setNote(x.target.value)} placeholder="e.g. validated 1-month signal; wrong if it closes below the stop" /></label>
-          {signal && <p className="small faint">Signal recorded with it: {signal}</p>}
+          {signal && <p className="small faint">Signal recorded with it: {signalText(signal)}</p>}
         </div>
       </div>
       {hint && <p className="small muted">{hint}</p>}

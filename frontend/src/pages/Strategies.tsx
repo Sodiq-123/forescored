@@ -69,7 +69,7 @@ export default function Strategies({ data: d, onData }: { data: StrategyResults 
       )}
       {v && open === 'value' && (
         <div className="panel-body stack st-detail">
-          <p className="small muted">Buy when the stock is 20%+ below its 3-year high while 12-month revenue (+5%) and operating profit (+10%) are higher than they were at that high, the company is profitable and debt hasn’t ballooned. {v.from} to {v.to}, {v.stocks} stocks.</p>
+          <p className="small muted">The rule tested: buy when the stock is 20%+ below its 3-year high while 12-month revenue (+5%) and operating profit (+10%) are higher than they were at that high, the company is profitable and debt hasn’t ballooned. {v.from} to {v.to}, {v.stocks} stocks.</p>
           <div className="table-wrap">
             <table>
               <thead><tr><th>Group</th><th className="r">Cases</th><th className="r">vs average stock, 6 months</th><th className="r">vs average stock, 12 months</th><th className="r">Beat the average (12m)</th><th className="r">Fell another 20%+ (12m)</th></tr></thead>

@@ -198,7 +198,7 @@ func applyEarnings(hf *HorizonForecast, info EarningsInfo, dailyVol float64) flo
 	}
 	if hf.Bars <= 5 && strings.HasPrefix(hf.Signal, "STRONG ") {
 		hf.Signal = strings.TrimPrefix(hf.Signal, "STRONG ")
-		hf.StatusNote += " Capped from STRONG because an earnings report falls inside the horizon."
+		hf.StatusNote += " No longer counted as a strong lean, because an earnings report falls inside the horizon."
 	}
 	return f
 }

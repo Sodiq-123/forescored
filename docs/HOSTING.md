@@ -1,10 +1,10 @@
-# Hosting Hindcast on your own server
+# Hosting Forescored on your own server
 
 One small server runs three containers: **Postgres**, **the app** (which also serves the UI) and **Caddy**, which gets
 and renews the HTTPS certificate by itself. Everything the app knows lives in Postgres, so a database backup is a full
 backup.
 
-> **Before you open it to the public, check the data licences.** Hindcast fetches most prices from Yahoo Finance's
+> **Before you open it to the public, check the data licences.** Forescored fetches most prices from Yahoo Finance's
 > unofficial feed, which is fine for running it for yourself but not licensed for showing to the public. See
 > [DECISIONS.md](../DECISIONS.md) §8.23. An invite-only beta for a few people is a different matter from an open
 > website.
@@ -26,8 +26,8 @@ ssh root@YOUR_SERVER
 apt update && apt upgrade -y
 curl -fsSL https://get.docker.com | sh
 ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
-git clone https://github.com/Sodiq-123/hindcast.git /opt/hindcast
-cd /opt/hindcast/deploy
+git clone https://github.com/Sodiq-123/forescored.git /opt/forescored
+cd /opt/forescored/deploy
 ```
 
 ## 2. Settings
@@ -76,12 +76,12 @@ first start of the app:
 
 ```bash
 # On your computer:
-pg_dump -Fc market_oracle > hindcast.dump
-scp hindcast.dump root@YOUR_SERVER:/opt/hindcast/deploy/
+pg_dump -Fc market_oracle > forescored.dump
+scp forescored.dump root@YOUR_SERVER:/opt/forescored/deploy/
 
 # On the server:
 docker compose up -d db
-docker compose exec -T db pg_restore -U hindcast -d hindcast --no-owner < hindcast.dump
+docker compose exec -T db pg_restore -U forescored -d forescored --no-owner < forescored.dump
 docker compose up -d --build
 ```
 
@@ -90,7 +90,7 @@ docker compose up -d --build
 ```bash
 rclone config                                  # add a remote, e.g. "b2"
 crontab -e
-# add:  15 3 * * * cd /opt/hindcast/deploy && REMOTE=b2:your-bucket/hindcast ./backup.sh >> backups/backup.log 2>&1
+# add:  15 3 * * * cd /opt/forescored/deploy && REMOTE=b2:your-bucket/forescored ./backup.sh >> backups/backup.log 2>&1
 ./backup.sh                                    # run one now to check it works
 ```
 
@@ -105,7 +105,7 @@ goes down. The admin page shows the last scheduled run and any error.
 ## Updating
 
 ```bash
-cd /opt/hindcast && git pull && cd deploy && docker compose up -d --build
+cd /opt/forescored && git pull && cd deploy && docker compose up -d --build
 ```
 
 The schema updates itself on start. Take a backup first (`./backup.sh`).

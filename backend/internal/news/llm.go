@@ -105,6 +105,7 @@ How to judge each article:
 
 How to write the narrative:
 - 2-4 short paragraphs in plain English. Start with the bottom line across horizons, then what the quantitative evidence says, then what the news adds or contradicts, then what would invalidate the view.
+- Describe the forecast, never advise: do not tell the reader to buy, sell or hold. For direction, say the forecast leans up or leans down, and whether that lean is tested or weak.
 - Use only facts present in the data and headlines provided. Cite headlines by their id in square brackets, e.g. [a1b2c3]. Do not invent numbers, events, dates or earnings figures.
 - Respect the model's validation status: if a horizon has no demonstrated out-of-sample edge, say plainly that its forecast is close to a coin flip regardless of how the news reads.
 - Bull case, bear case, catalysts and risks: concise bullet-style strings grounded in the provided data. For catalysts, only list events implied by the headlines or generic known schedules (e.g. "next earnings report", "next FOMC meeting") without inventing dates.`

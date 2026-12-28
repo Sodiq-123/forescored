@@ -1,4 +1,4 @@
-# Hindcast: how to use it for maximum value
+# Forescored: how to use it for maximum value
 
 This guide covers how to run the app, what to look at each day, how to read every screen, and how to test the system
 on the past before trusting it with money. Section 7 is a worked demo on real data.
@@ -19,7 +19,7 @@ this order:
 | # | Engine | Question it answers | Trust it when |
 |---|---|---|---|
 | 1 | **Rankings** (Opportunities) | *Which* assets should I hold right now? | The ranking's status is **Validated** |
-| 2 | **Direction forecast** (asset page) | Will *this* asset go up, by how much, and how wrong could I be? | The horizon says BUY/SELL with **Validated edge** |
+| 2 | **Direction forecast** (asset page) | Will *this* asset go up, by how much, and how wrong could I be? | The horizon says "Leans up" or "Leans down" with **Validated edge** |
 | 3 | **Risk plan, earnings and options** (asset page) | How big should the position be, where's the stop, and is an event coming? | Always: this is your risk control |
 | 4 | **News and AI narrative** (asset page) | Has something changed that the price models can't see yet? | As a warning light, not a signal |
 | 5 | **Replay and Track record** | Did any of this actually work? | Always: this is how you decide what to trust |
@@ -42,8 +42,8 @@ this order:
 4. **Hold for the horizon, then re-rank.** A ranking predicts the next week, not forever. Rebalance on the same day
    each week: keep names still in the top fifth, replace the rest. That's exactly what the ranking backtest simulates
    (with costs), so your results can match the evidence.
-5. **Use direction signals as a filter, not a trigger.** A validated BUY on a top-ranked asset is the strongest
-   setup. A NO EDGE direction on a top-ranked asset is fine. A validated SELL on a top-ranked asset means skip it.
+5. **Use direction signals as a filter, not a trigger.** A validated "Leans up" on a top-ranked asset is the
+   strongest setup. "No proven edge" on a top-ranked asset is fine. A validated "Leans down" on one means skip it.
 6. **Let the evidence update you.** Every week, check Track record (live hit rate by horizon and signal). Every
    month, replay the assets you trade (section 6). Stop using anything whose live record falls below its backtest.
 7. **Paper-trade the first 4–8 weeks** in the Journal ("Record a paper trade" on any analysis or token page), then
@@ -90,7 +90,7 @@ PATH="/opt/homebrew/bin:$PATH" make run      # then open http://localhost:8080
 
 | When | Where | What to do |
 |---|---|---|
-| Morning, after the 07:30 run | **Watchlist** | Scan the badges. Ignore every NO EDGE. Note any BUY/SELL whose status is "Validated edge". |
+| Morning, after the 07:30 run | **Watchlist** | Scan the badges. Ignore every "No proven edge". Note any "Leans up" or "Leans down" whose status is "Validated edge". |
 | | **Opportunities → Rankings** | Pick the universe you trade and the horizon you hold for (a week suits most people). Only use a ranking whose status is **Validated**. The top of the list is your candidate shortlist. |
 | For each candidate | **Asset page** | Run the pre-trade checklist below. Click **Run full analysis** first if the report is more than a few hours old. |
 | Weekly | **Track record** | Check the hit rate by horizon and by signal. If a horizon's live record is below its backtest after 50+ forecasts, stop trading it. |
@@ -102,11 +102,11 @@ PATH="/opt/homebrew/bin:$PATH" make run      # then open http://localhost:8080
 
 ### Watchlist
 Each horizon shows a **signal** and the **probability the price is higher** at that horizon.
-- **STRONG BUY / BUY / SELL / STRONG SELL**: the method beat a naive forecast on this asset at this horizon in
+- **Leans strongly up / Leans up / Leans down / Leans strongly down**: the method beat a naive forecast on this asset at this horizon in
   out-of-sample testing, and today's probability is far enough from 50/50.
-- **HOLD**: proven method, no strong view today.
-- **LEAN UP / LEAN DOWN**: some evidence, not enough to trust. Information only. Don't trade it.
-- **NO EDGE**: the method has *not* proven itself here. The number is shown for transparency only. Don't trade it.
+- **No clear lean**: no strong view today.
+- **Weak lean up / Weak lean down**: some evidence, not enough to trust. Information only. Don't trade it.
+- **No proven edge**: the method has *not* proven itself here. The number is shown for transparency only. Don't trade it.
 
 ### Asset page, top to bottom
 1. **Horizon cards.** Probability, status badge, conviction (0–100), expected move, 80% range, median price target,
@@ -152,7 +152,7 @@ actually happened. Section 6 explains how to use it properly.
 
 Only consider a trade when **all** of these are true:
 
-- [ ] The signal is **BUY/SELL** (not HOLD or NO EDGE) and the status is **Validated edge**.
+- [ ] The signal is **Leans up** or **Leans down** (not a weak lean, "No clear lean" or "No proven edge") and the status is **Validated edge**.
 - [ ] **Backtest tab:** at *today's* confidence level (the highlighted row) the hit rate clearly beats the naive
       guess on at least ~200 forecasts.
 - [ ] **Backtest tab:** the strategy column shows the signals earned more than holding, or similar returns with a
@@ -175,7 +175,7 @@ If you can't tick every box, the right trade is no trade. Sitting out is a posit
 1. Risk at most 1–2% of your capital per trade between entry and stop. Position size = risk ÷ (entry − stop).
 2. Never move a stop further away.
 3. Don't hold through earnings unless that is your plan.
-4. Several crypto BUYs at once are really one bet: crypto moves together. Treat them as a single position.
+4. Several crypto coins that lean up at once are really one bet: crypto moves together. Treat them as a single position.
 5. Start with paper trades (track them, no money) for 4–8 weeks. Go live only with what has worked live.
 
 ---
@@ -184,7 +184,7 @@ If you can't tick every box, the right trade is no trade. Sitting out is a posit
 
 **One date** (Replay → Replay one date): enter a symbol and a past date, or use the presets (COVID crash low, the
 2022 bear-market low, a year ago). You'll see:
-- **Outcome cards:** what each horizon predicted, what actually happened, whether a BUY/SELL call was right, whether
+- **Outcome cards:** what each horizon predicted, what actually happened, whether an up/down call was right, whether
   the price finished inside the 80% range, and whether the stop or the target was hit first.
 - **The path chart:** actual prices after the date against each horizon's forecast range.
 - **The full analysis as it looked that day:** the same tabs as the asset page.
@@ -194,7 +194,7 @@ If you can't tick every box, the right trade is no trade. Sitting out is a posit
 | Column | Meaning | Good sign |
 |---|---|---|
 | Probability side right | How often P(up) > 50% matched reality | **Above** the "went up" column (guessing "up" every time) |
-| BUY/SELL calls / Calls right | How often the actual signals were right | Clearly above 50% over 15+ calls |
+| Up/down calls / Calls right | How often the actual signals were right | Clearly above 50% over 15+ calls |
 | Avg return per call | Average return in the call's direction | Positive |
 | Inside 80% range | How often the price finished inside the forecast range | Near **80%**: the ranges are honest |
 
@@ -215,16 +215,16 @@ Open `http://localhost:8080/replay?symbol=SPY&date=2025-04-08`.
 
 | Horizon | What it said on 8 Apr 2025 | What happened | Verdict |
 |---|---|---|---|
-| Next day | 55% up, **NO EDGE** | +10.5% (the tariff-pause rally) | Leaned the right way; correctly not a trade signal |
-| Next week | 61% up, **LEAN UP** (weak evidence) | +8.3% | Right direction, but not proven enough to be a BUY |
-| Next month | 64% up, **NO EDGE** | +13.8% | Leaned right; base rate was 67% anyway |
-| Next year | 78% up, **NO EDGE** | +38.4% | Leaned right; base rate was 83% anyway |
+| Next day | 55% up, **No proven edge** | +10.5% (the tariff-pause rally) | Leaned the right way; correctly not a tested signal |
+| Next week | 61% up, **Weak lean up** | +8.3% | Right direction, but not proven enough to say "Leans up" |
+| Next month | 64% up, **No proven edge** | +13.8% | Leaned right; base rate was 67% anyway |
+| Next year | 78% up, **No proven edge** | +38.4% | Leaned right; base rate was 83% anyway |
 
 Lessons:
 - Every move landed **outside** the 80% range: crash rebounds are exactly the extreme events ranges miss. That's
   why stops and position sizing matter more than any single forecast.
 - "Leaned right" alone proves little when the base rate already points up. The Backtest tab shows that for SPY the
-  1-month method was right 63.7% of the time vs 64.2% for always guessing "up". No skill, so NO EDGE was the honest call.
+  1-month method was right 63.7% of the time vs 64.2% for always guessing "up". No skill, so "No proven edge" was the honest call.
 
 ### 7.2 Many dates: a stock, an ETF and a crypto, every 30 days from Sep 2024 to Aug 2026 (24 dates each)
 
@@ -238,13 +238,13 @@ Lessons:
 What the demo shows:
 1. **No hidden skill in single-asset direction.** On every asset, "probability side right" equals the "went up" rate:
    the model mostly leans with the base rate. That's the honest result for daily price data, and it's why those
-   horizons show NO EDGE.
+   horizons show "No proven edge".
 2. **The ranges are mostly honest:** 79–88% of outcomes landed inside the 80% range at day, week and month
    horizons. They are too narrow for crypto at one year (57%): treat long crypto ranges as optimistic.
-3. **The demo changed the system.** The first run issued 24 one-year BTC **BUY** signals on "weak evidence"; they
+3. **The demo changed the system.** The first run issued 24 one-year BTC **up calls** on "weak evidence"; they
    were right only 21% of the 14 times we could check (BTC was lower a year later). Weak evidence was just the base
-   rate in disguise, so since this demo only *validated* horizons can say BUY/SELL, and weak evidence shows
-   **LEAN UP / LEAN DOWN** (not a trade). Over these two years, the system now issues **no** directional trade calls
+   rate in disguise, so since this demo only *validated* horizons can say "Leans up" or "Leans down", and weak
+   evidence shows **Weak lean up / Weak lean down** (not a trade). Over these two years, the system now issues **no** directional trade calls
    on SPY, NVDA or BTC, which would have kept you out of the bad BTC trades.
 
 ### 7.3 Where the actionable edge is: rankings (trained 5 Oct 2026)

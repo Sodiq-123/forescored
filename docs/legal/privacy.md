@@ -8,7 +8,7 @@ in the EU or UK). Fill in every [bracketed] item. If the code changes what it st
 
 Last updated: [date]
 
-This policy explains what the Hindcast service at [your domain] stores about you, why, who else sees it, and how to
+This policy explains what the Forescored service at [your domain] stores about you, why, who else sees it, and how to
 see, change or delete it. The service is run by [operator name] ("we"), the data controller. Contact: [contact email].
 
 ## What we store, and why
@@ -18,6 +18,7 @@ see, change or delete it. The service is run by [operator name] ("we"), the data
 | **Account:** your name, email address, a one-way hash of your password (argon2id; we can't read your password), when you joined and last signed in | To run your account and let you sign in and reset your password | Until you delete your account |
 | **Sign-ins:** a fingerprint of each session (never the session itself), the browser and network (IP) address it was started from, and when it was last used | To keep you signed in, and to let you recognise and sign out other devices | Until the session ends: 30 days without use, sign-out, or a password change |
 | **Failed sign-ins:** a partly hidden email address and the network (IP) address, written to the server log | To spot password guessing | [30] days (log rotation) |
+| **Invite requests:** the email address you leave on the front page, when you asked and when we invited you | To send you an invite, and nothing else | Until you sign up with that address, or you ask us to remove it. [Decide: also delete unanswered requests after N months.] |
 | **Setup answers:** experience, goals, horizon, interests, reaction to a fall, and your knowledge-check answers | To decide what the app shows you and how it's explained. *About you* lists each answer and exactly what it changes. | Until you change them or delete your account |
 | **What you keep in the app:** watchlist, paper-trading journal and its settings, practice rounds, theme and colour | They are the service | Until you delete them or your account |
 | **Activity the app learns from:** which asset pages you open, which watchlist view you pick, when you open the technical detail, and when you open Track record or Replay | To make suggestions (for example, adding an asset you keep visiting). Nothing changes without your yes. | 90 days. You can pause this or delete it any time on *About you*. |
@@ -43,7 +44,7 @@ identify who asked for them.
 We don't sell your data or share it for advertising. These providers handle some of it for us:
 
 - **[Hosting provider, country]** runs the server and database.
-- **[Email provider]** sends password-reset emails. It sees your email address and the email.
+- **[Email provider]** sends password-reset and invite emails. It sees your email address and the email.
 - **Anthropic (Claude)** reads news articles and writes research reports. It receives the asset or token being
   researched and public web content, never your account details. [Check: confirm the data-retention terms of your
   Anthropic plan.]

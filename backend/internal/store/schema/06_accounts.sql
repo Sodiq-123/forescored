@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS invites (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- People who asked for an invite from the public page. A row goes when its
+-- person signs up, or when an account with that address is deleted.
+CREATE TABLE IF NOT EXISTS invite_requests (
+  id         BIGSERIAL PRIMARY KEY,
+  email      TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  invited_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS invite_requests_email ON invite_requests(lower(email));
+
 CREATE TABLE IF NOT EXISTS password_resets (
   token_hash BYTEA PRIMARY KEY,
   user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

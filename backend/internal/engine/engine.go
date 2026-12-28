@@ -452,7 +452,7 @@ func (e *Engine) finalise(hf *HorizonForecast, price float64, res *model.Result,
 		hf.Drift = &d
 		if hf.Status != "no_edge" {
 			d.Demoted = true
-			hf.StatusNote = fmt.Sprintf("Demoted to NO EDGE by live monitoring. The backtest rated this horizon %s, but its last %d real-time forecasts (%s to %s) scored worse than simply predicting the base rate (Brier %.3f vs %.3f, hit rate %.0f%%). The live record overrides the backtest until it recovers.",
+			hf.StatusNote = fmt.Sprintf("Demoted to no proven edge by live monitoring. The backtest rated this horizon %s, but its last %d real-time forecasts (%s to %s) scored worse than simply predicting the base rate (Brier %.3f vs %.3f, hit rate %.0f%%). The live record overrides the backtest until it recovers.",
 				hf.Status, d.N, d.FirstAsOf, d.LastAsOf, d.Brier, d.BaseBrier, 100*d.HitRate)
 			hf.Status, hf.Signal = "no_edge", "NO EDGE"
 		}
@@ -461,10 +461,10 @@ func (e *Engine) finalise(hf *HorizonForecast, price float64, res *model.Result,
 	// with a negative expected return (fat left tail) is not a buy.
 	if strings.Contains(hf.Signal, "BUY") && hf.ExpectedReturn <= 0 {
 		hf.Signal = "HOLD"
-		hf.StatusNote += " Downgraded to HOLD: P(up) favours a rise but the expected return is negative (losses in similar setups were larger than gains)."
+		hf.StatusNote += " Changed to no clear lean: P(up) favours a rise but the expected return is negative (losses in similar setups were larger than gains)."
 	} else if strings.Contains(hf.Signal, "SELL") && hf.ExpectedReturn >= 0 {
 		hf.Signal = "HOLD"
-		hf.StatusNote += " Downgraded to HOLD: P(up) favours a fall but the expected return is positive."
+		hf.StatusNote += " Changed to no clear lean: P(up) favours a fall but the expected return is positive."
 	}
 	hf.TrackAtConf = trackAt(hf.Validation, hf.PRaw)
 	hf.Conviction, hf.ConvictionParts = conviction(hf.Status, hf.PUp, hf.BaseRate, hf.TrackAtConf, hf.Validation, hf.PLogistic, hf.PAnalogs)
@@ -503,9 +503,9 @@ func yardstick(hf *HorizonForecast) string {
 	s := fmt.Sprintf("Signals measure the forecast against that base rate, not against 50%%: this one is %s from it.", pp(gap))
 	switch {
 	case gap <= -0.04 && hf.PUp >= 0.5:
-		s += " A rise is less likely than usual but still at least as likely as a fall, so it does not count as a signal to sell."
+		s += " A rise is less likely than usual but still at least as likely as a fall, so it does not count as a lean down."
 	case gap >= 0.04 && hf.PUp <= 0.5:
-		s += " A rise is more likely than usual but still no more likely than a fall, so it does not count as a signal to buy."
+		s += " A rise is more likely than usual but still no more likely than a fall, so it does not count as a lean up."
 	}
 	return s
 }
@@ -515,7 +515,7 @@ func whyChain(hf *HorizonForecast) []string {
 	e := v.Ensemble
 	var w []string
 	w = append(w, fmt.Sprintf("Bottom line: %s probability that the price is higher %s (by %s), versus a %s base rate for any %d-bar window in this asset's history. Signal: %s.",
-		pctu(hf.PUp), barsPhrase(hf.Bars), hf.TargetDate, pctu(hf.BaseRate), hf.Bars, hf.Signal))
+		pctu(hf.PUp), barsPhrase(hf.Bars), hf.TargetDate, pctu(hf.BaseRate), hf.Bars, SignalText(hf.Signal)))
 	w = append(w, yardstick(hf))
 	if hf.CalibrationNote != "" {
 		w = append(w, hf.CalibrationNote)
@@ -591,7 +591,7 @@ func headline(r *Report) string {
 	var parts []string
 	for _, h := range r.Horizons {
 		if h.Available {
-			parts = append(parts, fmt.Sprintf("%s: %s (%s up)", h.Key, h.Signal, pctu(h.PUp)))
+			parts = append(parts, fmt.Sprintf("%s: %s (%s up)", h.Key, SignalText(h.Signal), pctu(h.PUp)))
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -604,7 +604,7 @@ func templateNarrative(r *Report, noKey bool) string {
 		if !h.Available {
 			continue
 		}
-		fmt.Fprintf(&b, "%s — %s with %s probability of a higher price. ", h.Label, h.Signal, pctu(h.PUp))
+		fmt.Fprintf(&b, "%s: %s, with a %s chance of a higher price. ", h.Label, strings.ToLower(SignalText(h.Signal)), pctu(h.PUp))
 		switch h.Status {
 		case "validated":
 			fmt.Fprintf(&b, "This horizon has a validated out-of-sample edge on this asset. ")

@@ -126,6 +126,8 @@ type limits struct {
 	password              *auth.Limiter // wrong current passwords per signed-in person
 	signupIP, resetIP     *auth.Limiter
 	forgotIP, forgotEmail *auth.Limiter
+	askIP                 *auth.Limiter // requests for an invite
+	publicIP              *auth.Limiter // reads of the public track record
 	heavy                 *auth.Limiter // analyses per member
 }
 
@@ -138,6 +140,8 @@ func newLimits() *limits {
 		resetIP:     auth.NewLimiter(20, time.Hour),
 		forgotIP:    auth.NewLimiter(10, time.Hour),
 		forgotEmail: auth.NewLimiter(3, time.Hour),
+		askIP:       auth.NewLimiter(10, time.Hour),
+		publicIP:    auth.NewLimiter(60, time.Minute),
 		heavy:       auth.NewLimiter(40, 10*time.Minute),
 	}
 }

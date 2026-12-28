@@ -60,7 +60,7 @@ export const isTokenAddress = (q: string) => evmAddr.test(q.trim()) || solAddr.t
 
 /** The plain reading of a signal, with how well it is tested. */
 export function verdict(signal: string, status: string): { mark: string; text: string; cls: string } {
-  const up = signal.includes('BUY'), down = signal.includes('SELL')
+  const up = /BUY|LEAN UP/.test(signal), down = /SELL|LEAN DOWN/.test(signal)
   const cls = up ? 'up' : down ? 'down' : ''
   if (status === 'validated') return { mark: '✓', text: up ? 'Likely higher' : down ? 'Likely lower' : 'No clear lean', cls }
   if (status === 'weak') return { mark: '◐', text: up ? 'Leaning higher' : down ? 'Leaning lower' : 'Too close to call', cls }
@@ -80,6 +80,25 @@ export function pressable(onPress: () => void) {
     },
   }
 }
+
+// The codes are stored and matched as they are; only the display is worded as
+// a forecast. "Leans up" is a tested signal, so a weak one always says "weak".
+// backend/internal/engine/signal.go keeps the same words.
+const SIGNAL_TEXT: Record<string, string> = {
+  'STRONG BUY': 'Leans strongly up',
+  'STRONG SELL': 'Leans strongly down',
+  BUY: 'Leans up',
+  SELL: 'Leans down',
+  'LEAN UP': 'Weak lean up',
+  'LEAN DOWN': 'Weak lean down',
+  HOLD: 'No clear lean',
+  'NO EDGE': 'No proven edge',
+}
+const CODES = new RegExp(`\\b(${Object.keys(SIGNAL_TEXT).join('|')})\\b`, 'g')
+
+/** Words the signal codes in a text, such as a stored "Next month: BUY", for display. */
+export const signalText = (s: string) =>
+  s.replace(CODES, (c) => SIGNAL_TEXT[c]).replace('a signal to buy', 'a lean up').replace('a signal to sell', 'a lean down')
 
 export function signalClass(signal: string) {
   if (signal.includes('BUY')) return 'up'

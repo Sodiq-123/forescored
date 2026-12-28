@@ -249,7 +249,7 @@ export default function Practice() {
       <header>
         <p className="small" style={{ margin: '0 0 6px' }}><Link to="/journal">← Journal</Link></p>
         <h1 style={{ fontSize: 36 }}>Practice rounds</h1>
-        <p className="answer-more" style={{ marginTop: 8 }}>Hindcast yourself: decide on real past days, then see what happened. Ten rounds take about ten minutes.</p>
+        <p className="answer-more" style={{ marginTop: 8 }}>Test yourself: decide on real past days, then see what happened. Ten rounds take about ten minutes.</p>
       </header>
       {err && <div className="callout bad">{err}</div>}
       {shown ? (

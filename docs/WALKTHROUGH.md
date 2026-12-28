@@ -19,7 +19,7 @@ read the same way.
 
 1. **Most price moves can't be predicted, and the platform tells you when that's the case.** Each forecast is tested
    on thousands of past situations, using only the data that was available at the time, before it is allowed to
-   call itself useful. Most stock and crypto forecasts fail that test and are labelled **NO EDGE**. That label isn't
+   call itself useful. Most stock and crypto forecasts fail that test and are labelled **No proven edge**. That label isn't
    a bug. It is the most valuable thing the platform tells you: *"don't trade on a prediction here."*
 2. **"60% chance of going up" is not good news by itself.** Many assets rise in most months anyway. What matters is
    whether the forecast differs from the asset's usual rate (the **base rate**), and whether that difference has
@@ -89,7 +89,7 @@ month** (target date 2 November 2026):
 | Line | Value | What it means |
 |---|---|---|
 | Big number | **61.1%** | The platform's probability that AAPL will be higher on 2 Nov than today. |
-| Badge | **NO EDGE** · *No proven edge* | When this method was tested on Apple's past, it did **not** beat simply guessing the usual rate. Treat 61.1% as "no better than average". |
+| Badge | **No proven edge** | When this method was tested on Apple's past, it did **not** beat simply guessing the usual rate. Treat 61.1% as "no better than average". |
 | Base rate | **62.7%** | Of every one-month window in Apple's history, 62.7% ended higher. This is the bar the forecast has to clear. 61.1% is actually *slightly below* it. |
 | Conviction | **0/100** | A single score combining edge, past accuracy and statistical certainty. It is zero when there is no proven edge. |
 | Expected move | **+3.7%** | The average outcome in similar past situations (Apple has risen over time, so this is positive even without an edge). |
@@ -103,10 +103,10 @@ adds nothing to that, and it says so. The same holds for the other three cards:
 
 | Horizon | P(up) | Base rate | Status |
 |---|---|---|---|
-| Next day | 54.3% | 53.1% | NO EDGE |
-| Next week | 56.5% | 57.6% | NO EDGE |
-| Next month | 61.1% | 62.7% | NO EDGE |
-| Next year | 79.1% | 82.3% | NO EDGE |
+| Next day | 54.3% | 53.1% | No proven edge |
+| Next week | 56.5% | 57.6% | No proven edge |
+| Next month | 61.1% | 62.7% | No proven edge |
+| Next year | 79.1% | 82.3% | No proven edge |
 
 ### Step 5. "Why the model says…": the reasoning, line by line
 
@@ -167,7 +167,7 @@ Open the **Risk plan** tab. Using the **Next month** horizon:
 | Stop loss | **296.00** (−11.3%) | The 10th-percentile outcome. If the price gets here, things are going worse than 9 in 10 similar cases. A sensible "I was wrong" exit. |
 | Take profit | 378.65 (+13.5%) | The 75th-percentile outcome. |
 | Size that risks 1% of your account | **8.9%** | The **1% rule**: if the stop is hit you lose only 1% of your account. Size = 1% ÷ 11.3% = 8.9% of the account. |
-| Suggested position size | 0% | The platform suggests a size only for a proven BUY. Here there is no edge. |
+| Suggested position size | 0% | The platform suggests a size only for a tested lean up. Here there is no edge. |
 | Forecast daily move | ±1.98% | The volatility model's forecast: how big a normal day is likely to be over the next month. |
 | Volatility model | **In use** | For 1-month Apple forecasts, the volatility model beat the old method in testing, so the 80% range is based on it. |
 
@@ -236,14 +236,15 @@ month. The green badge means the 1-week ranking is **validated** (step 5). The m
 
 | Horizon | P(up) | Base rate | Signal | Read it as |
 |---|---|---|---|---|
-| Next day | 47.9% | 51.0% | **HOLD** · weak evidence | Slightly below normal, but the past evidence is weak (p = 0.37: a 37% chance the "edge" is luck). HOLD = do nothing. |
-| Next week | 53.5% | 52.6% | NO EDGE | Coin flip. |
-| Next month | 55.8% | 53.8% | NO EDGE | Coin flip. |
-| Next year | 66.8% | 65.6% | **LEAN UP** · weak evidence | Slightly above normal, but judged on only **3 independent test years**. Far too few to trust. |
+| Next day | 47.9% | 51.0% | **No clear lean** · weak evidence | Slightly below normal, but the past evidence is weak (p = 0.37: a 37% chance the "edge" is luck). It points nowhere. |
+| Next week | 53.5% | 52.6% | No proven edge | Coin flip. |
+| Next month | 55.8% | 53.8% | No proven edge | Coin flip. |
+| Next year | 66.8% | 65.6% | **Weak lean up** · weak evidence | Slightly above normal, but judged on only **3 independent test years**. Far too few to trust. |
 
-**Signal labels, from strongest to weakest:** STRONG BUY / BUY (validated, sizeable edge) → LEAN UP / LEAN DOWN (some
-evidence, not enough to trade on) → HOLD (evidence exists but points nowhere) → NO EDGE (failed the test). As a
-beginner, **only act on BUY or SELL** and treat everything else as information.
+**Signal labels, from strongest to weakest:** Leans strongly up or down / Leans up or down (validated, sizeable
+edge) → Weak lean up or down (some evidence, not enough to trade on) → No clear lean (evidence exists but points
+nowhere) → No proven edge (failed the test). As a beginner, **count only a tested "Leans up" or "Leans down"** and treat
+everything else as information.
 
 ### Step 4. How wild Bitcoin is
 
@@ -475,15 +476,15 @@ cover them. Stops still aren't executed automatically: when the journal says "st
 
 Then **wait and compare**. After a month or two, check the closed trades against what the platform said, and the
 **Track record** page for how its live forecasts fared. If the platform keeps being wrong on something, its drift
-monitor demotes that forecast to NO EDGE automatically.
+monitor demotes that forecast to "No proven edge" automatically.
 
 ---
 
 ## Part 6. The decision checklist (use it every time)
 
 1. **What's my goal and time frame?** A trade for this week, or an investment for years? Use the matching card.
-2. **Is there a validated edge?** Only **BUY / SELL** signals and **Validated** rankings count. Everything else, LEAN
-   included, is context, not a reason.
+2. **Is there a validated edge?** Only **Leans up / Leans down** signals and **Validated** rankings count. Everything
+   else, weak leans included, is context, not a reason.
 3. **How bad can it get?** Read the 80% range and the 1-in-10 bad case. Could you sit through it?
 4. **How much?** Use the 1% rule (risk 1% of the account to the stop), and keep any single position under 20%.
 5. **Any scheduled shocks?** Earnings for stocks; red flags and unlocks for tokens.
@@ -504,7 +505,7 @@ you can live with**. Choosing "not now" is a decision, not a failure.
 |---|---|
 | **Base rate** | How often the asset went up over this period length, historically. The bar a forecast must beat. |
 | **Out-of-sample** | Tested on data the model hadn't seen when it made the prediction: an honest exam. |
-| **NO EDGE / weak / validated** | Failed the exam / passed it barely or with too little evidence / passed it convincingly. |
+| **No proven edge / weak / validated** | Failed the exam / passed it barely or with too little evidence / passed it convincingly. |
 | **Hit rate** | Share of calls that were right. Compare it with the base rate, not with 50%. |
 | **Brier skill** | Whether the probabilities were more accurate than always saying the base rate. Above 0 = better. |
 | **p-value** | Roughly, the chance the edge is just luck. Below 0.10 is required; lower is better. |

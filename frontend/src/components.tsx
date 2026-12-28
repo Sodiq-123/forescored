@@ -1,21 +1,21 @@
 import { Fragment, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type CoinMatch, type Driver, type SearchResult, type TokenSearchResult } from './api'
-import { isTokenAddress, pct, pp, pressable, signalClass, statusLabel } from './format'
+import { isTokenAddress, pct, pp, pressable, signalClass, signalText, statusLabel } from './format'
 import { useDismiss } from './hooks'
 
 /** Colour is never the only cue: up and down signals also carry ▲ and ▼. */
 export function SignalBadge({ signal, large }: { signal: string; large?: boolean }) {
   const cls = signalClass(signal)
   const shape = cls === 'up' ? '▲ ' : cls === 'down' ? '▼ ' : ''
-  return <span className={`badge ${cls} ${large ? 'lg' : ''}`}>{shape}{signal || '—'}</span>
+  return <span className={`badge ${cls} ${large ? 'lg' : ''}`}>{shape}{signalText(signal) || '—'}</span>
 }
 
 export function Brand() {
   return (
     <Link to="/" className="brand">
       <span className="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 16l5-5 4 3 7-8" /></svg></span>
-      Hindcast
+      Forescored
     </Link>
   )
 }

@@ -1,6 +1,6 @@
-# Hindcast web app
+# Forescored web app
 
-The browser side of Hindcast: React, TypeScript and Vite. It holds no market logic; everything comes from the
+The browser side of Forescored: React, TypeScript and Vite. It holds no market logic; everything comes from the
 Go server's `/api`. The [main README](../README.md) covers the whole project.
 
 ## Run

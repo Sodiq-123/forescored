@@ -166,9 +166,11 @@ func handleInviteCreate(log *slog.Logger, cfg Config, st *store.Store) http.Hand
 			serverError(log, w, r, err)
 			return
 		}
-		respond(log, w, r, http.StatusOK, map[string]any{"id": id, "code": code, "link": cfg.AppURL + "/signup?invite=" + code})
+		respond(log, w, r, http.StatusOK, map[string]any{"id": id, "code": code, "link": inviteLink(cfg, code)})
 	})
 }
+
+func inviteLink(cfg Config, code string) string { return cfg.AppURL + "/signup?invite=" + code }
 
 func handleInviteRevoke(log *slog.Logger, st *store.Store) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +195,7 @@ func handleLLMUsage(log *slog.Logger, st *store.Store) http.Handler {
 
 func handleAlertTest(log *slog.Logger, alerts *alert.Notifier) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := alerts.Send(r.Context(), "✅ Hindcast alerts are working."); err != nil {
+		if err := alerts.Send(r.Context(), "✅ Forescored alerts are working."); err != nil {
 			respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
 			return
 		}

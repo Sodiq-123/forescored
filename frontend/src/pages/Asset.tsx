@@ -7,7 +7,7 @@ import { AnalystCard, AssetHeader, ConeChart, Deeper, EarningsBand, HorizonRows,
 import { DEEPER, type DeeperTab } from './assetTabs'
 import { useCitations } from './citations'
 import { DriverList, Loading, Panel, ProbBar, SignalBadge, Stat, StatusBadge } from '../components'
-import { fmtDate, pct, pp, pressable, price, spct, tone } from '../format'
+import { fmtDate, pct, pp, pressable, price, signalText, spct, tone } from '../format'
 import { useLatest } from '../hooks'
 
 const OLD_TABS: Record<string, DeeperTab> = { Why: 'reasoning', Drivers: 'drivers', Analogs: 'sim', Backtest: 'track', 'Risk plan': 'plan' }
@@ -177,8 +177,8 @@ export function HorizonDetail({ h, report }: { h: HorizonForecast; report: Repor
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2>{h.label}: why the model says {h.signal}</h2>
-          <div className="sub">{h.statusNote}</div>
+          <h2>{h.label}: why the model says “{signalText(h.signal)}”</h2>
+          <div className="sub">{signalText(h.statusNote)}</div>
         </div>
         <SignalBadge signal={h.signal} large />
       </div>
@@ -201,7 +201,7 @@ export function HorizonDetail({ h, report }: { h: HorizonForecast; report: Repor
 export function WhyTab({ h }: { h: HorizonForecast; report?: Report }) {
   return (
     <div className="grid" style={{ gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)' }}>
-      <ol className="why">{h.why?.map((w) => <li key={w}>{w}</li>)}</ol>
+      <ol className="why">{h.why?.map((w) => <li key={w}>{signalText(w)}</li>)}</ol>
       <div className="stack">
         <h3>How the {pct(h.pUp)} is built</h3>
         <dl className="kv">

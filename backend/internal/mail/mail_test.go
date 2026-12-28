@@ -28,7 +28,7 @@ func serve(t *testing.T, f func(net.Conn)) *Sender {
 		f(c)
 	}()
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
-	return New(host, port, "", "", "Hindcast <noreply@example.com>")
+	return New(host, port, "", "", "Forescored <noreply@example.com>")
 }
 
 // smtpServer speaks just enough SMTP and reports every line it was sent.
@@ -76,7 +76,7 @@ func TestSend(t *testing.T) {
 	all := "\n" + strings.Join(got, "\n") + "\n"
 	for _, want := range []string{
 		"\nMAIL FROM:<noreply@example.com>", "\nRCPT TO:<me@example.com>\n",
-		"\nFrom: \"Hindcast\" <noreply@example.com>\n", "\nSubject: Reset\n", "\n\none\n..two\n.\n",
+		"\nFrom: \"Forescored\" <noreply@example.com>\n", "\nSubject: Reset\n", "\n\none\n..two\n.\n",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in:%s", want, all)

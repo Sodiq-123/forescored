@@ -1,4 +1,4 @@
-# Decisions log: why Hindcast is built the way it is
+# Decisions log: why Forescored is built the way it is
 
 This is the record to come back to when deciding what to change. Each decision gives the choice, the reason, and what
 would make it worth revisiting. Section 7 is the roadmap: things you didn't ask for that would most improve real trading
@@ -988,6 +988,8 @@ checks the wall clock every 30 seconds and runs a missed slot as soon as the com
 
 ### 8.17 The name: Hindcast (19 Nov 2026)
 
+*Replaced by Forescored on 28 Dec 2026: see §8.24.*
+
 "Market Oracle" promised certainty, which the whole app argues against. The user chose **Hindcast** from a shortlist: a
 hindcast is a forecast made for the past to test a method, which is how every signal here earns its place. Quick web
 searches found no investing app of that name (not a trademark search). Only names people see changed (page title,
@@ -1232,8 +1234,28 @@ The user asked what it would take to run Hindcast as a public app, then asked fo
   and IP address; failed sign-ins are logged with an IP). They need a lawyer before going live.
 - **Market data is the blocker for an open site.** Yahoo's feed is not licensed for showing prices to the public, and
   the vendors that are cost from about $150 to $2,500 a month (verify with them). An earlier estimate of $10–30 a month
-  was wrong. Undecided: which route to take (a paid licence, crypto first, invite-only beta, or showing only Hindcast's
-  own forecasts and track record).
+  was wrong. Settled in §8.24: invite-only, with only the app's own output public.
+
+### 8.24 A new name, and a public front door (28 Dec 2026)
+
+- **The app is now called Forescored** ("forecasts, scored"). Several live products already use Hindcast, some of them
+  for crypto backtesting and betting history, and the useful domains were taken. `forescored.com` was unregistered that
+  day. It still needs a proper trademark check. Internal names stay: the `market_oracle` database, the
+  `market-oracle` binary and header, and the schema lock key.
+- **Invite-only.** Signed-out visitors see a landing page and the public track record; prices, reports and everything else
+  need an account. This lowers the data-licence risk (§8.23) but doesn't remove it. There is no public demo, because
+  it would show licensed prices to anyone.
+- **The landing page has no figures, dates, "free", "beta" or source-code mentions.** The user's choice.
+- **The public track record shows real results, good or bad.** It uses the same counting rules as the page in the app and
+  compares the hit rate with the better of always saying up or always saying down. "Ahead" needs a lead of over 2
+  points and over 1/√n, and a Brier score under 0.25. It lists every symbol with a scored forecast, including ones only
+  one person follows, without saying who. Prices, open forecasts and report ids stay private.
+- **Asking for an invite** gives the same answer whether or not the address is known, 10 times an hour per IP address, with
+  at most 500 waiting. The admin page sends a single-use link that lasts 14 days. The request is deleted when the person
+  signs up with that address.
+- **"Buy" and "Sell" became "Leans up" and "Leans down".** The codes in the engine, the database and the API are
+  unchanged; only the display is worded. An untested lean always says "weak". Weak leans used to show as "Too close to
+  call" in lists; they now show as "Leaning higher" or "Leaning lower".
 
 ## 9. Where to change things
 
@@ -1272,4 +1294,6 @@ The user asked what it would take to run Hindcast as a public app, then asked fo
 | Token risk statistics | `backend/internal/token/risk.go` |
 | Telegram alerts | `.env`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `APP_URL`; `backend/internal/alert` |
 | How many symbols a scheduled run sends to Claude | `.env`: `SCHEDULED_AI_LIMIT`; order in `backend/internal/scheduler/scheduler.go` → `SplitAI` |
+| Landing page and public track record | `frontend/src/public/`; API in `backend/internal/api/public.go`, `backend/internal/tracker/public.go` |
+| Words for signals | `backend/internal/engine/signal.go` and `signalText`, `verdict` in `frontend/src/format.ts` (keep them in step) |
 | Hosting (containers, HTTPS, backups) | `Dockerfile`, `deploy/`; steps in `docs/HOSTING.md` |

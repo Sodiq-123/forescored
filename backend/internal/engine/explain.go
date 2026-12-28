@@ -530,7 +530,7 @@ func classify(v model.Validation, p, base float64) (status, note, signal string)
 		if e.NEffective < model.MinPeriods {
 			reasons = append(reasons, fmt.Sprintf("only %d independent test periods", e.NEffective))
 		}
-		note = "Some out-of-sample skill, but " + strings.Join(reasons, "; ") + ". Shown as a lean, not a trade signal."
+		note = "Some out-of-sample skill, but " + strings.Join(reasons, "; ") + ". Shown as a weak lean, not a tested one."
 	default:
 		status = "no_edge"
 		note = fmt.Sprintf("Did NOT beat the naive base-rate forecast out-of-sample (Brier skill %+.2f%%). For this asset and horizon the method has no demonstrated edge — the probability is shown for transparency only.", 100*e.BrierSkill)
@@ -657,7 +657,7 @@ func riskPlan(price, pUp float64, q map[string]float64, outcomes []float64, sign
 		rp.SuggestedSize = math.Min(0.20, rp.KellyFraction/4)
 		rp.Note = "Quarter-Kelly sizing from the average gain and loss in the forecast range shown, capped at 20% of capital. Full Kelly is shown for reference only — it is far too aggressive given estimation error."
 	} else {
-		rp.Note = "No long position suggested for this signal."
+		rp.Note = "No position size is suggested for this forecast."
 	}
 	if rp.StopLoss == 0 {
 		rp.Note += " No stop is given: even the poor outcomes in the forecast range are above today's price."

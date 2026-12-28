@@ -77,7 +77,7 @@ type cikEntry struct {
 
 func NewService(cache Cache, userAgent string) *Service {
 	if userAgent == "" {
-		userAgent = "Hindcast personal-research-tool contact@example.com"
+		userAgent = "Forescored personal-research-tool contact@example.com"
 	}
 	return &Service{Cache: cache, UserAgent: userAgent, MaxAge: 7 * 24 * time.Hour, http: &http.Client{Timeout: 60 * time.Second}}
 }

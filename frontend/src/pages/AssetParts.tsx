@@ -501,7 +501,7 @@ function PlanTab({ report, h }: { report: Report; h: HorizonForecast }) {
         <p style={{ maxWidth: 760, lineHeight: 1.6 }}>
           {h.risk.suggestedSize > 0
             ? <>The model suggests a position of up to <strong>{pct(h.risk.suggestedSize)}</strong> of trading capital for this horizon.</>
-            : <><strong>No buy suggested{tested ? '' : ': there’s no tested signal'}.</strong> </>}{' '}
+            : <><strong>No position suggested{tested ? '' : ': there’s no tested signal'}.</strong> </>}{' '}
           If you already hold it, the lower edge of the range, about <strong className="mono">{money(h.priceTargets.p10, report.currency)}</strong> ({spct(h.returnRange.p10)}), is a reasonable place to decide in advance where you'd sell. Only 1 in 10 similar cases ended below it.
         </p>
         <RiskTab h={h} report={report} />

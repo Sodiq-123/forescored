@@ -228,7 +228,7 @@ func (p *Profile) tips(s Settings) []string {
 		t = append(t, "For long-term growth, the 1-year column and the \"Business vs price\" panel matter most. Day-to-day signals are mostly noise.")
 	}
 	if has(p.Goals, "trade") || p.Horizon == "1d" {
-		t = append(t, "Short-term forecasts often show NO EDGE, meaning they haven't beaten the usual rate in testing. Practice in the Journal with fees switched on before risking real money.")
+		t = append(t, "Short-term forecasts often show “No proven edge”, meaning they haven't beaten the usual rate in testing. Practice in the Journal with fees switched on before risking real money.")
 	}
 	if has(p.Goals, "income") {
 		t = append(t, "The app doesn't analyse dividends yet, so it can't rank income stocks for you.")

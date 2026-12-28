@@ -287,7 +287,7 @@ func TestSignalsAreMeasuredFromTheBaseRate(t *testing.T) {
 	if _, _, got := classify(weak, 0.70, 0.68); got != "HOLD" {
 		t.Errorf("weak evidence, barely above the usual rate: %s", got)
 	}
-	if line := yardstick(&HorizonForecast{PUp: 0.62, BaseRate: 0.75}); !strings.Contains(line, "-13.0 pp") || !strings.Contains(line, "signal to sell") {
+	if line := yardstick(&HorizonForecast{PUp: 0.62, BaseRate: 0.75}); !strings.Contains(line, "-13.0 pp") || !strings.Contains(line, "count as a lean down") {
 		t.Errorf("explained as %q", line)
 	}
 }

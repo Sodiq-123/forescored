@@ -227,9 +227,14 @@ func TestMixedSignals(t *testing.T) {
 		}
 		return Line{}
 	}
-	if l := line(); l.Tone != "up" || l.Text != "NVIDIA: a tested buy signal for the next trading day." {
+	if l := line(); l.Tone != "up" || l.Text != "NVIDIA: a tested lean up for the next trading day." {
 		t.Errorf("one buy: %+v", l)
 	}
+	set(0, "STRONG SELL")
+	if l := line(); l.Tone != "down" || l.Text != "NVIDIA: a tested strong lean down for the next trading day." {
+		t.Errorf("one strong sell: %+v", l)
+	}
+	set(0, "BUY")
 	set(1, "SELL")
 	if l := line(); l.Tone != "muted" {
 		t.Errorf("a buy and a sell shouldn't be coloured as one direction: %+v", l)

@@ -22,7 +22,8 @@ type Tracker struct {
 	Market *market.Service
 	Log    *slog.Logger
 
-	drift driftCache
+	drift  driftCache
+	public publicCache
 }
 
 // Resolve scores every prediction whose horizon has elapsed, once the exit
@@ -122,13 +123,19 @@ type Record struct {
 const pendingShown = 200
 
 func (t *Tracker) Summary(ctx context.Context) (*Record, error) {
+	rec, _, err := t.summarise(ctx)
+	return rec, err
+}
+
+// summarise returns the record and every scored forecast it was made from.
+func (t *Tracker) summarise(ctx context.Context) (*Record, []store.Prediction, error) {
 	res, err := t.Store.ResolvedPredictions(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	open, err := t.Store.OpenPredictions(ctx, math.MaxInt32)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rec := &Record{Counted: counted, Total: len(res), Open: len(open), ByHorizon: map[string]Stats{}, BySignal: map[string]Stats{}, ByStatus: map[string]Stats{}, Pending: open[:min(len(open), pendingShown)]}
 	group := func(key func(store.Prediction) string, prob func(store.Prediction) float64) map[string]Stats {
@@ -174,7 +181,7 @@ func (t *Tracker) Summary(ctx context.Context) (*Record, error) {
 	} else {
 		rec.Recent = res
 	}
-	return rec, nil
+	return rec, res, nil
 }
 
 func stats(ps []store.Prediction, prob func(store.Prediction) float64) Stats {
@@ -190,19 +197,14 @@ func stats(ps []store.Prediction, prob func(store.Prediction) float64) Stats {
 		s.N++
 		up += y
 		brier += (pu - y) * (pu - y)
+		hit += b2f(right(p.Signal, pu, r))
 		switch {
 		case strings.Contains(p.Signal, "BUY"):
-			hit += y
 			ret += r
 			calls++
 		case strings.Contains(p.Signal, "SELL"):
-			hit += 1 - y
 			ret -= r
 			calls++
-		default:
-			if (pu > 0.5) == (r > 0) {
-				hit++
-			}
 		}
 	}
 	if s.N > 0 {
@@ -213,6 +215,19 @@ func stats(ps []store.Prediction, prob func(store.Prediction) float64) Stats {
 		s.AvgReturn = ret / calls
 	}
 	return s
+}
+
+// right says whether a forecast was a hit: a BUY that rose, a SELL that
+// didn't, or without either, a probability on the side it went.
+func right(signal string, pUp, r float64) bool {
+	switch {
+	case strings.Contains(signal, "BUY"):
+		return r > 0
+	case strings.Contains(signal, "SELL"):
+		return r <= 0
+	default:
+		return (pUp > 0.5) == (r > 0)
+	}
 }
 
 func b2f(b bool) float64 {

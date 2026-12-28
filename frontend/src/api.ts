@@ -1003,6 +1003,31 @@ export interface TrackRecord {
   drift: (Drift & { symbol: string; horizon: string })[] | null
 }
 
+/** The track record as anyone can see it, signed in or not. */
+export interface PublicTrackRecord {
+  counted: string
+  total: number
+  open: number
+  since: string // YYYY-MM-DD, or '' before the first forecast
+  lastScored: string // YYYY-MM-DD, or '' before the first score
+  overall: TrackStats
+  byHorizon: Record<string, TrackStats>
+  noEdge: number // scored forecasts labelled "no proven edge" when made
+  recent: PublicForecast[] | null
+}
+
+export interface PublicForecast {
+  symbol: string
+  horizon: string
+  madeOn: string
+  scoredOn: string
+  signal: string
+  status: string
+  pUp: number
+  return: number
+  right: boolean
+}
+
 export interface SearchResult {
   symbol: string
   name: string
@@ -1172,6 +1197,13 @@ export interface Invite {
   revoked: boolean
   createdBy: string
   createdAt: string
+}
+
+export interface InviteRequest {
+  id: number
+  email: string
+  createdAt: string
+  invitedAt: string | null
 }
 
 export type ProfileInput = Omit<Profile, 'quiz' | 'updatedAt'> & { quizAnswers?: Record<string, number> }
@@ -1410,7 +1442,17 @@ export const auth = {
   invites: () => req<Invite[]>('GET', '/api/admin/invites'),
   createInvite: (b: { note: string; maxUses: number; days: number; role: string }) => req<{ id: number; code: string; link: string }>('POST', '/api/admin/invites', b),
   revokeInvite: (id: number) => req('DELETE', `/api/admin/invites/${id}`),
+  inviteRequests: () => req<InviteRequest[] | null>('GET', '/api/admin/invite-requests'),
+  sendInvite: (id: number) => req<{ link: string; emailed: boolean }>('POST', `/api/admin/invite-requests/${id}/invite`),
+  deleteInviteRequest: (id: number) => req('DELETE', `/api/admin/invite-requests/${id}`),
 }
+
+/** What the pages for signed-out visitors use. */
+export const publicApi = {
+  requestInvite: (email: string) => req<{ ok: boolean }>('POST', '/api/invite-requests', { email }),
+  trackRecord: () => req<PublicTrackRecord>('GET', '/api/public/track-record'),
+}
+export const PUBLIC_RECORD_CSV = '/api/public/track-record.csv'
 
 export const api = {
   status: () => req<Status>('GET', '/api/status'),

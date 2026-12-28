@@ -68,13 +68,18 @@ func AppSaidFrom(available bool, signal, status string, pUp, base float64) AppSa
 	// trades; most days with no proven edge get no call.
 	a.Lean = LeanOf(signal)
 	a.Tested = status == "validated" && a.Lean == "up"
-	mark := statusMark[status]
+	a.Text = a.words()
+	return a
+}
+
+// words is the one-line reading of an available analysis.
+func (a AppSaid) words() string {
+	mark := statusMark[a.Status]
 	if mark == "" {
 		mark = "○ not proven"
 	}
-	call := map[string]string{"up": "buy call", "down": "sell call", "": "no call"}[a.Lean]
-	a.Text = fmt.Sprintf("%s · %s · %.0f%% chance higher in a month (usually %.0f%%).", mark, call, pUp*100, base*100)
-	return a
+	call := map[string]string{"up": "up call", "down": "down call", "": "no call"}[a.Lean]
+	return fmt.Sprintf("%s · %s · %.0f%% chance higher in a month (usually %.0f%%).", mark, call, a.PUp*100, a.BaseRate*100)
 }
 
 // roundBody is a prepared round as stored.
@@ -486,6 +491,9 @@ func decode(r store.PracticeRound) (roundBody, *AppSaid) {
 	}
 	var a AppSaid
 	_ = json.Unmarshal(r.App, &a)
+	if a.Available {
+		a.Text = a.words() // rounds stored earlier have the old wording
+	}
 	return b, &a
 }
 
@@ -551,13 +559,13 @@ func appLine(a AppSaid, b roundBody) string {
 		move = fmt.Sprintf("A month later the price was %.0f%% lower.", -later*100)
 	}
 	if a.Lean == "" {
-		return fmt.Sprintf("No buy or sell call, %s. %s", statusWords[a.Status], move)
+		return fmt.Sprintf("No up or down call, %s. %s", statusWords[a.Status], move)
 	}
 	right := " One wrong call proves little either way."
 	if (a.Lean == "up") == (later > 0) {
 		right = " One right call proves little either way."
 	}
-	return fmt.Sprintf("A %s call, with %s. %s%s", map[string]string{"up": "buy", "down": "sell"}[a.Lean], statusWords[a.Status], move, right)
+	return fmt.Sprintf("%s call, with %s. %s%s", map[string]string{"up": "An up", "down": "A down"}[a.Lean], statusWords[a.Status], move, right)
 }
 
 // Practice returns the practice page's data.
@@ -714,17 +722,17 @@ func summarise(rows []store.PracticeRound) *SetSummary {
 	}
 	side := func(n, wins int, call string) string {
 		if n == 1 {
-			return fmt.Sprintf("Your one buy on a day the app said %s %s money.", call, map[bool]string{true: "made", false: "didn't make"}[wins == 1])
+			return fmt.Sprintf("Your one buy on a day the app made %s call %s money.", call, map[bool]string{true: "made", false: "didn't make"}[wins == 1])
 		}
-		return fmt.Sprintf("On days the app said %s, %d of your %d buys made money.", call, wins, n)
+		return fmt.Sprintf("On days the app made %s call, %d of your %d buys made money.", call, wins, n)
 	}
 	switch {
 	case withApp > 0 && against > 0:
-		sm.Lines = append(sm.Lines, side(withApp, withAppWins, "buy")+" "+side(against, againstWins, "sell"))
+		sm.Lines = append(sm.Lines, side(withApp, withAppWins, "an up")+" "+side(against, againstWins, "a down"))
 	case withApp > 0:
-		sm.Lines = append(sm.Lines, side(withApp, withAppWins, "buy"))
+		sm.Lines = append(sm.Lines, side(withApp, withAppWins, "an up"))
 	case against > 0:
-		sm.Lines = append(sm.Lines, side(against, againstWins, "sell"))
+		sm.Lines = append(sm.Lines, side(against, againstWins, "a down"))
 	}
 	sm.Worth = sharedByLosers(buys)
 	return sm

@@ -116,6 +116,7 @@ func (n *Notifier) SignalChanges(ctx context.Context, prev, cur *engine.Report) 
 		if was == "" {
 			was = "none"
 		}
+		was, now = engine.SignalText(was), engine.SignalText(now)
 		lines = append(lines, fmt.Sprintf("• %s: %s → <b>%s</b> (P(up) %.0f%%, %s)", h.Label, html.EscapeString(was), html.EscapeString(now), 100*h.PUp, h.Status))
 	}
 	if len(lines) == 0 {
@@ -130,7 +131,7 @@ func (n *Notifier) SignalChanges(ctx context.Context, prev, cur *engine.Report) 
 func (n *Notifier) Drift(ctx context.Context, rows []tracker.DriftRow) {
 	for _, d := range rows {
 		n.once(ctx, "drift|"+d.Symbol+"|"+d.Horizon, 30*24*time.Hour, fmt.Sprintf(
-			"⚠️ <b>%s %s</b>: the last %d live forecasts scored worse than the base rate (Brier %.3f vs %.3f). Its signals are shown as NO EDGE until the live record recovers.",
+			"⚠️ <b>%s %s</b>: the last %d live forecasts scored worse than the base rate (Brier %.3f vs %.3f). Its signals are shown as “No proven edge” until the live record recovers.",
 			html.EscapeString(d.Symbol), d.Horizon, d.N, d.Brier, d.BaseBrier))
 	}
 }

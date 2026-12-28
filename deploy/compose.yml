@@ -1,19 +1,19 @@
-# Hindcast on one server: Postgres, the app, and Caddy for automatic HTTPS.
+# Forescored on one server: Postgres, the app, and Caddy for automatic HTTPS.
 # See docs/HOSTING.md. Run from this folder:  docker compose up -d --build
-name: hindcast
+name: forescored
 
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: hindcast
-      POSTGRES_USER: hindcast
+      POSTGRES_DB: forescored
+      POSTGRES_USER: forescored
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
     volumes:
       - db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U hindcast -d hindcast"]
+      test: ["CMD-SHELL", "pg_isready -U forescored -d forescored"]
       interval: 10s
       retries: 6
 
@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
     env_file: app.env
     environment:
-      DATABASE_URL: postgres://hindcast:${POSTGRES_PASSWORD}@db:5432/hindcast?sslmode=disable
+      DATABASE_URL: postgres://forescored:${POSTGRES_PASSWORD}@db:5432/forescored?sslmode=disable
       ADDR: ":8080"
       TRUSTED_PROXIES: "1" # Caddy, and nothing else, sits in front
     depends_on:

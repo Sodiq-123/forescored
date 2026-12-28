@@ -15,7 +15,9 @@ import (
 
 	"github.com/sodiq/financial-market/backend/internal/journal"
 	"github.com/sodiq/financial-market/backend/internal/learn"
+	"github.com/sodiq/financial-market/backend/internal/mail"
 	"github.com/sodiq/financial-market/backend/internal/store"
+	"github.com/sodiq/financial-market/backend/internal/tracker"
 )
 
 type client struct {
@@ -58,6 +60,11 @@ func (c *client) do(method, path string, body any, out any, noCSRF ...bool) int 
 // market data left out.
 func newTestServer(t *testing.T, st *store.Store) http.Handler {
 	t.Helper()
+	return newTestServerWithMail(t, st, nil)
+}
+
+func newTestServerWithMail(t *testing.T, st *store.Store, mailer *mail.Sender) http.Handler {
+	t.Helper()
 	cfg := Config{
 		Signup: "invite", SetupCode: "first-account-code", AppURL: "http://oracle.test",
 		DefaultWatch: []string{"SPY"}, MemberResearch: 2, MemberAIRuns: 10,
@@ -66,7 +73,7 @@ func newTestServer(t *testing.T, st *store.Store) http.Handler {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); jobs.Wait() })
 	background := func(task func(context.Context)) { jobs.Go(func() { task(ctx) }) }
-	return NewServer(slog.New(slog.DiscardHandler), cfg, background, st, nil, nil, nil, nil, nil, nil, nil, nil,
+	return NewServer(slog.New(slog.DiscardHandler), cfg, background, st, mailer, nil, nil, &tracker.Tracker{Store: st}, nil, nil, nil, nil,
 		&journal.Service{Store: st}, &learn.Service{Store: st}, nil, nil, nil, nil)
 }
 
