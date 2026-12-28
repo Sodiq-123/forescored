@@ -91,8 +91,10 @@ func (c *Collector) fetchRSS(ctx context.Context, u, scope, query string, limit 
 	}
 	var out []Article
 	for _, it := range feed.Channel.Items {
-		title := html.UnescapeString(strings.TrimSpace(it.Title))
-		src := strings.TrimSpace(it.Source.Name)
+		// One line each: a line break inside a headline could pass for another
+		// article in Claude's prompt.
+		title := oneLine(html.UnescapeString(it.Title))
+		src := oneLine(it.Source.Name)
 		// Google News appends " - Source" to titles.
 		if src != "" && strings.HasSuffix(title, " - "+src) {
 			title = strings.TrimSuffix(title, " - "+src)
@@ -204,9 +206,10 @@ var tagRe = regexp.MustCompile(`<[^>]*>`)
 var spaceRe = regexp.MustCompile(`\s+`)
 
 func stripHTML(s string) string {
-	s = html.UnescapeString(tagRe.ReplaceAllString(s, " "))
-	return strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
+	return oneLine(html.UnescapeString(tagRe.ReplaceAllString(s, " ")))
 }
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func truncate(s string, n int) string {
 	r := []rune(s)
@@ -216,7 +219,9 @@ func truncate(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-var nonAlnumRe = regexp.MustCompile(`[^a-zA-Z0-9 ]`)
+// Letters of every script count: dropping them would give all Japanese or
+// Arabic headlines the same id, and each other's judgments.
+var nonAlnumRe = regexp.MustCompile(`[^\p{L}\p{N} ]`)
 
 func articleID(title string) string {
 	norm := strings.ToLower(spaceRe.ReplaceAllString(nonAlnumRe.ReplaceAllString(title, ""), " "))

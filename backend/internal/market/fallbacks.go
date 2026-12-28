@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,7 +19,9 @@ import (
 type CoinGecko struct {
 	c      *politeClient
 	apiKey string
-	ids    map[string]string
+
+	mu  sync.Mutex        // symbols are fetched concurrently
+	ids map[string]string // base ticker -> coin id
 }
 
 func NewCoinGecko(apiKey string) *CoinGecko {
@@ -35,7 +38,10 @@ func (g *CoinGecko) headers() map[string]string {
 }
 
 func (g *CoinGecko) coinID(ctx context.Context, base string) (string, error) {
-	if id, ok := g.ids[base]; ok {
+	g.mu.Lock()
+	id, ok := g.ids[base]
+	g.mu.Unlock()
+	if ok {
 		return id, nil
 	}
 	body, err := g.c.get(ctx, "https://api.coingecko.com/api/v3/search?query="+url.QueryEscape(base), g.headers())
@@ -61,7 +67,9 @@ func (g *CoinGecko) coinID(ctx context.Context, base string) (string, error) {
 	if best == "" {
 		return "", ErrNotFound
 	}
+	g.mu.Lock()
 	g.ids[base] = best
+	g.mu.Unlock()
 	return best, nil
 }
 
@@ -78,9 +86,15 @@ func (g *CoinGecko) Fetch(ctx context.Context, symbol string) (*Series, error) {
 	if quote == "usdt" {
 		quote = "usd"
 	}
-	id, err := g.coinID(ctx, base)
-	if err != nil {
-		return nil, fmt.Errorf("coingecko %s: %w", symbol, err)
+	// Several coins share a meme ticker, so the verified id wins over a search.
+	var id string
+	if m, ok := MemeCoinForTicker(symbol); ok {
+		id = m.ID
+	} else {
+		var err error
+		if id, err = g.coinID(ctx, base); err != nil {
+			return nil, fmt.Errorf("coingecko %s: %w", symbol, err)
+		}
 	}
 	u := fmt.Sprintf("https://api.coingecko.com/api/v3/coins/%s/market_chart?vs_currency=%s&days=365&interval=daily", id, quote)
 	body, err := g.c.get(ctx, u, g.headers())
@@ -186,11 +200,14 @@ func (t *TwelveData) Fetch(ctx context.Context, symbol string) (*Series, error) 
 	if !ok {
 		return nil, ErrNotFound
 	}
-	q := url.Values{"symbol": {sym}, "interval": {"1day"}, "outputsize": {"5000"}, "apikey": {t.apiKey}, "adjust": {"all"}}
+	q := url.Values{"symbol": {sym}, "interval": {"1day"}, "outputsize": {"5000"}, "adjust": {"all"}}
 	if exch != "" {
 		q.Set("exchange", exch)
 	}
-	body, err := t.c.get(ctx, "https://api.twelvedata.com/time_series?"+q.Encode(), nil)
+	body, err := t.c.get(ctx, "https://api.twelvedata.com/time_series?"+q.Encode(),
+		// In a header, not the URL: Go puts the URL in network errors, which
+		// are logged and shown to users.
+		map[string]string{"Authorization": "apikey " + t.apiKey})
 	if err != nil {
 		return nil, fmt.Errorf("twelvedata %s: %w", symbol, err)
 	}
@@ -222,7 +239,11 @@ func (t *TwelveData) Fetch(ctx context.Context, symbol string) (*Series, error) 
 		if len(d) > 10 {
 			d = d[:10]
 		}
-		bars = append(bars, Bar{Date: d, Open: pf(v["open"]), High: pf(v["high"]), Low: pf(v["low"]), Close: pf(v["close"]), Volume: pf(v["volume"])})
+		b := Bar{Date: d, Open: pf(v["open"]), High: pf(v["high"]), Low: pf(v["low"]), Close: pf(v["close"]), Volume: pf(v["volume"])}
+		if b.Close <= 0 {
+			continue
+		}
+		bars = append(bars, b)
 	}
 	sort.Slice(bars, func(i, j int) bool { return bars[i].Date < bars[j].Date })
 	if len(bars) == 0 {
@@ -237,14 +258,10 @@ func (t *TwelveData) Fetch(ctx context.Context, symbol string) (*Series, error) 
 	case strings.HasPrefix(symbol, "^"):
 		class = ClassIndex
 	}
-	offset := 0
-	if loc, err := time.LoadLocation(r.Meta.TZ); err == nil {
-		_, offset = time.Now().In(loc).Zone()
-	}
 	return &Series{
 		Meta: Meta{
 			Symbol: strings.ToUpper(symbol), Name: strings.ToUpper(symbol), Currency: r.Meta.Currency,
-			Exchange: r.Meta.Exchange, Class: class, Timezone: r.Meta.TZ, GMTOffset: offset,
+			Exchange: r.Meta.Exchange, Class: class, Timezone: r.Meta.TZ, GMTOffset: zoneOffset(r.Meta.TZ, 0),
 			Price: bars[len(bars)-1].Close, PriceTime: time.Now(), Provider: "twelvedata",
 		},
 		Bars: bars, FetchedAt: time.Now(),
@@ -332,19 +349,29 @@ func (n *NasdaqPrices) Fetch(ctx context.Context, symbol string) (*Series, error
 		}
 		bars = append(bars, b)
 	}
+	if len(bars) == 0 {
+		return nil, fmt.Errorf("nasdaq %s: no usable rows: %w", symbol, ErrNotFound)
+	}
 	sort.Slice(bars, func(i, j int) bool { return bars[i].Date < bars[j].Date })
 	if name == "" {
 		name = sym
 	}
-	offset := -4 * 3600
-	if loc, err := time.LoadLocation("America/New_York"); err == nil {
-		_, offset = time.Now().In(loc).Zone()
-	}
 	return &Series{
 		Meta: Meta{Symbol: strings.ToUpper(symbol), Name: name, Currency: "USD", Exchange: "US (Nasdaq data)", Class: class,
-			Timezone: "America/New_York", GMTOffset: offset, Price: bars[len(bars)-1].Close, PriceTime: time.Now(), Provider: "nasdaq"},
+			Timezone: "America/New_York", GMTOffset: zoneOffset("America/New_York", -5*3600), Price: bars[len(bars)-1].Close, PriceTime: time.Now(), Provider: "nasdaq"},
 		Bars: bars, FetchedAt: time.Now(),
 	}, nil
+}
+
+// zoneOffset is a timezone's current offset in seconds east of UTC, or
+// fallback when the system has no data for it.
+func zoneOffset(name string, fallback int) int {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return fallback
+	}
+	_, offset := time.Now().In(loc).Zone()
+	return offset
 }
 
 // CoinGeckoDay dates a CoinGecko daily point. Its daily prices are stamped at

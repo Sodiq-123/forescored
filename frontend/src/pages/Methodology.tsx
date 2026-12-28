@@ -57,7 +57,7 @@ const SECTIONS: { title: string; sum: string; body: ReactNode }[] = [
       <ul className="list">
         <li><strong>Factor model</strong> (ridge-regularised logistic regression): learns how much each input has mattered <em>for this asset</em> at each horizon. Its contributions add up exactly, which is what makes the “Drivers” breakdown possible.</li>
         <li><strong>Similar days</strong> (k-nearest neighbours): finds the most similar past days across all inputs and reports what happened next. It captures non-linear patterns and is easy to sanity-check.</li>
-        <li>The two are blended, then calibrated so the stated chances match observed frequencies. Calibration can only shrink confidence, never inflate it.</li>
+        <li>The two are blended, then calibrated so the stated chances match observed frequencies. Calibration can only shrink confidence, never inflate it. With fewer than 20 separate test periods it is skipped, and the forecast says so.</li>
       </ul>
     ),
   },
@@ -67,7 +67,8 @@ const SECTIONS: { title: string; sum: string; body: ReactNode }[] = [
     body: (
       <ul className="list">
         <li>Walk-forward testing: the model is retrained about 40 times through history, each time using only data available before the forecast date, with a purge gap so training labels never overlap the test period.</li>
-        <li>A horizon is a <strong>tested edge</strong> only if it beat the base-rate forecast (Brier skill above 0), ranks outcomes better than chance (AUC ≥ 0.52), is statistically significant (p below 0.10) and has at least 20 independent test periods.</li>
+        <li>A horizon is a <strong>tested edge</strong> only if it beat the base-rate forecast (Brier skill above 0), ranks outcomes better than chance (AUC ≥ 0.52), is statistically significant (p below 0.10, comparing the model with always guessing on the same days) and has at least 20 independent test periods.</li>
+        <li>A signal means the chance of a rise is above or below what is usual for that asset, not just above or below 50%.</li>
         <li>Scans apply a Benjamini–Hochberg false-discovery correction across all assets tested, so one lucky result among a hundred tests is demoted.</li>
         <li>An automated check confirms the system finds no edge in pure random walks.</li>
       </ul>

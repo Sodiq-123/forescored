@@ -12,11 +12,13 @@
 package pooled
 
 import (
+	"maps"
 	"math"
 	"sort"
 
 	"github.com/sodiq/financial-market/backend/internal/features"
 	"github.com/sodiq/financial-market/backend/internal/market"
+	"github.com/sodiq/financial-market/backend/internal/model"
 )
 
 // Asset is one instrument prepared for pooled training.
@@ -55,19 +57,19 @@ var noRollZ = map[string]bool{"earn_soon": true, "pead": true, "earn_react": tru
 	"skew_z": true, "vvix_z": true, "funding_z": true}
 
 const (
-	zWindow = 504 // two years
+	zYears  = 2
 	zMinObs = 126
 	zClip   = 5.0
 )
 
 // FromMatrix converts a feature matrix into a pooled-model asset.
 func FromMatrix(symbol, name string, class market.AssetClass, m *features.Matrix) *Asset {
-	a := &Asset{Symbol: symbol, Name: name, Class: class, Dates: m.Dates, Close: m.Close, Raw: m.All, Z: map[string][]float64{}}
+	a := &Asset{Symbol: symbol, Name: name, Class: class, Dates: m.Dates, Close: m.Close, Raw: maps.Clone(m.All), Z: map[string][]float64{}}
 	for k, v := range m.All {
 		if noRollZ[k] {
 			a.Z[k] = v
 		} else {
-			a.Z[k] = rollingZ(v, zWindow, zMinObs)
+			a.Z[k] = rollingZ(v, zYears*int(market.BarsPerYear(class)), zMinObs)
 		}
 	}
 	// Derived: risk-adjusted momentum, a cleaner cross-sectional signal than
@@ -163,6 +165,12 @@ type Fold struct {
 	To   string    `json:"to"`
 	W    []float64 `json:"w"`
 	B    float64   `json:"b"`
+
+	// Record scores every out-of-sample forecast from the first fold to the
+	// end of this one, all of whose outcomes were known by KnownBy. Direction
+	// models only; missing from models saved before it was added.
+	Record  *model.Metrics `json:"record,omitempty"`
+	KnownBy string         `json:"knownBy,omitempty"`
 }
 
 func (f *Fold) Prob(x []float64) float64 {

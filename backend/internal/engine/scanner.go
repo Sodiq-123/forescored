@@ -78,7 +78,9 @@ func (s *Scanner) Progress() ScanProgress {
 }
 
 // Run analyses every symbol (without the LLM, for speed and cost) and ranks
-// them. Only horizons with a validated or weak edge can rank as buys.
+// them. Only horizons with a validated edge can rank as buys.
+// A cancelled scan returns an error, not a partial ranking: the correction for
+// multiple tests needs the full set.
 func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, horizon string, onReport func(*Report)) (*ScanResult, error) {
 	s.mu.Lock()
 	if s.prog.Running {
@@ -96,8 +98,8 @@ func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, h
 		}
 	}
 	for _, sym := range extra {
-		sym = strings.ToUpper(sym)
-		if !seen[sym] {
+		sym = strings.ToUpper(strings.TrimSpace(sym))
+		if sym != "" && !seen[sym] {
 			seen[sym] = true
 			syms = append(syms, sym)
 		}
@@ -113,8 +115,8 @@ func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, h
 	res := &ScanResult{StartedAt: time.Now().UTC(), Universes: universes, Horizon: horizon}
 	var items []ScanItem
 	for _, sym := range syms {
-		if ctx.Err() != nil {
-			break
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		s.mu.Lock()
 		s.prog.Current = sym
@@ -132,6 +134,9 @@ func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, h
 		}
 		res.Scanned++
 		items = append(items, toScanItem(rep, horizon))
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	applyFDR(items, 0.10)
 	for _, item := range items {
@@ -170,9 +175,15 @@ func toScanItem(rep *Report, horizon string) ScanItem {
 			dir = -1
 		}
 		it.Score = float64(h.Conviction) + 200*math.Max(0, e.BrierSkill) + 100*dir*h.ExpectedReturn
-		if len(h.Drivers) > 0 && math.Abs(h.Drivers[0].ProbImpact) >= 0.005 {
-			it.TopReason = h.Drivers[0].Text
-		} else {
+		// The strongest input that argues for the signal, not one against it.
+		buyOrSell := strings.Contains(h.Signal, "BUY") || strings.Contains(h.Signal, "SELL")
+		for _, d := range h.Drivers {
+			if math.Abs(d.ProbImpact) >= 0.005 && (!buyOrSell || dir*d.ProbImpact > 0) {
+				it.TopReason = d.Text
+				break
+			}
+		}
+		if it.TopReason == "" {
 			for _, w := range h.Why {
 				if strings.HasPrefix(w, "Historical analogs") {
 					it.TopReason = w
@@ -192,7 +203,7 @@ const ErrScanRunning = scanErr("a scan is already running")
 // applyFDR runs a Benjamini–Hochberg false-discovery-rate correction across
 // every item in a scan. Testing 100 assets at p < 0.10 would otherwise let
 // about 10 edgeless assets through by luck. Validated items that fail the
-// correction are demoted to weak (STRONG signals become plain).
+// correction are demoted to weak, so their BUY or SELL becomes a lean.
 func applyFDR(items []ScanItem, alpha float64) {
 	var ps []float64
 	for _, it := range items {

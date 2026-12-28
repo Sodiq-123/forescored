@@ -38,22 +38,29 @@ var phrase = map[string]string{"1d": "for the next trading day", "1w": "for the 
 var later = map[string]string{"1d": "a day later", "1w": "a week later", "1m": "a month later", "1y": "a year later"}
 
 // Explain reads every available horizon. level is beginner | intermediate | advanced.
-func Explain(rep *engine.Report, level string) []Answer {
+func Explain(rep *engine.Report, level string) []Answer { return explainAt(rep, level, time.Now()) }
+
+// explainAt is Explain as read at now: dates in another year show the year.
+func explainAt(rep *engine.Report, level string, now time.Time) []Answer {
 	out := []Answer{}
 	for i := range rep.Horizons {
 		h := &rep.Horizons[i]
 		if !h.Available {
 			continue
 		}
-		out = append(out, explain(rep, h, level))
+		out = append(out, explain(rep, h, level, now))
 	}
 	return out
 }
 
-func explain(rep *engine.Report, h *engine.HorizonForecast, level string) Answer {
+func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now time.Time) Answer {
+	dayMonth := func(d string) string { return dayMonth(d, now) }
 	e := h.Validation.Ensemble
 	a := Answer{Key: h.Key, Tests: e.N, Right: e.Accuracy, Guess: e.BaseAccuracy, GuessWord: "up", Reasons: []Reason{}}
-	if e.UpRate < 0.5 {
+	// BaseAccuracy is the score of guessing whichever outcome was more common
+	// in training, which needn't be the more common one in the tests. "Up" was
+	// right UpRate of the time and "down" the rest, so the score says which.
+	if math.Abs(e.BaseAccuracy-(1-e.UpRate)) < math.Abs(e.BaseAccuracy-e.UpRate) {
 		a.GuessWord = "down"
 	}
 	name := Short(rep.Name, rep.Symbol)
@@ -80,6 +87,10 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string) Answer
 		a.Say = "Likely lower " + ph + "."
 	case h.Status == "validated":
 		a.Say = "No clear lean " + ph + ", from a model that has passed testing."
+	case h.Status == "weak" && gap <= -0.03 && p >= 0.5:
+		a.Say = "A weaker chance of a rise than usual " + ph + ", but the evidence is weak."
+	case h.Status == "weak" && gap >= 0.03 && p <= 0.5:
+		a.Say = "A better chance of a rise than usual " + ph + ", but the evidence is weak."
 	case h.Status == "weak" && math.Abs(gap) >= 0.03:
 		dir := "higher"
 		if gap < 0 {
@@ -115,6 +126,9 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string) Answer
 		more = append(more, fmt.Sprintf("Days like today were mostly followed by falls, so hold that %s loosely.", pct(p)))
 	case k.K > 0 && p < 0.5 && k.UpRate > 0.6:
 		more = append(more, fmt.Sprintf("Days like today were mostly followed by rises, so hold that %s loosely.", pct(p)))
+	}
+	if h.CalibrationNote != "" {
+		more = append(more, fmt.Sprintf("There isn't enough past data to check that %s against what really happened, so treat it as a rough figure.", pct(p)))
 	}
 	if h.EarningsInside && rep.Earnings.Next != nil && h.Bars <= 21 {
 		more = append(more, fmt.Sprintf("%s's earnings report on %s makes this less predictable than usual.", name, dayMonth(rep.Earnings.Next.Date)))
@@ -173,9 +187,11 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string) Answer
 		} else if r < 0.77 {
 			lead = "Options traders expect bigger swings than this model."
 		}
-		add(lead, fmt.Sprintf(" Option prices imply about ±%s by %s; this model expects ±%s.", pct1(o.ImpliedMove), dayMonth(o.Expiry), pct1(o.ModelMove)))
+		add(lead, fmt.Sprintf(" Option prices imply about ±%s by %s; this model expects ±%s.", pct1(o.ImpliedMove), dayMonth(h.TargetDate), pct1(o.ModelMove)))
 	}
-	if math.Abs(h.NewsShift) < 0.01 {
+	if rep.Replay != nil {
+		add("News isn't part of a replay.", " There's no archive of past headlines to replay, so this uses prices and indicators only.")
+	} else if math.Abs(h.NewsShift) < 0.01 {
 		add("News barely moves this forecast.", "")
 	} else {
 		dir := "up"
@@ -233,12 +249,12 @@ func Short(name, symbol string) string {
 	return n
 }
 
-func dayMonth(d string) string {
+func dayMonth(d string, now time.Time) string {
 	t, err := time.Parse("2006-01-02", d)
 	if err != nil {
 		return d
 	}
-	if t.Year() != time.Now().Year() {
+	if t.Year() != now.Year() {
 		return t.Format("2 Jan 2006")
 	}
 	return t.Format("2 Jan")

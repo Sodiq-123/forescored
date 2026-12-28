@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, track, type HorizonForecast, type Report, type ReplaySeries } from '../api'
 import { Loading } from '../components'
-import { pct, price, spct, tone } from '../format'
+import { longDate as longDay, pct, price, spct, tone, verdict } from '../format'
 import { HorizonCard, HorizonDetail } from './Asset'
-import { verdict } from './Dashboard'
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 const daysAgo = (n: number) => iso(new Date(Date.now() - n * 86400000))
@@ -82,7 +81,7 @@ export default function Replay() {
       <section className="panel pad-card stack" style={{ gap: 14 }}>
         <h2>Pick a day</h2>
         <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <label className="field" style={{ width: 220 }}>Symbol<input value={symbol} onChange={(e) => setSymbol(e.target.value)} placeholder="NVDA, SPY, BTC-USD" /></label>
+          <label className="field" style={{ width: 220 }}>Symbol<input value={symbol} disabled={seriesBusy} onChange={(e) => { setSymbol(e.target.value); setSeries(null) }} placeholder="NVDA, SPY, BTC-USD" /></label>
           <label className="field" style={{ width: 180 }}>Day<input type="date" value={date} max={daysAgo(1)} onChange={(e) => setDate(e.target.value)} /></label>
           <button className="primary" style={{ alignSelf: 'flex-end' }} disabled={busy || !symbol.trim()} onClick={() => run()}>{busy ? <><span className="spinner" /> Replaying…</> : 'Replay'}</button>
         </div>
@@ -117,7 +116,6 @@ export default function Replay() {
 }
 
 const LABEL: Record<string, string> = { '1d': 'Day', '1w': 'Week', '1m': 'Month', '1y': 'Year' }
-const longDay = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
 /** What it said on the day, what happened, and the full analysis folded away. */
 function ReplayResult({ rep, h, setSel }: { rep: Report; h: HorizonForecast; setSel: (k: string) => void }) {
@@ -197,7 +195,7 @@ function ReplayChart({ rep }: { rep: Report }) {
   const d = path.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.close).toFixed(1)}`).join('')
   const ticks = [lo, (lo + hi) / 2, hi]
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxHeight: 340 }}>
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxHeight: 340 }} role="img" aria-label={`Closing prices from ${path[0].date} (${price(path[0].close)}) to ${path[path.length - 1].date} (${price(path[path.length - 1].close)})`}>
       {ticks.map((t) => (
         <g key={t}>
           <line x1={P} x2={W - 20} y1={y(t)} y2={y(t)} style={{ stroke: 'var(--border)' }} />

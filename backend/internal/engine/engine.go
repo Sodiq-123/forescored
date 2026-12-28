@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -73,6 +74,9 @@ func (e *Engine) Analyze(ctx context.Context, symbol string, opt Options) (*Repo
 		cancel()
 		e.recordUsage(ctx, p.rep.Symbol, u)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	e.finish(ctx, p, an, llmErr)
 	return p.rep, nil
 }
@@ -134,6 +138,10 @@ func (e *Engine) AnalyzeBatch(ctx context.Context, symbols []string, opt Options
 				e.recordUsage(ctx, p.rep.Symbol, u)
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			items[i].Err = err
+			continue
+		}
 		e.finish(ctx, p, an, llmErr)
 		items[i].Report = p.rep
 	}
@@ -144,7 +152,8 @@ func (e *Engine) recordUsage(ctx context.Context, symbol string, u news.Usage) {
 	if e.Memory == nil || u.Model == "" {
 		return
 	}
-	if err := e.Memory.RecordUsage(ctx, symbol, u); err != nil {
+	// The tokens are already paid for, so a cancelled run still logs them.
+	if err := e.Memory.RecordUsage(context.WithoutCancel(ctx), symbol, u); err != nil {
 		e.Log.Warn("record llm usage", "err", err)
 	}
 }
@@ -159,6 +168,8 @@ func (e *Engine) llmRequest(ctx context.Context, p *pending) (news.AnalysisReque
 	if e.Memory != nil {
 		if k, err := e.Memory.LoadJudgments(ctx, p.rep.Symbol); err == nil {
 			known = k
+		} else {
+			e.Log.Warn("load judgments; every headline will be judged again", "symbol", p.rep.Symbol, "err", err)
 		}
 	}
 	req := news.AnalysisRequest{Symbol: p.rep.Symbol, Name: p.rep.Name, QuantSummary: quantSummary(p.rep)}
@@ -191,6 +202,9 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 	if err != nil {
 		return nil, err
 	}
+	if ended := prep.ser.Meta.Ended; ended != "" && opt.AsOf == "" {
+		return nil, fmt.Errorf("%s stopped trading on %s, so there is nothing to forecast", symbol, ended)
+	}
 	ser, class, mat := prep.ser, prep.class, prep.mat
 	rep := &Report{
 		Symbol: ser.Meta.Symbol, Name: ser.Meta.Name, Class: string(class), Currency: ser.Meta.Currency,
@@ -216,8 +230,12 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 		}
 		if class == market.ClassEquity || class == market.ClassETF {
 			octx, ocancel := context.WithTimeout(ctx, 20*time.Second)
-			opts, _ = e.Market.OptionsImplied(octx, symbol, rep.Price)
+			var oerr error
+			opts, oerr = e.Market.OptionsImplied(octx, symbol, rep.Price)
 			ocancel()
+			if oerr != nil && !errors.Is(oerr, market.ErrNotFound) {
+				e.Log.Warn("option chain unavailable", "symbol", symbol, "err", oerr)
+			}
 		}
 		nctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -241,6 +259,12 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 	hs := market.HorizonsFor(class)
 	results := make([]*model.Result, len(hs))
 	cross := make([]*pooled.DirApplied, len(hs))
+	skilled := func(m *pooled.DirModel) bool {
+		if opt.AsOf != "" {
+			return m.SkilledAsOf(rep.AsOf)
+		}
+		return m.Skilled()
+	}
 	if e.Pooled != nil {
 		for i, h := range hs {
 			if dm := e.Pooled.DirFor(class, h.Key); dm != nil {
@@ -248,7 +272,7 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 				if opt.AsOf != "" {
 					// The final model saw the future; use the walk-forward fold
 					// that covers the replay date instead.
-					cross[i].Live = cross[i].OOS[len(cross[i].OOS)-1]
+					useFold(cross[i], rep.AsOf)
 				}
 			}
 		}
@@ -260,18 +284,21 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 		go func(i int, h market.Horizon) {
 			defer hwg.Done()
 			var ext *model.External
-			if cross[i] != nil && cross[i].Model.Skilled() {
+			if cross[i] != nil && skilled(cross[i].Model) {
 				ext = &model.External{OOS: cross[i].OOS, Live: cross[i].Live}
 			}
 			results[i], errs[i] = model.RunWith(mat, h.Bars, market.BarsPerYear(class), e.Config, ext)
 		}(i, h)
 	}
 	hwg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	last := len(mat.Close) - 1
 	horizonBars := map[string]int{}
 	for i, h := range hs {
-		hf := HorizonForecast{Key: h.Key, Label: h.Label, Bars: h.Bars, TargetDate: targetDate(rep.AsOf, h.Bars, class)}
+		hf := HorizonForecast{Key: h.Key, Label: h.Label, Bars: h.Bars, TargetDate: targetDate(mat.Dates, h.Bars, class)}
 		res := results[i]
 		switch {
 		case errs[i] != nil:
@@ -282,7 +309,16 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 			hf.Available = true
 			horizonBars[h.Key] = h.Bars
 			e.fillQuant(&hf, res, mat, rep.Price, last)
-			fillCross(&hf, cross[i], res)
+			if ap := cross[i]; ap != nil {
+				record, testTo := &ap.Model.Validation, ap.Model.TestTo
+				if opt.AsOf != "" {
+					record, testTo = nil, ""
+					if f := ap.Model.RecordAsOf(rep.AsOf); f != nil {
+						record, testTo = f.Record, f.To
+					}
+				}
+				fillCross(&hf, ap, res, skilled(ap.Model), record, testTo)
+			}
 		}
 		rep.Horizons = append(rep.Horizons, hf)
 	}
@@ -354,7 +390,7 @@ func (e *Engine) finish(ctx context.Context, p *pending, an *news.Analysis, llmE
 		rep.News.Aggregates[hf.Key] = agg
 	}
 	if rep.Narrative == "" {
-		rep.Narrative = templateNarrative(rep)
+		rep.Narrative = templateNarrative(rep, e.Analyst == nil && p.opt.AsOf == "")
 	}
 	rep.Headline = headline(rep)
 	if p.opt.AsOf != "" {
@@ -370,6 +406,9 @@ func (e *Engine) fillQuant(hf *HorizonForecast, res *model.Result, mat *features
 	hf.PLogistic, hf.PAnalogs, hf.PRaw, hf.PModel, hf.BaseRate = lv.PLogistic, lv.PAnalogs, lv.PRaw, lv.PCalibrated, lv.BaseRate
 	hf.PUp = lv.PCalibrated
 	hf.Validation = res.Validation
+	if !res.Platt.Fitted {
+		hf.CalibrationNote = uncalibrated(res.Validation.Ensemble.NEffective)
+	}
 	hf.ExpectedReturn = lv.ExpectedRet
 	hf.PriceTargets, hf.ReturnRange = map[string]float64{}, map[string]float64{}
 	for k, q := range lv.RetQuantiles {
@@ -407,7 +446,7 @@ func (e *Engine) fillQuant(hf *HorizonForecast, res *model.Result, mat *features
 }
 
 func (e *Engine) finalise(hf *HorizonForecast, price float64, res *model.Result, mat *features.Matrix, last int, ei EarningsInfo, drift *Drift) {
-	hf.Status, hf.StatusNote, hf.Signal = classify(hf.Validation, hf.PUp)
+	hf.Status, hf.StatusNote, hf.Signal = classify(hf.Validation, hf.PUp, hf.BaseRate)
 	if drift != nil {
 		d := *drift
 		hf.Drift = &d
@@ -428,15 +467,15 @@ func (e *Engine) finalise(hf *HorizonForecast, price float64, res *model.Result,
 		hf.StatusNote += " Downgraded to HOLD: P(up) favours a fall but the expected return is positive."
 	}
 	hf.TrackAtConf = trackAt(hf.Validation, hf.PRaw)
-	hf.Conviction, hf.ConvictionParts = conviction(hf.Status, hf.PUp, hf.TrackAtConf, hf.Validation, hf.PLogistic, hf.PAnalogs)
-	scale := mat.VolDaily[last] * math.Sqrt(float64(hf.Bars))
-	q := applyEarnings(hf, ei, volAdjust(hf, mat, last, res.Live.RetQuantiles), mat.VolDaily[last])
+	hf.Conviction, hf.ConvictionParts = conviction(hf.Status, hf.PUp, hf.BaseRate, hf.TrackAtConf, hf.Validation, hf.PLogistic, hf.PAnalogs)
+	outcomes := widen(res.Live.Outcomes, volAdjust(hf, mat, last)*applyEarnings(hf, ei, mat.VolDaily[last]))
+	q := model.Quantiles(outcomes)
 	for k, v := range q {
 		hf.PriceTargets[k] = price * math.Exp(v)
 		hf.ReturnRange[k] = math.Exp(v) - 1
 	}
-	hf.Risk = riskPlan(price, hf.PUp, q, res.Live.Neighbors, scale, hf.Signal)
-	if d := (price - hf.Risk.StopLoss) / price; d > 0 {
+	hf.Risk = riskPlan(price, hf.PUp, q, outcomes, hf.Signal)
+	if d := (price - hf.Risk.StopLoss) / price; d > 0 && hf.Risk.StopLoss > 0 {
 		hf.Risk.OnePctSize = math.Min(1, 0.01/d)
 	}
 	if hf.EarningsInside && hf.Bars <= 5 && hf.Risk.SuggestedSize > 0 {
@@ -449,12 +488,38 @@ func (e *Engine) finalise(hf *HorizonForecast, price float64, res *model.Result,
 	}
 }
 
+// uncalibrated tells the reader that a probability is the models' raw output.
+func uncalibrated(periods int) string {
+	why := "past outcomes were too one-sided to check it against"
+	if periods < model.MinPeriods {
+		why = fmt.Sprintf("the test history covers only %d separate periods of this length, and at least %d are needed", periods, model.MinPeriods)
+	}
+	return "This probability is not calibrated: " + why + ". Nothing shows that such forecasts come true as often as they say, so treat it as a rough figure."
+}
+
+// yardstick explains how the signal reads the probability.
+func yardstick(hf *HorizonForecast) string {
+	gap := hf.PUp - hf.BaseRate
+	s := fmt.Sprintf("Signals measure the forecast against that base rate, not against 50%%: this one is %s from it.", pp(gap))
+	switch {
+	case gap <= -0.04 && hf.PUp >= 0.5:
+		s += " A rise is less likely than usual but still at least as likely as a fall, so it does not count as a signal to sell."
+	case gap >= 0.04 && hf.PUp <= 0.5:
+		s += " A rise is more likely than usual but still no more likely than a fall, so it does not count as a signal to buy."
+	}
+	return s
+}
+
 func whyChain(hf *HorizonForecast) []string {
 	v := hf.Validation
 	e := v.Ensemble
 	var w []string
 	w = append(w, fmt.Sprintf("Bottom line: %s probability that the price is higher %s (by %s), versus a %s base rate for any %d-bar window in this asset's history. Signal: %s.",
 		pctu(hf.PUp), barsPhrase(hf.Bars), hf.TargetDate, pctu(hf.BaseRate), hf.Bars, hf.Signal))
+	w = append(w, yardstick(hf))
+	if hf.CalibrationNote != "" {
+		w = append(w, hf.CalibrationNote)
+	}
 	w = append(w, fmt.Sprintf("Track record of this exact method on this asset: %d out-of-sample forecasts from %s to %s, each made using only data available at the time. Hit rate %s vs %s for always guessing the majority outcome; Brier skill %+.2f%%; AUC %.3f.",
 		e.N, v.TestFrom, v.TestTo, pctu(e.Accuracy), pctu(e.BaseAccuracy), 100*e.BrierSkill, e.AUC))
 	w = append(w, "Validation status: "+strings.ToUpper(hf.Status)+". "+hf.StatusNote)
@@ -479,9 +544,13 @@ func whyChain(hf *HorizonForecast) []string {
 	a := hf.Analogs
 	w = append(w, fmt.Sprintf("Historical analogs: of the %d past days that looked most like today across all %d inputs, %s were higher %s later; median outcome %s (scaled to today's volatility).",
 		a.K, len(hf.Drivers), pctu(a.UpRate), strings.TrimPrefix(barsPhrase(hf.Bars), "in "), pct(a.MedianReturn)))
-	agree := "agree"
-	if (hf.PLogistic > 0.5) != (hf.PAnalogs > 0.5) {
-		agree = "DISAGREE — lower confidence"
+	agree := "agree on whether that is above or below the base rate"
+	if (hf.PLogistic > hf.BaseRate) != (hf.PAnalogs > hf.BaseRate) {
+		agree = "DISAGREE on whether that is above or below the base rate — lower confidence"
+	}
+	outcome := "calibrated to"
+	if hf.CalibrationNote != "" {
+		outcome = "left uncalibrated at"
 	}
 	if ca := hf.CrossAsset; ca != nil && !ca.Used {
 		w = append(w, fmt.Sprintf("The cross-asset model (trained on %d %s assets) says %s, but it is NOT used: it has not beaten the base rate out-of-sample for this horizon (Brier skill %+.2f%%, p=%.2f).",
@@ -489,10 +558,10 @@ func whyChain(hf *HorizonForecast) []string {
 	}
 	if hf.PCross != nil && hf.CrossAsset != nil {
 		ca := hf.CrossAsset
-		w = append(w, fmt.Sprintf("Model components: linear factor model %s, analog model %s, cross-asset model %s (trained on %d %s assets; out-of-sample hit rate %s vs %s naive, Brier skill %+.2f%%); blended equally and calibrated to %s.",
-			pctu(hf.PLogistic), pctu(hf.PAnalogs), pctu(*hf.PCross), ca.Assets, ca.Pool, pctu(ca.Overall.Accuracy), pctu(ca.Overall.BaseAccuracy), 100*ca.Overall.BrierSkill, pctu(hf.PModel)))
+		w = append(w, fmt.Sprintf("Model components: linear factor model %s, analog model %s, cross-asset model %s (trained on %d %s assets; out-of-sample hit rate %s vs %s naive, Brier skill %+.2f%%); blended equally and %s %s.",
+			pctu(hf.PLogistic), pctu(hf.PAnalogs), pctu(*hf.PCross), ca.Assets, ca.Pool, pctu(ca.Overall.Accuracy), pctu(ca.Overall.BaseAccuracy), 100*ca.Overall.BrierSkill, outcome, pctu(hf.PModel)))
 	} else {
-		w = append(w, fmt.Sprintf("Model components: linear factor model %s, analog model %s (they %s); blended and calibrated to %s.", pctu(hf.PLogistic), pctu(hf.PAnalogs), agree, pctu(hf.PModel)))
+		w = append(w, fmt.Sprintf("Model components: linear factor model %s, analog model %s (they %s); blended and %s %s.", pctu(hf.PLogistic), pctu(hf.PAnalogs), agree, outcome, pctu(hf.PModel)))
 	}
 	if math.Abs(hf.NewsShift) >= 0.001 {
 		w = append(w, fmt.Sprintf("News flow shifts the forecast by %s (bounded overlay; see the news section for each article's reasoning).", pp(hf.NewsShift)))
@@ -503,9 +572,12 @@ func whyChain(hf *HorizonForecast) []string {
 		w = append(w, hf.EarningsNote)
 	}
 
-	w = append(w, fmt.Sprintf("Expected range (10th–90th percentile): %s to %s; expected return %s. Suggested stop %s, target %s.",
-		pct(hf.ReturnRange["p10"]), pct(hf.ReturnRange["p90"]), pct(hf.ExpectedReturn), num(hf.Risk.StopLoss), num(hf.Risk.TakeProfit)))
-	return w
+	rng := fmt.Sprintf("Expected range (10th–90th percentile): %s to %s; expected return %s.",
+		pct(hf.ReturnRange["p10"]), pct(hf.ReturnRange["p90"]), pct(hf.ExpectedReturn))
+	if hf.Risk.StopLoss > 0 && hf.Risk.TakeProfit > 0 {
+		rng += fmt.Sprintf(" Suggested stop %s, target %s.", num(hf.Risk.StopLoss), num(hf.Risk.TakeProfit))
+	}
+	return append(w, rng)
 }
 
 func barsPhrase(n int) string {
@@ -525,7 +597,7 @@ func headline(r *Report) string {
 	return strings.Join(parts, " · ")
 }
 
-func templateNarrative(r *Report) string {
+func templateNarrative(r *Report, noKey bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%s) last traded at %s %s (%s on the day).\n\n", r.Name, r.Symbol, num(r.Price), r.Currency, pct(r.Change1d))
 	for _, h := range r.Horizons {
@@ -539,7 +611,7 @@ func templateNarrative(r *Report) string {
 		case "weak":
 			fmt.Fprintf(&b, "Out-of-sample evidence is weak; treat as a tilt. ")
 		default:
-			fmt.Fprintf(&b, "No demonstrated edge here, so this is effectively a coin flip. ")
+			fmt.Fprintf(&b, "No demonstrated edge here: go by how often it usually rises (%s), not by this forecast. ", pctu(h.BaseRate))
 		}
 		if len(h.GroupImpact) > 0 {
 			g := h.GroupImpact[0]
@@ -547,8 +619,10 @@ func templateNarrative(r *Report) string {
 		}
 		b.WriteString("\n\n")
 	}
-	b.WriteString("Set ANTHROPIC_API_KEY to get a written analysis of the news flow and an expert narrative.")
-	return b.String()
+	if noKey {
+		b.WriteString("Set ANTHROPIC_API_KEY to get a written analysis of the news flow and an expert narrative.")
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func quantSummary(r *Report) string {
@@ -560,9 +634,12 @@ func quantSummary(r *Report) string {
 			continue
 		}
 		e := h.Validation.Ensemble
-		st, _, _ := classify(h.Validation, h.PModel)
+		st, _, _ := classify(h.Validation, h.PModel, h.BaseRate)
 		fmt.Fprintf(&b, "\n[%s, %d bars] P(up) model=%.1f%% (base rate %.1f%%). Validation: %s, OOS hit %.1f%% vs baseline %.1f%%, Brier skill %+.2f%%, AUC %.3f, n_eff=%d.\n",
 			h.Label, h.Bars, 100*h.PModel, 100*h.BaseRate, st, 100*e.Accuracy, 100*e.BaseAccuracy, 100*e.BrierSkill, e.AUC, e.NEffective)
+		if h.CalibrationNote != "" {
+			fmt.Fprintf(&b, "  %s\n", h.CalibrationNote)
+		}
 		for i, d := range h.Drivers {
 			if i >= 5 {
 				break
@@ -628,14 +705,30 @@ func chart(ser *market.Series, mat *features.Matrix, n int) Chart {
 	return c
 }
 
-// targetDate approximates the calendar date the horizon resolves on.
-func targetDate(asOf string, bars int, class market.AssetClass) string {
-	d, err := time.Parse("2006-01-02", asOf)
+// targetDate approximates the calendar date the horizon resolves on, bars
+// after the last of dates. Short horizons count weekdays (exchange holidays
+// aren't known). Over a year holidays add up to about two weeks, so long
+// horizons take as many days as the last such stretch of this asset's bars.
+func targetDate(dates []string, bars int, class market.AssetClass) string {
+	last := len(dates) - 1
+	if last < 0 {
+		return ""
+	}
+	d, err := time.Parse("2006-01-02", dates[last])
 	if err != nil {
 		return ""
 	}
 	if class == market.ClassCrypto {
 		return d.AddDate(0, 0, bars).Format("2006-01-02")
+	}
+	if bars > 63 && last >= bars {
+		if from, err := time.Parse("2006-01-02", dates[last-bars]); err == nil {
+			d = d.Add(d.Sub(from))
+			for d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+				d = d.AddDate(0, 0, 1)
+			}
+			return d.Format("2006-01-02")
+		}
 	}
 	for k := 0; k < bars; {
 		d = d.AddDate(0, 0, 1)
@@ -663,17 +756,46 @@ func SortByOpportunity(items []ScanItem) {
 	})
 }
 
-func fillCross(hf *HorizonForecast, ap *pooled.DirApplied, res *model.Result) {
-	if ap == nil || math.IsNaN(ap.Live) {
+// useFold replaces the final cross-asset model, which was trained on data
+// after the replay date, with the walk-forward fold covering that date: for the
+// forecast and for the inputs shown to explain it.
+func useFold(ap *pooled.DirApplied, asOf string) {
+	ap.Live = ap.OOS[len(ap.OOS)-1]
+	for _, f := range ap.Model.Folds {
+		if asOf < f.From || asOf > f.To {
+			continue
+		}
+		weight := make(map[string]float64, len(f.W))
+		for j, k := range ap.Model.Keys {
+			weight[k] = f.W[j]
+		}
+		for i := range ap.Drivers {
+			d := &ap.Drivers[i]
+			d.Weight = weight[d.Key]
+			d.Contribution = d.Weight * d.Z
+			d.ProbImpact = ap.Live * (1 - ap.Live) * d.Contribution
+		}
+		sort.Slice(ap.Drivers, func(i, j int) bool {
+			return math.Abs(ap.Drivers[i].Contribution) > math.Abs(ap.Drivers[j].Contribution)
+		})
+		return
+	}
+}
+
+// fillCross describes the cross-asset model's part in a forecast. record is
+// its out-of-sample record as known at the forecast date; with none there is
+// nothing to judge it by, so it is left out.
+func fillCross(hf *HorizonForecast, ap *pooled.DirApplied, res *model.Result, used bool, record *model.Metrics, testTo string) {
+	if record == nil || math.IsNaN(ap.Live) {
 		return
 	}
 	p := ap.Live
-	if ap.Model.Skilled() {
+	if used {
 		hf.PCross = &p
 	}
 	m := ap.Model
-	ca := &CrossAssetInfo{Pool: m.Pool, Used: m.Skilled(), Assets: len(m.Assets), InSample: ap.InSample, P: p, Overall: m.Validation,
-		OnAsset: res.Validation.External, TestFrom: m.TestFrom, TestTo: m.TestTo, TrainedAt: m.TrainedAt}
+	ca := &CrossAssetInfo{Pool: m.Pool, Used: used, Assets: len(m.Assets), InSample: ap.InSample, P: p, Overall: *record,
+		OnAsset: res.Validation.External, TestFrom: m.TestFrom, TestTo: testTo, TrainedAt: m.TrainedAt}
 	for i, d := range ap.Drivers {
 		if i >= 12 {
 			break

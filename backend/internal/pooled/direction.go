@@ -1,9 +1,12 @@
 package pooled
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"math"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -68,7 +71,12 @@ type DirModel struct {
 	TestFrom   string                `json:"testFrom"`
 	TestTo     string                `json:"testTo"`
 	TrainedAt  time.Time             `json:"trainedAt"`
+	Windows    int                   `json:"windows"` // cryptoWindows when trained; a crypto model from before is not used
 }
+
+// cryptoWindows changes when the length of the crypto inputs does: weights
+// learned on 21-day returns mean nothing when applied to 30-day ones.
+const cryptoWindows = 1
 
 type AssetScore struct {
 	N        int     `json:"n"`
@@ -111,7 +119,7 @@ type DirConfig struct {
 func DefaultDirConfig() DirConfig { return DirConfig{Years: 16, MinYears: 4, Blocks: 20} }
 
 // TrainDir fits and walk-forward validates a pooled direction model.
-func TrainDir(pool string, h market.Horizon, assets []*Asset, cfg DirConfig) (*DirModel, error) {
+func TrainDir(ctx context.Context, pool string, h market.Horizon, assets []*Asset, cfg DirConfig) (*DirModel, error) {
 	keys := DirKeys(pool)
 	windowStart := addYears(time.Now().UTC().Format("2006-01-02"), -cfg.Years)
 	stride := max(1, h.Bars/5)
@@ -141,7 +149,7 @@ func TrainDir(pool string, h market.Horizon, assets []*Asset, cfg DirConfig) (*D
 	if len(blocks) == 0 {
 		return nil, errors.New("not enough pooled history for validation")
 	}
-	m := &DirModel{Pool: pool, Horizon: h.Key, Bars: h.Bars, Keys: keys, Assets: syms, Rows: len(rows), TrainedAt: time.Now().UTC()}
+	m := &DirModel{Pool: pool, Horizon: h.Key, Bars: h.Bars, Keys: keys, Assets: syms, Rows: len(rows), TrainedAt: time.Now().UTC(), Windows: cryptoWindows}
 	for _, k := range keys {
 		m.Labels = append(m.Labels, labelFor(k))
 	}
@@ -159,8 +167,11 @@ func TrainDir(pool string, h market.Horizon, assets []*Asset, cfg DirConfig) (*D
 	var ferr error
 	var mu sync.Mutex
 	for bi, b := range blocks {
-		wg.Add(1)
 		sem <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
 		go func(bi int, from, to string) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -183,18 +194,24 @@ func TrainDir(pool string, h market.Horizon, assets []*Asset, cfg DirConfig) (*D
 		}(bi, b[0], b[1])
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if ferr != nil {
 		return nil, ferr
 	}
 	var p, y, base []float64
-	testDates := map[string]bool{}
+	var day []int
+	calendar := tradingDays(assets)
 	per := map[int][2]int{}
+	m.TestFrom, m.TestTo = blocks[0][0], blocks[len(blocks)-1][1]
+	knownBy := ""
 	for _, o := range outs {
-		m.Folds = append(m.Folds, o.fold)
 		for i, ri := range o.idx {
 			r := rows[ri]
 			p, y, base = append(p, o.p[i]), append(y, r.y), append(base, o.base)
-			testDates[r.date] = true
+			day = append(day, calendar[r.date])
+			knownBy = max(knownBy, r.labelEnd)
 			c := per[r.asset]
 			c[0]++
 			if (o.p[i] > 0.5) == (r.y == 1) {
@@ -202,12 +219,11 @@ func TrainDir(pool string, h market.Horizon, assets []*Asset, cfg DirConfig) (*D
 			}
 			per[r.asset] = c
 		}
+		rec := model.ComputeMetricsN(p, y, base, day, h.Bars, independentPeriods(assets, m.TestFrom, o.fold.To, h.Bars))
+		o.fold.Record, o.fold.KnownBy = &rec, knownBy
+		m.Folds = append(m.Folds, o.fold)
+		m.Validation = rec
 	}
-	// Independent periods are distinct dates (not asset-dates), divided by the
-	// horizon and the sampling stride already applied.
-	nEff := len(testDates) * stride / max(1, h.Bars)
-	m.Validation = model.ComputeMetricsN(p, y, base, nEff)
-	m.TestFrom, m.TestTo = blocks[0][0], blocks[len(blocks)-1][1]
 	m.PerAsset = map[string]AssetScore{}
 	for ai, c := range per {
 		m.PerAsset[assets[ai].Symbol] = AssetScore{N: c[0], Accuracy: float64(c[1]) / float64(c[0])}
@@ -219,6 +235,34 @@ func TrainDir(pool string, h market.Horizon, assets []*Asset, cfg DirConfig) (*D
 	final.From = m.TestTo
 	m.Final = *final
 	return m, nil
+}
+
+// independentPeriods counts the non-overlapping label windows in a test span:
+// trading days of the best-covered asset ÷ horizon. Counting distinct sampled
+// dates instead would overstate it, because assets with different listing dates
+// or holidays are sampled on different days of the same overlapping window.
+func independentPeriods(assets []*Asset, from, to string, bars int) int {
+	days := 0
+	for _, a := range assets {
+		lo := sort.SearchStrings(a.Dates, from)
+		hi := sort.Search(len(a.Dates), func(i int) bool { return a.Dates[i] > to })
+		days = max(days, hi-lo)
+	}
+	return days / max(1, bars)
+}
+
+// tradingDays numbers every day on which at least one of the assets traded.
+func tradingDays(assets []*Asset) map[string]int {
+	n := map[string]int{}
+	for _, a := range assets {
+		for _, d := range a.Dates {
+			n[d] = 0
+		}
+	}
+	for i, d := range slices.Sorted(maps.Keys(n)) {
+		n[d] = i
+	}
+	return n
 }
 
 func fitRows(rows []row, use func(*row) bool, lambda float64) (*Fold, float64, error) {
@@ -280,8 +324,27 @@ func chooseLambda(rows []row, firstTest string) float64 {
 // Skilled reports whether the pooled model earned a place in the ensemble:
 // it must have beaten the base rate out-of-sample with p < 0.10. A no-skill
 // model would only dilute the per-asset forecasts toward the base rate.
-func (m *DirModel) Skilled() bool {
-	return m.Validation.BrierSkill > 0 && m.Validation.PValue < 0.10
+func (m *DirModel) Skilled() bool { return skilled(m.Validation) }
+
+func skilled(v model.Metrics) bool { return v.BrierSkill > 0 && v.PValue < 0.10 }
+
+// RecordAsOf returns the last fold whose Record was fully known by date, or
+// nil if there is none (too early, or a model saved without records).
+func (m *DirModel) RecordAsOf(date string) *Fold {
+	var last *Fold
+	for i := range m.Folds {
+		if f := &m.Folds[i]; f.Record != nil && f.KnownBy <= date {
+			last = f
+		}
+	}
+	return last
+}
+
+// SkilledAsOf is Skilled judged only on forecasts whose outcomes were known by
+// date, for replays. Without such a record it is false.
+func (m *DirModel) SkilledAsOf(date string) bool {
+	f := m.RecordAsOf(date)
+	return f != nil && skilled(*f.Record)
 }
 
 // DirApplied is a pooled model applied to one asset.

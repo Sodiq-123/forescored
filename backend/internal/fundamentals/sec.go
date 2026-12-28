@@ -1,7 +1,8 @@
 // Package fundamentals reads company financials from SEC EDGAR (US-listed
 // companies' XBRL filings: free, official, back to about 2009) and turns them
 // into point-in-time quarterly series: every number is dated by when it was
-// first filed, so a backtest can only use what investors could have known.
+// first filed and counts from the next trading day (see KnownAt), so a backtest
+// can only use what investors could have known.
 package fundamentals
 
 import (
@@ -10,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -60,10 +63,11 @@ type Service struct {
 	UserAgent string // SEC asks for "Name contact@email"
 	MaxAge    time.Duration
 
-	http *http.Client
-	mu   sync.Mutex
-	last time.Time // SEC allows 10 requests a second; stay well below
-	ciks map[string]cikEntry
+	http   *http.Client
+	mu     sync.Mutex
+	next   time.Time // earliest next request: SEC allows 10 a second; stay well below
+	ciks   map[string]cikEntry
+	ciksAt time.Time // when the ticker list was downloaded
 }
 
 type cikEntry struct {
@@ -80,11 +84,17 @@ func NewService(cache Cache, userAgent string) *Service {
 
 func (s *Service) get(ctx context.Context, u string) ([]byte, error) {
 	s.mu.Lock()
-	if wait := 250*time.Millisecond - time.Since(s.last); wait > 0 {
-		time.Sleep(wait)
+	at := time.Now()
+	if s.next.After(at) {
+		at = s.next
 	}
-	s.last = time.Now()
+	s.next = at.Add(250 * time.Millisecond)
 	s.mu.Unlock()
+	select {
+	case <-time.After(time.Until(at)):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -105,28 +115,33 @@ func (s *Service) get(ctx context.Context, u string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
-const cikKey = "sec_tickers"
+const (
+	cikKey    = "sec_tickers"
+	cikMaxAge = 7 * 24 * time.Hour
+)
 
 // cik maps a ticker to the SEC's company id (refreshed weekly).
 func (s *Service) cik(ctx context.Context, symbol string) (cikEntry, error) {
 	s.mu.Lock()
-	m := s.ciks
+	m, at := s.ciks, s.ciksAt
 	s.mu.Unlock()
-	if m == nil {
+	if m == nil || time.Since(at) >= cikMaxAge {
 		var snap struct {
 			At  time.Time           `json:"at"`
 			Map map[string]cikEntry `json:"map"`
 		}
-		if ok, err := s.Cache.Setting(ctx, cikKey, &snap); err == nil && ok && time.Since(snap.At) < 7*24*time.Hour {
-			m = snap.Map
+		if ok, err := s.Cache.Setting(ctx, cikKey, &snap); err == nil && ok && time.Since(snap.At) < cikMaxAge {
+			m, at = snap.Map, snap.At
 		} else {
 			body, err := s.get(ctx, "https://www.sec.gov/files/company_tickers.json")
 			if err != nil {
-				if snap.Map != nil {
+				if m == nil {
 					m = snap.Map
-				} else {
+				}
+				if m == nil {
 					return cikEntry{}, err
 				}
+				at = time.Now().Add(time.Hour - cikMaxAge) // keep the old list; retry in an hour
 			} else {
 				var raw map[string]struct {
 					CIK    int    `json:"cik_str"`
@@ -143,11 +158,12 @@ func (s *Service) cik(ctx context.Context, symbol string) (cikEntry, error) {
 						m[t] = cikEntry{r.CIK, r.Title}
 					}
 				}
-				_ = s.Cache.SetSetting(ctx, cikKey, map[string]any{"at": time.Now().UTC(), "map": m})
+				at = time.Now().UTC()
+				_ = s.Cache.SetSetting(ctx, cikKey, map[string]any{"at": at, "map": m})
 			}
 		}
 		s.mu.Lock()
-		s.ciks = m
+		s.ciks, s.ciksAt = m, at
 		s.mu.Unlock()
 	}
 	sym := strings.ToUpper(strings.TrimSpace(symbol))
@@ -159,26 +175,64 @@ func (s *Service) cik(ctx context.Context, symbol string) (cikEntry, error) {
 	return cikEntry{}, ErrNoFilings
 }
 
-// Get returns a company's quarterly history, from the cache if recent.
+// Get returns a company's quarterly history: the stored copy if it is recent,
+// or if a new one can't be downloaded.
 func (s *Service) Get(ctx context.Context, symbol string, force bool) (*Company, error) {
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
 	if strings.HasSuffix(symbol, "-USD") || strings.ContainsAny(symbol, "=^") {
 		return nil, ErrNoFilings
 	}
-	if !force {
-		if c, err := s.Cache.LoadFundamentals(ctx, symbol); err == nil && c != nil && time.Since(c.FetchedAt) < s.MaxAge {
-			return c, nil
-		}
+	stored, err := s.Cache.LoadFundamentals(ctx, symbol)
+	if err != nil {
+		stored = nil
+	}
+	if !force && stored != nil && time.Since(stored.FetchedAt) < s.MaxAge {
+		return stored, nil
 	}
 	e, err := s.cik(ctx, symbol)
 	if err != nil {
 		return nil, err
 	}
-	body, err := s.get(ctx, fmt.Sprintf("https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json", e.CIK))
+	c, err := s.download(ctx, symbol, e)
 	if err != nil {
+		// A failed download must not lose a company we already have, unless the
+		// ticker has passed to a different one.
+		if ctx.Err() == nil && stored != nil && (stored.CIK == e.CIK || stored.CIK == predecessors[e.CIK]) {
+			return stored, nil
+		}
 		return nil, err
 	}
-	c, err := Parse(body)
+	_ = s.Cache.SaveFundamentals(ctx, c)
+	return c, nil
+}
+
+// predecessors maps a holding company's SEC number to the one that filed for
+// the same business before it was reorganised. The SEC keeps the histories
+// apart. Listed by hand: a changed number can also mean that the ticker now
+// belongs to another company.
+var predecessors = map[int]int{
+	2115436: 34088,   // ExxonMobil Holdings Corp (XOM)
+	2134688: 96021,   // Sysco Holdings Corp (SYY)
+	2152623: 1593538, // Navient Holdings, Inc. (NAVI)
+}
+
+func (s *Service) download(ctx context.Context, symbol string, e cikEntry) (*Company, error) {
+	ciks := []int{e.CIK}
+	if old, ok := predecessors[e.CIK]; ok {
+		ciks = append(ciks, old)
+	}
+	var bodies [][]byte
+	for i, cik := range ciks {
+		body, err := s.get(ctx, fmt.Sprintf("https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json", cik))
+		if errors.Is(err, ErrNoFilings) && i == 0 && len(ciks) > 1 {
+			continue // the new holding company hasn't reported yet
+		}
+		if err != nil {
+			return nil, err
+		}
+		bodies = append(bodies, body)
+	}
+	c, err := Parse(bodies...)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +243,6 @@ func (s *Service) Get(ctx context.Context, symbol string, force bool) (*Company,
 	if len(c.Quarters) == 0 {
 		return nil, fmt.Errorf("%s: SEC filings contain no usable quarterly figures", symbol)
 	}
-	_ = s.Cache.SaveFundamentals(ctx, c)
 	return c, nil
 }
 
@@ -204,14 +257,16 @@ type fact struct {
 }
 
 type facts struct {
-	Name  string `json:"entityName"`
-	Facts map[string]map[string]struct {
-		Units map[string][]fact `json:"units"`
-	} `json:"facts"`
+	Name  string                         `json:"entityName"`
+	Facts map[string]map[string]tagFacts `json:"facts"`
+}
+
+type tagFacts struct {
+	Units map[string][]fact `json:"units"`
 }
 
 // concepts are tried in order; companies switch tags over the years, so the
-// first one that has a value for a period wins for that period.
+// earliest filing wins for a period and this order breaks ties.
 var (
 	revenueTags = []string{"RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet",
 		"RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet", "RevenuesNetOfInterestExpense"}
@@ -239,21 +294,32 @@ type pv struct {
 	filed string
 }
 
+// isQuarter reports whether a period of d days is a fiscal quarter: 12 to 17
+// weeks, because retailers such as Costco and Kroger, and PepsiCo, run three
+// 12-week quarters and one of 16 or 17 weeks.
+func isQuarter(d int) bool { return d >= 80 && d <= 120 }
+
 // quarters turns duration facts into quarter values keyed by quarter end.
 // 10-Q cash-flow statements report year-to-date figures, so a quarter is
 // either a reported ~3-month value or the difference of two year-to-date
 // values with the same start. Each value keeps the earliest filing that
 // reported it (point-in-time); a differenced value is known when both parts
-// were.
+// were. If both exist, whichever was known first wins and a tie goes to the
+// reported value: some are only tagged a year later, as a comparative.
 func quarters(fs []fact) map[string]pv {
 	// earliest filing for each (start, end)
 	first := map[[2]string]pv{}
+	ends := map[string][]string{} // by start
 	for _, f := range fs {
 		if f.Start == "" || f.End == "" || !strings.HasPrefix(f.Form, "10-") {
 			continue
 		}
 		k := [2]string{f.Start, f.End}
-		if cur, ok := first[k]; !ok || f.Filed < cur.filed {
+		cur, ok := first[k]
+		if !ok {
+			ends[f.Start] = append(ends[f.Start], f.End)
+		}
+		if !ok || f.Filed < cur.filed {
 			first[k] = pv{f.Val, f.Filed}
 		}
 	}
@@ -263,29 +329,23 @@ func quarters(fs []fact) map[string]pv {
 			out[end] = v
 		}
 	}
-	byStart := map[string][]string{}
-	for k, v := range first {
-		d := days(k[0], k[1])
-		if d >= 80 && d <= 100 {
-			put(k[1], v)
+	starts := slices.Sorted(maps.Keys(ends)) // fixed order, so ties always resolve the same way
+	for _, start := range starts {
+		sort.Strings(ends[start])
+		for _, end := range ends[start] {
+			if isQuarter(days(start, end)) {
+				put(end, first[[2]string{start, end}])
+			}
 		}
-		byStart[k[0]] = append(byStart[k[0]], k[1])
 	}
-	for start, ends := range byStart {
-		sort.Strings(ends)
-		for i := 1; i < len(ends); i++ {
-			a, b := first[[2]string{start, ends[i-1]}], first[[2]string{start, ends[i]}]
-			if d := days(ends[i-1], ends[i]); d < 80 || d > 100 {
+	for _, start := range starts {
+		es := ends[start]
+		for i := 1; i < len(es); i++ {
+			if !isQuarter(days(es[i-1], es[i])) {
 				continue
 			}
-			if _, ok := out[ends[i]]; ok {
-				continue // a direct 3-month figure is better
-			}
-			filed := a.filed
-			if b.filed > filed {
-				filed = b.filed
-			}
-			out[ends[i]] = pv{b.val - a.val, filed}
+			a, b := first[[2]string{start, es[i-1]}], first[[2]string{start, es[i]}]
+			put(es[i], pv{b.val - a.val, max(a.filed, b.filed)})
 		}
 	}
 	return out
@@ -314,8 +374,7 @@ func latestRestated(fs []fact) map[string]float64 {
 	}
 	best := map[string]lv{}
 	for _, f := range fs {
-		d := days(f.Start, f.End)
-		if d < 80 || d > 100 {
+		if !isQuarter(days(f.Start, f.End)) {
 			continue
 		}
 		if cur, ok := best[f.End]; !ok || f.Filed > cur.filed {
@@ -329,9 +388,11 @@ func latestRestated(fs []fact) map[string]float64 {
 	return out
 }
 
-func merged(g map[string]struct {
-	Units map[string][]fact `json:"units"`
-}, tags []string, unit string, f func([]fact) map[string]pv) map[string]pv {
+// merged combines the tags of one figure, keeping the earliest filing per
+// period. Preferring a tag outright would replace figures filed under an old
+// tag with the next year's comparatives under the new one, making them look
+// unknown until a year after investors had them.
+func merged(g map[string]tagFacts, tags []string, unit string, f func([]fact) map[string]pv) map[string]pv {
 	out := map[string]pv{}
 	for _, t := range tags {
 		c, ok := g[t]
@@ -339,7 +400,7 @@ func merged(g map[string]struct {
 			continue
 		}
 		for k, v := range f(c.Units[unit]) {
-			if _, have := out[k]; !have {
+			if cur, have := out[k]; !have || v.filed < cur.filed {
 				out[k] = v
 			}
 		}
@@ -347,13 +408,30 @@ func merged(g map[string]struct {
 	return out
 }
 
-// Parse turns an SEC companyfacts document into quarterly TTM series.
-func Parse(body []byte) (*Company, error) {
-	var doc facts
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, err
+// Parse turns SEC companyfacts documents into quarterly TTM series. A company
+// has one document, plus its predecessor's if it was reorganised; the first
+// one with a name gives the name.
+func Parse(bodies ...[]byte) (*Company, error) {
+	name := ""
+	g := map[string]tagFacts{}
+	for _, body := range bodies {
+		var doc facts
+		if err := json.Unmarshal(body, &doc); err != nil {
+			return nil, err
+		}
+		if name == "" {
+			name = doc.Name
+		}
+		for tag, t := range doc.Facts["us-gaap"] {
+			if g[tag].Units == nil {
+				g[tag] = t
+				continue
+			}
+			for unit, fs := range t.Units {
+				g[tag].Units[unit] = append(g[tag].Units[unit], fs...)
+			}
+		}
 	}
-	g := doc.Facts["us-gaap"]
 	rev := merged(g, revenueTags, "USD", quarters)
 	op := merged(g, opIncomeTags, "USD", quarters)
 	ni := merged(g, netIncomeTags, "USD", quarters)
@@ -385,7 +463,7 @@ func Parse(body []byte) (*Company, error) {
 	}
 	sort.Strings(ends)
 
-	c := &Company{Name: doc.Name}
+	c := &Company{Name: name}
 	ttm := func(m map[string]pv, i int) (float64, string) {
 		if i < 3 {
 			return math.NaN(), ""
@@ -407,8 +485,10 @@ func Parse(body []byte) (*Company, error) {
 		}
 		return sum, filed
 	}
-	nearest := func(m map[string]pv, end string) float64 {
-		if v, ok := m[end]; ok {
+	// A balance-sheet figure first filed after the quarter became known would
+	// be look-ahead, so it counts as missing.
+	balance := func(m map[string]pv, end, known string) float64 {
+		if v, ok := m[end]; ok && v.filed <= known {
 			return v.val
 		}
 		return math.NaN()
@@ -438,19 +518,21 @@ func Parse(body []byte) (*Company, error) {
 		if v, ok := shares[ends[i]]; ok {
 			q.Shares = v
 		}
-		q.Debt, q.Cash, q.Equity = nearest(debt, ends[i]), nearest(cash, ends[i]), nearest(eq, ends[i])
+		q.Debt, q.Cash, q.Equity = balance(debt, ends[i], known), balance(cash, ends[i], known), balance(eq, ends[i], known)
 		c.Quarters = append(c.Quarters, q)
 	}
 	return c, nil
 }
 
-// KnownAt returns the latest quarter whose TTM figures had all been filed by
-// date (YYYY-MM-DD), or nil.
+// KnownAt returns the latest quarter whose TTM figures could be acted on at the
+// close of the trading day date (YYYY-MM-DD), or nil. Most filings arrive after
+// the market closes and the SEC's data has no time of day, so a filing counts
+// from the next trading day's close: only figures filed before date are used.
 func (c *Company) KnownAt(date string) *Quarter {
 	var best *Quarter
 	for i := range c.Quarters {
 		q := &c.Quarters[i]
-		if q.Known != "" && q.Known <= date && (best == nil || q.End > best.End) {
+		if q.Known != "" && q.Known < date && (best == nil || q.End > best.End) {
 			best = q
 		}
 	}

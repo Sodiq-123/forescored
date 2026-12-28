@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type ResearchFinding, type ResearchOverview, type ResearchReport, type ResearchSubject, type ResearchView, type TokenReport } from '../api'
-import { BackLink, Loading, SearchBox, type SearchPick } from '../components'
-import { ago, price } from '../format'
+import { BackLink, Change, Loading, SearchBox, type SearchPick } from '../components'
+import { ago, isTokenAddress as isAddr, longDate, money as inCurrency, price, shortDate as day } from '../format'
+import { useLatest } from '../hooks'
 
 const isCoin = (s: string) => s.startsWith('cg:')
-const isAddr = (s: string) => /^0x[0-9a-fA-F]{40}$/.test(s) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)
 const short = (s: string) => (isCoin(s) ? s.slice(3) : isAddr(s) ? `${s.slice(0, 4)}…${s.slice(-4)}` : s)
 const usd = (x?: number) => (x == null ? '—' : `$${x.toFixed(2)}`)
 const KIND: Record<string, string> = { stock: 'Stock', crypto: 'Crypto', token: 'Token' }
@@ -25,20 +25,13 @@ const FALLBACK: Record<string, string> = {
 const NOT_PRICE = 'This is about the project, not the price. It isn’t advice to buy or sell, and a sound project can still fall in price.'
 const MS_DAY = 86400000
 
-const day = (iso: string) => {
-  const t = new Date(iso.length === 10 ? iso + 'T12:00:00Z' : iso)
-  if (Number.isNaN(t.getTime())) return iso
-  return t.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(t.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
-}
 const daysAgo = (iso: string, now: number) => Math.max(0, Math.floor((now - Date.parse(iso)) / MS_DAY))
 const agoDays = (n: number) => (n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
-const money = (x: number, kind: string) => (kind === 'stock' ? price(x) : `$${price(x)}`)
+const money = (x: number, kind: string) => (kind === 'stock' ? price(x) : inCurrency(x))
 
 function Since({ from, to }: { from?: number; to?: number }) {
   if (!from || !to) return <span className="faint">—</span>
-  const ch = to / from - 1
-  if (Math.abs(ch) < 0.0005) return <span className="muted">0.0%</span>
-  return <span className={ch > 0 ? 'up' : 'down'}>{ch > 0 ? '▲' : '▼'} {Math.abs(ch * 100).toFixed(1)}%</span>
+  return <Change x={to / from - 1} />
 }
 
 // ---------------------------------------------------------------- home
@@ -46,12 +39,14 @@ function Since({ from, to }: { from?: number; to?: number }) {
 /** Research home: search, your allowance, and every report so far. */
 export function ResearchHome() {
   const [o, setO] = useState<ResearchOverview | null>(null)
+  const [err, setErr] = useState('')
   const [now] = useState(() => Date.now())
   const nav = useNavigate()
   useEffect(() => {
-    api.researchOverview().then(setO).catch(() => setO({ enabled: false }))
+    api.researchOverview().then(setO).catch((e) => setErr((e as Error).message))
   }, [])
   const open = (p: SearchPick) => nav(`/research/${encodeURIComponent(p.kind === 'asset' ? p.symbol : p.kind === 'coin' ? `cg:${p.id}` : p.address)}`)
+  if (err) return <div className="callout bad">{err}</div>
   if (!o) return <Loading label="Loading research…" />
   const a = o.allowance
   return (
@@ -120,33 +115,32 @@ function SubjectRow({ s, now }: { s: ResearchSubject; now: number }) {
 /** One subject's research: the short answer first, then the evidence. */
 export default function Research() {
   const { subject = '' } = useParams()
+  return <SubjectPage key={subject} subject={subject} />
+}
+
+function SubjectPage({ subject }: { subject: string }) {
   const [v, setV] = useState<ResearchView | null>(null)
-  const [shown, setShown] = useState<ResearchReport | null>(null)
+  const [older, setOlder] = useState<ResearchReport | null>(null) // an earlier report picked from the list
   const [err, setErr] = useState('')
   const [tok, setTok] = useState<TokenReport | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [now] = useState(() => Date.now())
   useEffect(() => {
-    setTok(null)
     if (isAddr(subject)) api.token(subject).then(setTok).catch(() => {})
   }, [subject])
   // A token that isn't the listed coin with its ticker is usually a copycat.
   const notOriginal = tok && !tok.listing ? tok : null
 
-  const load = useCallback(() => {
-    api
-      .research(subject)
-      .then((x) => {
-        setV(x)
-        setShown((cur) => (cur && x.latest && cur.id !== x.latest.id && x.history.some((h) => h.id === cur.id) ? cur : x.latest ?? null))
-      })
-      .catch((e) => setErr((e as Error).message))
-  }, [subject])
+  const latestView = useLatest()
+  const latestPick = useLatest()
+  const load = useCallback(
+    () => latestView(api.research(subject), (x) => { setV(x); setErr('') }, (e) => setErr(e.message)),
+    [subject, latestView],
+  )
   useEffect(() => {
-    setShown(null)
-    setConfirming(false)
     load()
   }, [load])
+  const pick = (id: number) => latestPick(api.researchReport(id), (r) => { setOlder(r); setErr('') }, (e) => setErr(e.message))
   const running = !!v?.job?.running
   useEffect(() => {
     if (!running) return
@@ -159,6 +153,7 @@ export default function Research() {
     try {
       await api.startResearch(subject)
       setConfirming(false)
+      setOlder(null)
       load()
     } catch (e) {
       setErr((e as Error).message)
@@ -166,8 +161,8 @@ export default function Research() {
   }
 
   if (!v) return err ? <div className="callout bad">{err}</div> : <Loading label="Loading research…" />
-  const r = shown
   const latest = v.latest
+  const r = older ?? latest
   const name = r?.name ?? tok?.name ?? short(subject)
   const assetLink = isAddr(subject) ? `/token/${subject}` : `/asset/${encodeURIComponent(subject)}`
   const coinURL = isCoin(subject) ? `https://www.coingecko.com/en/coins/${subject.slice(3)}` : ''
@@ -184,7 +179,7 @@ export default function Research() {
             </div>
             {r && (
               <p className="small faint" style={{ marginTop: 6 }}>
-                Research report, {new Date(r.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · {r.cost.searches} web searches, {r.cost.fetches} pages read in full
+                Research report, {longDate(r.createdAt)} · {r.cost.searches} web searches, {r.cost.fetches} pages read in full
                 {r.cost.seconds > 0 && <>, about {Math.max(1, Math.round(r.cost.seconds / 60))} minutes</>}
               </p>
             )}
@@ -222,7 +217,7 @@ export default function Research() {
         <>
           {r.id !== latest?.id ? (
             <div className="callout warn">
-              You’re viewing an older report from {day(r.createdAt)}. <button className="linkish" onClick={() => latest && setShown(latest)}>Back to the latest</button>
+              You’re viewing an older report from {day(r.createdAt)}. <button className="linkish" onClick={() => setOlder(null)}>Back to the latest</button>
             </div>
           ) : (
             age > 30 && !running && !confirming && (
@@ -239,7 +234,7 @@ export default function Research() {
             )
           )}
           <ReportView r={r} v={v} />
-          <History v={v} shown={r} onPick={(id) => api.researchReport(id).then(setShown)} />
+          <History v={v} shown={r} onPick={pick} />
         </>
       )}
     </div>
@@ -366,7 +361,7 @@ function Finding({ f, src }: { f: ResearchFinding; src: Src }) {
   const [cls, sym] = MARK[f.tone] ?? MARK.neutral
   return (
     <div className="find">
-      <span className={`mk ${cls}`} aria-label={f.tone === 'positive' ? 'good' : f.tone === 'negative' ? 'concern' : 'neutral'}>{sym}</span>
+      <span className={`mk ${cls}`} role="img" aria-label={f.tone === 'positive' ? 'good' : f.tone === 'negative' ? 'concern' : 'neutral'}>{sym}</span>
       <div>{f.text}<Cites ids={f.sources} src={src} /></div>
     </div>
   )

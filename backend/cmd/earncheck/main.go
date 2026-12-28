@@ -7,8 +7,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"sort"
@@ -30,19 +33,31 @@ type tally struct {
 }
 
 func main() {
-	ctx := context.Background()
-	cfg := config.Load()
-	st, err := store.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
+	if err := run(context.Background(), os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, out io.Writer) error {
+	getenv, err := config.DotEnv(os.LookupEnv, ".env", "../.env")
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
 	}
 	db := st.DB()
 	rows, err := db.QueryContext(ctx, `SELECT p.symbol, p.bars FROM price_series p WHERE p.n_bars > 1500 AND EXISTS (SELECT 1 FROM earnings e WHERE e.symbol = p.symbol)`)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return fmt.Errorf("load prices: %w", err)
 	}
+	defer rows.Close()
 	type sym struct {
 		name string
 		bars []struct {
@@ -54,11 +69,17 @@ func main() {
 	for rows.Next() {
 		var s sym
 		var raw []byte
-		if rows.Scan(&s.name, &raw) == nil && json.Unmarshal(raw, &s.bars) == nil {
-			syms = append(syms, s)
+		if err := rows.Scan(&s.name, &raw); err != nil {
+			return fmt.Errorf("load prices: %w", err)
 		}
+		if err := json.Unmarshal(raw, &s.bars); err != nil {
+			return fmt.Errorf("%s: read bars: %w", s.name, err)
+		}
+		syms = append(syms, s)
 	}
-	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("load prices: %w", err)
+	}
 
 	horizons := []int{0, 5, 21} // 0 = just the reaction window
 	res := map[int]*tally{}
@@ -84,23 +105,10 @@ func main() {
 			m := s1 / 63
 			vol[i] = math.Sqrt(math.Max(0, s2/63-m*m))
 		}
-		erows, err := db.QueryContext(ctx, `SELECT date::text, time FROM earnings WHERE symbol = $1 AND eps IS NOT NULL ORDER BY date`, s.name)
+		evs, err := reports(ctx, db, s.name, dates, c, vol)
 		if err != nil {
-			continue
+			return fmt.Errorf("%s: load earnings: %w", s.name, err)
 		}
-		var evs []ev
-		for erows.Next() {
-			var d, t string
-			if erows.Scan(&d, &t) != nil {
-				continue
-			}
-			b0, r, ok := features.ReactionBars(dates, features.EarningsEvent{Date: d, Time: t})
-			if !ok || b0 < 64 || vol[b0] <= 0 || c[b0] <= 0 {
-				continue
-			}
-			evs = append(evs, ev{b0, r, math.Log(c[r] / c[b0]), vol[b0]})
-		}
-		erows.Close()
 		sort.Slice(evs, func(i, j int) bool { return evs[i].b0 < evs[j].b0 })
 		if len(evs) < 8 {
 			continue
@@ -143,8 +151,11 @@ func main() {
 			}
 		}
 	}
-	fmt.Printf("%d stocks with 8+ reports and 6+ years of prices\n\n", used)
-	fmt.Printf("%-22s %8s %10s %10s %10s %12s %12s\n", "window", "reports", "no widen", "current", "leaner", "current σ", "leaner σ")
+	if used == 0 {
+		return errors.New("no stock has both 8+ reports and 6+ years of prices")
+	}
+	fmt.Fprintf(out, "%d stocks with 8+ reports and 6+ years of prices\n\n", used)
+	fmt.Fprintf(out, "%-22s %8s %10s %10s %10s %12s %12s\n", "window", "reports", "no widen", "current", "leaner", "current σ", "leaner σ")
 	for _, h := range horizons {
 		t := res[h]
 		label := "reaction only"
@@ -152,7 +163,30 @@ func main() {
 			label = fmt.Sprintf("reaction + %d days", h)
 		}
 		f := float64(t.n)
-		fmt.Printf("%-22s %8d %9.1f%% %9.1f%% %9.1f%% %11.2f%% %11.2f%%\n", label, t.n, 100*float64(t.inBase)/f, 100*float64(t.inOld)/f, 100*float64(t.inNew)/f, 100*t.wOld/f, 100*t.wNew/f)
+		fmt.Fprintf(out, "%-22s %8d %9.1f%% %9.1f%% %9.1f%% %11.2f%% %11.2f%%\n", label, t.n, 100*float64(t.inBase)/f, 100*float64(t.inOld)/f, 100*float64(t.inNew)/f, 100*t.wOld/f, 100*t.wNew/f)
 	}
-	fmt.Println("\nTarget: 80% of actual moves inside the 80% range.")
+	fmt.Fprintln(out, "\nTarget: 80% of actual moves inside the 80% range.")
+	return nil
+}
+
+// reports loads a stock's past reports with the price reaction to each.
+func reports(ctx context.Context, db *sql.DB, symbol string, dates []string, c, vol []float64) ([]ev, error) {
+	rows, err := db.QueryContext(ctx, `SELECT date::text, time FROM earnings WHERE symbol = $1 AND eps IS NOT NULL ORDER BY date`, symbol)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var evs []ev
+	for rows.Next() {
+		var d, t string
+		if err := rows.Scan(&d, &t); err != nil {
+			return nil, err
+		}
+		b0, r, ok := features.ReactionBars(dates, features.EarningsEvent{Date: d, Time: t})
+		if !ok || b0 < 64 || vol[b0] <= 0 || c[b0] <= 0 {
+			continue
+		}
+		evs = append(evs, ev{b0, r, math.Log(c[r] / c[b0]), vol[b0]})
+	}
+	return evs, rows.Err()
 }

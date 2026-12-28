@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/market"
@@ -15,12 +17,14 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/token"
 )
 
-// Practice rounds: the person decides on a real past day with the name and
-// date hidden, then sees what happened straight away.
+// Practice rounds: the person decides on a real past day with everything that
+// identifies it hidden, then sees what happened straight away.
 const (
 	RoundsPerSet  = 10
 	Stake         = 1000.0 // each practice buy puts in this much
 	beforeBars    = 130    // bars shown before the day
+	maxLoads      = 40     // stored histories read per set, to see what share fell heavily
+	hardPerSet    = 3      // rounds a set takes from those, when it can
 	minHistory    = 1300   // bars needed before the day, so the app's analysis has enough to train and test on
 	DefaultStop   = 0.08
 	DefaultTarget = 0.15
@@ -32,33 +36,11 @@ var (
 	TargetChoices = []float64{0.10, 0.15, 0.25}
 )
 
-// PracticePool is where practice days come from (plus the person's own
-// watchlist): well-known names with long histories.
-var PracticePool = map[string]string{
-	"AAPL":    "A large US phone and computer maker",
-	"MSFT":    "A large US software company",
-	"AMD":     "A large US chip maker",
-	"NVDA":    "A large US chip maker",
-	"INTC":    "A large US chip maker",
-	"AMZN":    "A large US online retailer",
-	"GOOGL":   "A large US internet company",
-	"META":    "A large US social media company",
-	"TSLA":    "A US electric car maker",
-	"JPM":     "A large US bank",
-	"XOM":     "A large US oil company",
-	"KO":      "A large US drinks maker",
-	"WMT":     "A large US retailer",
-	"COST":    "A large US warehouse retailer",
-	"DIS":     "A large US entertainment company",
-	"NFLX":    "A US streaming company",
-	"BA":      "A large US plane maker",
-	"PFE":     "A large US drug maker",
-	"SPY":     "A fund that tracks the 500 largest US companies",
-	"QQQ":     "A fund that tracks large US tech companies",
-	"IWM":     "A fund that tracks small US companies",
-	"GLD":     "A fund that tracks the price of gold",
-	"BTC-USD": "The largest crypto coin",
-	"ETH-USD": "The second-largest crypto coin",
+// PracticePool is where practice days come from (with the person's own
+// watchlist) until enough histories are stored to draw from those instead.
+var PracticePool = []string{
+	"AAPL", "MSFT", "AMD", "NVDA", "INTC", "AMZN", "GOOGL", "META", "TSLA", "JPM", "XOM", "KO", "WMT", "COST", "DIS",
+	"NFLX", "BA", "PFE", "SPY", "QQQ", "IWM", "GLD", "BTC-USD", "ETH-USD",
 }
 
 // AppSaid is what the app's analysis said on a practice day, for the next month.
@@ -97,7 +79,6 @@ func AppSaidFrom(available bool, signal, status string, pUp, base float64) AppSa
 
 // roundBody is a prepared round as stored.
 type roundBody struct {
-	Hint   string       `json:"hint"`
 	Name   string       `json:"name"`
 	Crypto bool         `json:"crypto"`
 	Hold   int          `json:"hold"`
@@ -105,23 +86,24 @@ type roundBody struct {
 	Before []float64    `json:"before"` // closes ÷ entry, ending with the day itself
 	After  []market.Bar `json:"after"`  // the bars after the day, up to Hold
 	Setup  Setup        `json:"setup"`
-	Fee    float64      `json:"fee"` // per side
+	Fee    float64      `json:"fee"`    // per side
+	Weight float64      `json:"weight"` // how much it counts in the personal model (see Sample)
 }
 
-// Round is a practice round as the page gets it. The answer fields are
-// filled only once the person has decided.
+// Round is a practice round as the page gets it. Until the person has decided
+// it carries nothing that says which asset or day it is: the answer fields are
+// left out, and so is the length of the month (coins have 30 days, stocks 21).
 type Round struct {
 	ID      int64     `json:"id"`
 	Set     int       `json:"set"`
 	N       int       `json:"n"`
 	Of      int       `json:"of"`
-	Hint    string    `json:"hint"`
 	Before  []float64 `json:"before"`
-	Hold    int       `json:"hold"`
 	App     *AppSaid  `json:"app,omitempty"`
 	Working bool      `json:"working"` // the app's view of the day is still being worked out
 	Decided bool      `json:"decided"`
 
+	Hold      int       `json:"hold,omitempty"`
 	Call      string    `json:"call,omitempty"`
 	StopPct   float64   `json:"stopPct,omitempty"`
 	TargetPct float64   `json:"targetPct,omitempty"`
@@ -204,38 +186,77 @@ func PnL(entry, exit, fee float64) float64 {
 	return qty*exit*(1-fee) - Stake
 }
 
-func hintFor(sym string, class market.AssetClass) string {
-	if h, ok := PracticePool[sym]; ok {
-		return h
+// struggled says whether a history stopped trading or ended at half its peak
+// or less.
+func struggled(ser *market.Series) bool {
+	last := ser.Last()
+	if day, err := time.Parse(time.DateOnly, last.Date); err == nil && ser.FetchedAt.Sub(day) > 30*24*time.Hour {
+		return true
 	}
-	switch class {
-	case market.ClassCrypto:
-		return "A crypto coin"
-	case market.ClassETF, market.ClassFund:
-		return "A fund"
+	peak := 0.0
+	for _, b := range ser.Bars {
+		peak = math.Max(peak, b.Close)
 	}
-	return "A listed company"
+	return last.Close <= peak/2
+}
+
+// tradable reports whether prices look like real trading: none missing, no
+// day that multiplies or divides the price by more than four (a bad split or
+// a reused ticker), and few days without any change.
+func tradable(bars []market.Bar) bool {
+	flat := 0
+	for i, b := range bars {
+		if b.Close <= 0 {
+			return false
+		}
+		if i == 0 {
+			continue
+		}
+		r := b.Close / bars[i-1].Close
+		if r > 4 || r < 0.25 {
+			return false
+		}
+		if r == 1 {
+			flat++
+		}
+	}
+	return float64(flat) <= 0.15*float64(len(bars))
 }
 
 // prepRound builds a round from a symbol's history, on a random day with
-// enough history before it and a full month after.
-func prepRound(rng *rand.Rand, sym string, ser *market.Series, fee float64) (*roundBody, string, bool) {
+// enough history before it and a full month after. The month rises or falls as
+// asked, if the history has such a month. The weight undoes that choice: with
+// a coin toss for rise, weighted results match those of plain random days.
+func prepRound(rng *rand.Rand, sym string, ser *market.Series, fee float64, rise bool) (*roundBody, string, bool) {
 	crypto := ser.Meta.Class == market.ClassCrypto || market.IsCrypto(sym)
 	hold := 21
 	if crypto {
 		hold = 30
 	}
 	bars := ser.Bars
-	hi := len(bars) - hold - 2
-	if hi <= minHistory {
+	var up, down []int
+	for k := minHistory; k < len(bars)-hold-2; k++ {
+		switch {
+		case !tradable(bars[k-beforeBars+1 : k+1+hold]):
+		case bars[k+hold].Close > bars[k].Close:
+			up = append(up, k)
+		default:
+			down = append(down, k)
+		}
+	}
+	if len(up)+len(down) == 0 {
 		return nil, "", false
 	}
-	i := minHistory + rng.Intn(hi-minHistory)
+	days, weight := down, 1.0
+	if (rise && len(up) > 0) || len(down) == 0 {
+		days = up
+	}
+	if len(up) > 0 && len(down) > 0 {
+		weight = float64(len(days)) / float64(len(up)+len(down)) / 0.5
+	}
+	i := days[rng.Intn(len(days))]
 	entry := bars[i].Close
-	if entry <= 0 {
-		return nil, "", false
-	}
-	b := &roundBody{Hint: hintFor(sym, ser.Meta.Class), Name: strings.TrimSuffix(ser.Meta.Name, " USD"), Crypto: crypto, Hold: hold, Entry: entry, Fee: fee}
+	b := &roundBody{Name: strings.TrimSuffix(ser.Meta.Name, " USD"), Crypto: crypto, Hold: hold, Entry: entry, Fee: fee, Weight: weight}
 	if b.Name == "" {
 		b.Name = sym
 	}
@@ -261,6 +282,11 @@ func (s *Service) feeFor(ctx context.Context, uid int64, sym string) float64 {
 
 // StartPractice prepares a new set of rounds (or returns the unfinished one).
 func (s *Service) StartPractice(ctx context.Context, uid int64) (*PracticeState, error) {
+	unlock, err := s.practiceSet.lock(ctx, uid) // a double click must not fill the set twice
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	rows, err := s.Store.PracticeRounds(ctx, uid)
 	if err != nil {
 		return nil, err
@@ -276,65 +302,125 @@ func (s *Service) StartPractice(ctx context.Context, uid int64) (*PracticeState,
 		return nil, errors.New("practice rounds need price history, which isn't available")
 	}
 	set++
-	pool := []string{}
-	for sym := range PracticePool {
-		pool = append(pool, sym)
-	}
-	if w, err := s.Store.WatchAdded(ctx, uid); err == nil {
-		for sym := range w {
-			if _, ok := PracticePool[sym]; !ok && !token.LooksLikeAddress(sym) {
-				pool = append(pool, sym)
-			}
-		}
-	}
 	rng := s.rng()
-	rng.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
-	// Load histories a few at a time until there are enough usable names.
-	type got struct {
-		sym string
-		ser *market.Series
+	picked, err := s.pickHistories(ctx, uid, rng)
+	if err != nil {
+		return nil, err
 	}
-	var picked []got
-	for start := 0; start < len(pool) && len(picked) < RoundsPerSet; start += 6 {
-		batch := pool[start:min(start+6, len(pool))]
-		res := make([]got, len(batch))
-		done := make(chan struct{}, len(batch))
-		for k, sym := range batch {
-			go func(k int, sym string) {
-				defer func() { done <- struct{}{} }()
-				if ser, err := s.Bars(ctx, sym); err == nil && ser != nil {
-					res[k] = got{sym, ser}
-				}
-			}(k, sym)
-		}
-		for range batch {
-			<-done
-		}
-		for _, g := range res {
-			if g.ser != nil && len(g.ser.Bars) > minHistory+40 && len(picked) < RoundsPerSet {
-				picked = append(picked, g)
-			}
-		}
-	}
-	if len(picked) == 0 {
-		return nil, errors.New("couldn't load any price history for practice rounds; try again in a minute")
-	}
-	n := 0
-	for k := 0; n < RoundsPerSet && k < RoundsPerSet*3; k++ {
+	rounds := make([]store.PracticeRound, 0, RoundsPerSet)
+	for k := 0; len(rounds) < RoundsPerSet && k < RoundsPerSet*3 && len(picked) > 0; k++ {
 		g := picked[k%len(picked)]
-		b, day, ok := prepRound(rng, g.sym, g.ser, s.feeFor(ctx, uid, g.sym))
+		// A coin toss decides whether the month after rose or fell, so buying
+		// everything doesn't pay just because these names survived. Tossing for
+		// each round, rather than fixing five of each, leaves nothing to count.
+		b, day, ok := prepRound(rng, g.sym, g.ser, s.feeFor(ctx, uid, g.sym), rng.Intn(2) == 0)
 		if !ok {
 			continue
 		}
-		body, _ := json.Marshal(b)
-		n++
-		row := store.PracticeRound{Set: set, N: n, Symbol: g.sym, Day: day, Body: body}
-		if err := s.Store.AddPracticeRound(ctx, uid, &row); err != nil {
-			return nil, err
+		b.Weight *= g.weight
+		body, err := json.Marshal(b)
+		if err != nil {
+			return nil, fmt.Errorf("prepare round %d: %w", len(rounds)+1, err) // the page shows this: no name or day
 		}
+		rounds = append(rounds, store.PracticeRound{Set: set, N: len(rounds) + 1, Symbol: g.sym, Day: day, Body: body})
+	}
+	if len(rounds) == 0 {
+		return nil, errors.New("couldn't load any price history for practice rounds; try again in a minute")
+	}
+	// Another copy of the server may have made this set meanwhile: use that one.
+	if err := s.Store.AddPracticeSet(ctx, uid, rounds); err != nil && !errors.Is(err, store.ErrPracticeSetExists) {
+		return nil, err
 	}
 	s.prepareViews(uid)
 	return s.Practice(ctx, uid)
+}
+
+type history struct {
+	sym    string
+	ser    *market.Series
+	weight float64 // below 1 when its kind (fell heavily or not) is picked more than its share
+}
+
+// pickHistories chooses the price histories a set is drawn from: any stored
+// one that is long enough, with a few that ended or fell heavily. Only a new
+// install without enough stored histories uses PracticePool and the watchlist.
+func (s *Service) pickHistories(ctx context.Context, uid int64, rng *rand.Rand) ([]history, error) {
+	const needBars = minHistory + 40
+	stored, err := s.Store.LongHistories(ctx, needBars)
+	if err != nil {
+		return nil, err
+	}
+	rng.Shuffle(len(stored), func(i, j int) { stored[i], stored[j] = stored[j], stored[i] })
+	cache := s.Store.PriceCache()
+	var hard, rest []history
+	add := func(hs []history) {
+		for _, h := range hs {
+			switch {
+			case h.ser == nil || len(h.ser.Bars) < needBars:
+			case struggled(h.ser):
+				hard = append(hard, h)
+			default:
+				rest = append(rest, h)
+			}
+		}
+	}
+	stored = stored[:min(len(stored), maxLoads)]
+	for start := 0; start < len(stored) && ctx.Err() == nil; start += 8 {
+		// Read as stored, without a refresh: a provider asked about a name that
+		// stopped trading may answer with whoever uses the ticker now.
+		add(load(stored[start:min(start+8, len(stored))], func(sym string) *market.Series {
+			ser, _ := cache.Get(sym, 0)
+			return ser
+		}))
+	}
+	if len(hard)+len(rest) < RoundsPerSet {
+		more := slices.Clone(PracticePool)
+		if w, err := s.Store.WatchAdded(ctx, uid); err == nil {
+			for sym := range w {
+				if !slices.Contains(more, sym) && !token.LooksLikeAddress(sym) {
+					more = append(more, sym)
+				}
+			}
+		}
+		more = slices.DeleteFunc(more, func(sym string) bool { return slices.Contains(stored, sym) })
+		slices.Sort(more) // map order is random; Seed must give the same days
+		rng.Shuffle(len(more), func(i, j int) { more[i], more[j] = more[j], more[i] })
+		for start := 0; start < len(more) && len(hard)+len(rest) < RoundsPerSet && ctx.Err() == nil; start += 6 {
+			add(load(more[start:min(start+6, len(more))], func(sym string) *market.Series {
+				ser, err := s.Bars(ctx, sym)
+				if err != nil {
+					return nil
+				}
+				return ser
+			}))
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	n := min(len(hard), max(hardPerSet, RoundsPerSet-len(rest)))
+	picked := append(hard[:n:n], rest...)
+	picked = picked[:min(len(picked), RoundsPerSet)]
+	for i := range picked {
+		found, taken := len(hard), n
+		if i >= n {
+			found, taken = len(rest), len(picked)-n
+		}
+		picked[i].weight = float64(found) / float64(len(hard)+len(rest)) / (float64(taken) / float64(len(picked)))
+	}
+	rng.Shuffle(len(picked), func(i, j int) { picked[i], picked[j] = picked[j], picked[i] })
+	return picked, nil
+}
+
+// load gets several histories at once, keeping their order.
+func load(syms []string, get func(string) *market.Series) []history {
+	out := make([]history, len(syms))
+	var wg sync.WaitGroup
+	for i, sym := range syms {
+		wg.Go(func() { out[i] = history{sym: sym, ser: get(sym)} })
+	}
+	wg.Wait()
+	return out
 }
 
 func (s *Service) rng() *rand.Rand {
@@ -413,10 +499,16 @@ func money0(x float64) string {
 
 func view(r store.PracticeRound) Round {
 	b, app := decode(r)
-	v := Round{ID: r.ID, Set: r.Set, N: r.N, Of: RoundsPerSet, Hint: b.Hint, Before: b.Before, Hold: b.Hold, App: app, Working: app == nil, Decided: r.Call != ""}
+	v := Round{ID: r.ID, Set: r.Set, N: r.N, Of: RoundsPerSet, Before: b.Before, App: app, Working: app == nil, Decided: r.Call != ""}
 	if !v.Decided {
+		if app != nil { // the exact chances would pick the day out to anyone rerunning the analysis
+			a := *app
+			a.PUp, a.BaseRate = math.Round(a.PUp*100)/100, math.Round(a.BaseRate*100)/100
+			v.App = &a
+		}
 		return v
 	}
+	v.Hold = b.Hold
 	v.Call, v.StopPct, v.TargetPct, v.Symbol, v.Name, v.Day, v.Entry = r.Call, r.StopPct, r.TargetPct, r.Symbol, b.Name, r.Day, b.Entry
 	v.Result, v.ExitBar, v.PnL = r.Result, r.ExitBar, r.PnL
 	for _, a := range b.After {
@@ -516,10 +608,10 @@ func (s *Service) Practice(ctx context.Context, uid int64) (*PracticeState, erro
 // DecideRound locks in a call and returns the round with its answer.
 func (s *Service) DecideRound(ctx context.Context, uid, id int64, call string, stop, target float64) (*Round, error) {
 	if call != "buy" && call != "skip" {
-		return nil, fmt.Errorf("call must be buy or skip")
+		return nil, invalidf("call must be buy or skip")
 	}
 	if stop < 0.01 || stop > 0.5 || target < 0.01 || target > 2 {
-		return nil, fmt.Errorf("stop must be 1–50%% and target 1–200%%")
+		return nil, invalidf("stop must be 1–50%% and target 1–200%%")
 	}
 	rows, err := s.Store.PracticeRounds(ctx, uid)
 	if err != nil {
@@ -554,7 +646,12 @@ func (s *Service) DecideRound(ctx context.Context, uid, id int64, call string, s
 
 // ClearPractice deletes all practice rounds.
 func (s *Service) ClearPractice(ctx context.Context, uid int64) error {
-	return s.Store.DeletePracticeRounds(ctx, uid, false)
+	unlock, err := s.practiceSet.lock(ctx, uid)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.Store.DeletePracticeRounds(ctx, uid)
 }
 
 // practiceSetup is a decided round's setup, with what the app said and the plan.
@@ -638,13 +735,6 @@ func count(n int) string {
 		return "None"
 	}
 	return fmt.Sprint(n)
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }
 
 // sharedByLosers looks for a setup every losing buy had and most winning

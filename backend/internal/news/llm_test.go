@@ -114,3 +114,50 @@ func TestRunBatch(t *testing.T) {
 		t.Fatal("errored request must surface an error")
 	}
 }
+
+// A batch still running at the timeout is cancelled, and the results that had
+// finished (and were billed) are kept.
+func TestRunBatchTimeoutKeepsFinishedResults(t *testing.T) {
+	cancelled := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		status := "in_progress"
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/cancel"):
+			cancelled, status = true, "canceling"
+		case strings.HasSuffix(r.URL.Path, "/results"):
+			w.Header().Set("Content-Type", "application/x-jsonl")
+			msg := `{"id":"m","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"{\"narrative\":\"ok\"}"}],"stop_reason":"end_turn","usage":{"input_tokens":1000000,"output_tokens":0}}`
+			_, _ = w.Write([]byte(`{"custom_id":"r0","result":{"type":"succeeded","message":` + msg + `}}` + "\n" + `{"custom_id":"r1","result":{"type":"canceled"}}` + "\n"))
+			return
+		case r.Method == "GET" && cancelled:
+			status = "ended"
+		}
+		_, _ = w.Write([]byte(`{"id":"b1","type":"message_batch","processing_status":"` + status + `","results_url":"http://` + r.Host + `/v1/messages/batches/b1/results"}`))
+	}))
+	defer srv.Close()
+	a := &Analyst{client: anthropic.NewClient(option.WithAPIKey("test"), option.WithBaseURL(srv.URL), option.WithMaxRetries(0)), model: "claude-opus-5-5", effort: "high"}
+	reqs := map[string]AnalysisRequest{"A": {Symbol: "A"}, "B": {Symbol: "B"}}
+	out, err := a.RunBatch(context.Background(), reqs, 5*time.Millisecond, 20*time.Millisecond)
+	if err != nil || !cancelled {
+		t.Fatalf("cancelled %v err %v", cancelled, err)
+	}
+	if out["A"].Err != nil || out["A"].Usage.CostUSD == 0 || out["B"].Err == nil {
+		t.Errorf("finished result and its cost must survive: %+v", out)
+	}
+
+	// The server stopping must not leave a batch running up a bill.
+	cancelled = false
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer stop()
+	if _, err := a.RunBatch(ctx, reqs, 5*time.Millisecond, time.Minute); err == nil || !cancelled {
+		t.Errorf("batch not cancelled on shutdown: err %v", err)
+	}
+}
+
+func TestUnknownModelIsNotFree(t *testing.T) {
+	u := UsageOf(&anthropic.Message{Model: "claude-next", Usage: anthropic.Usage{InputTokens: 1_000_000}})
+	if u.CostUSD < 10 {
+		t.Errorf("an unpriced model must not look free: %+v", u)
+	}
+}

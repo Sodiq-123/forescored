@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// elevatedScore is where "Elevated risk" starts.
+const elevatedScore = 15
+
 func pct(x float64) string { return fmt.Sprintf("%.1f%%", 100*x) }
 
 func usd(x float64) string {
@@ -22,10 +25,15 @@ func usd(x float64) string {
 
 // assess adds holder, liquidity, age and price flags to the contract flags,
 // then scores and summarises. Each red flag weighs 25 points, each amber 8;
-// the score is a count of warning signs, not a probability of a rug.
+// the score is a count of warning signs, not a probability of a rug. When the
+// contract couldn't be checked, the result is never the mildest verdict.
 func assess(r *Report) {
 	add := func(level, area, title, detail string) {
 		r.Flags = append(r.Flags, Flag{Level: level, Area: area, Title: title, Detail: detail})
+	}
+
+	if r.ContractUnchecked {
+		add("amber", "Contract", "Contract not checked", "The security service couldn't be reached or doesn't know this token yet, so mint, freeze, honeypot and tax dangers are unknown. Check again before trusting this report.")
 	}
 
 	// Holders
@@ -115,13 +123,16 @@ func assess(r *Report) {
 			ambers++
 		}
 	}
+	if r.ContractUnchecked {
+		score = max(score, elevatedScore)
+	}
 	r.RiskScore = min(100, score)
 	switch {
 	case reds >= 2 || r.RiskScore >= 60:
 		r.Verdict = "Very high risk"
 	case reds == 1 || r.RiskScore >= 35:
 		r.Verdict = "High risk"
-	case r.RiskScore >= 15:
+	case r.RiskScore >= elevatedScore:
 		r.Verdict = "Elevated risk"
 	default:
 		r.Verdict = "Fewer warning signs (still a high-risk asset class)"

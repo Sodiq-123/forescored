@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -21,7 +22,7 @@ import (
 // importSQLite copies the old storage (data/market.db, data/cache/*.json,
 // data/models/*.json) into Postgres. Safe to run more than once: existing
 // rows are left alone.
-func importSQLite(ctx context.Context, st *store.Store, dir string, log *slog.Logger) error {
+func importSQLite(ctx context.Context, st *store.Store, dir string, log *slog.Logger, stdout io.Writer) error {
 	pg := st.DB()
 	if path := filepath.Join(dir, "market.db"); fileExists(path) {
 		lite, err := sql.Open("sqlite", path+"?mode=ro")
@@ -115,7 +116,7 @@ func importSQLite(ctx context.Context, st *store.Store, dir string, log *slog.Lo
 		nModels++
 	}
 	log.Info("import: copied models", "models", nModels)
-	fmt.Println("Import complete. The old files are untouched; delete the data folder once you're happy.")
+	fmt.Fprintln(stdout, "Import complete. The old files are untouched; delete the data folder once you're happy.")
 	return nil
 }
 
@@ -185,11 +186,8 @@ func fileExists(p string) bool {
 // redact hides a password in a database URL for logging.
 func redact(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
+	if err != nil {
+		return "(not a valid URL)" // don't echo it: it may hold a password
 	}
-	if _, has := u.User.Password(); has {
-		u.User = url.UserPassword(u.User.Username(), "****")
-	}
-	return u.String()
+	return u.Redacted()
 }

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, type SymbolRank, type TokenFlag, type TokenReport, type TokenRisk } from '../api'
 import { TokenChart } from '../charts'
+import { copyText } from '../clipboard'
 import { BackLink, Loading, Panel, Stat } from '../components'
-import { ago, pct, spct, tone } from '../format'
+import { ago, longDate as day, pct, spct, tone } from '../format'
 
 const usd = (x: number) =>
   !Number.isFinite(x) || x <= 0 ? '—' : x >= 1e9 ? `$${(x / 1e9).toFixed(2)}B` : x >= 1e6 ? `$${(x / 1e6).toFixed(2)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(1)}K` : `$${x.toFixed(2)}`
@@ -14,22 +15,26 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`
 
 export default function Token() {
   const { address = '' } = useParams()
+  return <TokenPage key={address} address={address} />
+}
+
+function TokenPage({ address }: { address: string }) {
   const [rep, setRep] = useState<TokenReport | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(
-    (refresh: boolean) => {
-      setBusy(true)
-      setErr('')
-      api.token(address, refresh).then(setRep).catch((e) => setErr((e as Error).message)).finally(() => setBusy(false))
-    },
+    (refresh: boolean) => api.token(address, refresh).then(setRep).catch((e) => setErr((e as Error).message)),
     [address],
   )
   useEffect(() => {
-    setRep(null)
     load(false)
   }, [load])
+  const recheck = () => {
+    setBusy(true)
+    setErr('')
+    load(true).finally(() => setBusy(false))
+  }
 
   if (err && !rep) return <div className="callout bad">Could not build a report for {address}: {err}</div>
   if (!rep) return <Loading label="Checking the contract, holders, liquidity and price history…" />
@@ -57,7 +62,7 @@ export default function Token() {
               {ch !== 0 && <span className={`mono ${ch > 0 ? 'up' : 'down'}`}>{ch > 0 ? '▲' : '▼'} {Math.abs(ch * 100).toFixed(1)}% <span className="small faint">24h</span></span>}
               <span className="small faint">
                 <span className="mono" title={rep.address}>{short(rep.address)}</span>{' '}
-                <button className="linkish small" onClick={() => navigator.clipboard?.writeText(rep.address)}>copy</button> · pool on {rep.dexId} · <a href={rep.pairUrl} target="_blank" rel="noreferrer">DexScreener ↗</a> · checked {ago(rep.fetchedAt)}
+                <button className="linkish small" onClick={() => copyText(rep.address)}>copy</button> · pool on {rep.dexId} · <a href={rep.pairUrl} target="_blank" rel="noreferrer">DexScreener ↗</a> · checked {ago(rep.fetchedAt)}
               </span>
             </p>
           </div>
@@ -65,11 +70,12 @@ export default function Token() {
             <WatchButton address={rep.address} />
             <Link className="btn" to={`/research/${rep.address}`}>Research</Link>
             <Link className="btn" to={`/journal?symbol=${rep.address}&signal=${encodeURIComponent(`Token check: ${rep.verdict} (${rep.riskScore}/100)`)}`}>Paper trade</Link>
-            <button onClick={() => load(true)} disabled={busy}>{busy ? <><span className="spinner" /> Checking…</> : 'Re-check'}</button>
+            <button onClick={recheck} disabled={busy}>{busy ? <><span className="spinner" /> Checking…</> : 'Re-check'}</button>
           </div>
         </header>
       </div>
 
+      {err && <div className="callout bad">{err}</div>}
       <IdentityBanner rep={rep} />
 
       <section className="panel answer">
@@ -121,7 +127,7 @@ export default function Token() {
             <div><p className="tag faint">Market cap</p><p className="mono">{usd(rep.marketCap || rep.fdv)}</p>{rep.fdv && rep.fdv !== rep.marketCap ? <p className="tiny faint">fully diluted {usd(rep.fdv)}</p> : null}</div>
             <div><p className="tag faint">Main pool</p><p className="mono">{usd(rep.liquidity)}</p><p className="tiny faint">{rep.pairs} pool{rep.pairs === 1 ? '' : 's'} in all</p></div>
             <div><p className="tag faint">Volume, 24h</p><p className="mono">{usd(rep.volume24h)}</p><p className="tiny faint">{rep.buys24h.toLocaleString()} buys / {rep.sells24h.toLocaleString()} sells</p></div>
-            <div><p className="tag faint">Age</p><p className="mono">{rep.ageDays >= 365 ? `${(rep.ageDays / 365).toFixed(1)} years` : `${Math.round(rep.ageDays)} days`}</p>{rep.launched && <p className="tiny faint">first pool {rep.launched.slice(0, 10)}</p>}</div>
+            <div><p className="tag faint">Age</p><p className="mono">{rep.ageDays >= 365 ? `${(rep.ageDays / 365).toFixed(1)} years` : `${Math.round(rep.ageDays)} days`}</p>{rep.launched && !rep.launched.startsWith('0001') && <p className="tiny faint">first pool {rep.launched.slice(0, 10)}</p>}</div>
             <div><p className="tag faint">Holders</p><p className="mono">{rep.holderCount ? rep.holderCount.toLocaleString() : '—'}</p></div>
             <div><p className="tag faint">Largest holder</p><p className="mono">{pct(rep.top1)}</p><p className="tiny faint">pools, locked and burned excluded</p></div>
           </div>
@@ -203,15 +209,16 @@ function WatchButton({ address }: { address: string }) {
       disabled={state !== 'idle'}
       onClick={() => {
         setState('busy')
-        api.addWatch(address).then(() => setState('done')).catch(() => setState('idle'))
+        api.addWatch(address).then(() => setState('done')).catch((e) => {
+          setState('idle')
+          alert((e as Error).message)
+        })
       }}
     >
       {state === 'done' ? 'In watchlist' : '+ Watchlist'}
     </button>
   )
 }
-
-const day = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
 /** Measured risk over the longest reliable daily history: how much it moves, not where. */
 function RiskPanel({ r, symbol }: { r: TokenRisk; symbol: string }) {
@@ -333,7 +340,7 @@ function IdentityBanner({ rep }: { rep: TokenReport }) {
 function FlagRow({ f }: { f: TokenFlag }) {
   return (
     <div className="check-row tok-flag">
-      <span className={`lvl ${f.level}`} aria-label={f.level === 'red' ? 'red sign' : f.level === 'amber' ? 'amber sign' : 'passed'} />
+      <span className={`lvl ${f.level}`} role="img" aria-label={f.level === 'red' ? 'red sign' : f.level === 'amber' ? 'amber sign' : 'passed'} />
       <span><strong>{f.title}</strong> <span className="tiny faint">· {f.area}</span><span className="small muted" style={{ display: 'block', marginTop: 2 }}>{f.detail}</span></span>
     </div>
   )

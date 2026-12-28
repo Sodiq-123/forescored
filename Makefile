@@ -20,8 +20,8 @@ run: build
 	cd backend && ./bin/market-oracle
 
 test:
-	cd backend && go vet ./... && go test -p 1 ./...
-	cd frontend && npx tsc -b
+	cd backend && go vet ./... && go test ./...
+	cd frontend && npx tsc -b && npm run lint && npm test
 
 # Quick terminal analysis, e.g. make analyze SYM=NVDA
 analyze:

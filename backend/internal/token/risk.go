@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/url"
 	"sort"
 	"time"
 
@@ -105,7 +106,7 @@ func (s *Service) tokenHistory(ctx context.Context, rep *Report) ([]string, []fl
 		var r struct {
 			Prices [][2]float64 `json:"prices"`
 		}
-		u := fmt.Sprintf("https://api.coingecko.com/api/v3/coins/%s/market_chart?vs_currency=usd&days=365&interval=daily", rep.Listing.ID)
+		u := fmt.Sprintf("https://api.coingecko.com/api/v3/coins/%s/market_chart?vs_currency=usd&days=365&interval=daily", url.PathEscape(rep.Listing.ID))
 		if err := s.Registry.get(ctx, u, &r); err == nil && len(r.Prices) >= 60 {
 			byDay := map[string]float64{}
 			for _, p := range r.Prices {
@@ -122,10 +123,27 @@ func (s *Service) tokenHistory(ctx context.Context, rep *Report) ([]string, []fl
 		for _, c := range h.Candles {
 			byDay[time.Unix(c.Time, 0).UTC().Format("2006-01-02")] = c.Close
 		}
+		fillDays(byDay)
 		d, c := sortedSeries(byDay)
 		return d, c, "DEX pool candles (GeckoTerminal, about 6 months)"
 	}
 	return nil, nil, ""
+}
+
+// fillDays carries the last price over days without a trade, which have no
+// candle: 7-day and 30-day figures below count entries as days.
+func fillDays(byDay map[string]float64) {
+	days, closes := sortedSeries(byDay)
+	for i := 1; i < len(days); i++ {
+		d, err1 := time.Parse("2006-01-02", days[i-1])
+		end, err2 := time.Parse("2006-01-02", days[i])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		for d = d.AddDate(0, 0, 1); d.Before(end); d = d.AddDate(0, 0, 1) {
+			byDay[d.Format("2006-01-02")] = closes[i-1]
+		}
+	}
 }
 
 func lastN(d []string, c []float64, n int) ([]string, []float64, string) {

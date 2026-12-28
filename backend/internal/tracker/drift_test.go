@@ -16,8 +16,7 @@ func preds(n, bars int, p float64, up func(i int) bool) []store.Prediction {
 			r = 0.01
 		}
 		day := fmt.Sprintf("2026-%02d-%02d", 1+i/28, 1+i%28)
-		out = append(out, store.Prediction{Symbol: "X", Horizon: "1d", Bars: bars, AsOf: day, PUp: p, RealizedReturn: &r, BaseRate: &base},
-			store.Prediction{Symbol: "X", Horizon: "1d", Bars: bars, AsOf: day, PUp: p, RealizedReturn: &r, BaseRate: &base}) // twice-daily duplicate
+		out = append(out, store.Prediction{Symbol: "X", Horizon: "1d", Bars: bars, AsOf: day, PUp: p, RealizedReturn: &r, BaseRate: &base})
 	}
 	return out
 }
@@ -27,7 +26,7 @@ func TestDrift(t *testing.T) {
 	bad := computeDrift(preds(60, 1, 0.65, func(i int) bool { return i%10 < 3 }))
 	d := bad["X|1d"]
 	if d == nil || d.N != 60 {
-		t.Fatalf("expected drift over 60 deduplicated days, got %+v", d)
+		t.Fatalf("expected drift over 60 days, got %+v", d)
 	}
 	// Bullish and right most of the time: no drift.
 	if good := computeDrift(preds(60, 1, 0.65, func(i int) bool { return i%10 < 7 })); len(good) != 0 {

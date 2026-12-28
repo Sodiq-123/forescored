@@ -14,6 +14,7 @@ import (
 
 // prepared is everything derived from data before modelling.
 type prepared struct {
+	asOf      string // replay date; "" when analysing today
 	ser       *market.Series
 	full      *market.Series // untruncated history (replays: what happened next)
 	class     market.AssetClass
@@ -31,7 +32,7 @@ type prepared struct {
 // asOf (YYYY-MM-DD, optional) replays the past: the asset's history is cut at
 // that date, so every model trains only on what was known then. External
 // series need no cutting because every feature is causal (each row only reads
-// data dated on or before it).
+// data dated on or before it). Earnings results published later are hidden.
 func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf string) (*prepared, error) {
 	ser, err := e.Market.Series(ctx, symbol, force)
 	if err != nil {
@@ -51,7 +52,7 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 	if len(ser.Bars) < 300 {
 		return nil, fmt.Errorf("%s has only %d daily bars; at least 300 are needed for a meaningful analysis", symbol, len(ser.Bars))
 	}
-	p := &prepared{ser: ser, full: full, class: ser.Meta.Class}
+	p := &prepared{asOf: asOf, ser: ser, full: full, class: ser.Meta.Class}
 	if p.class == market.ClassUnknown && market.IsCrypto(symbol) {
 		p.class = market.ClassCrypto
 		ser.Meta.Class = p.class
@@ -109,16 +110,17 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 		}()
 	}
 	wg.Wait()
+	sort.Strings(p.warnings) // the fetches finish in any order
+	// A cancelled run fails every fetch above. Those are normally survivable, so
+	// without this it would go on to produce a forecast missing most inputs.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	if e.Earnings != nil && p.class == market.ClassEquity {
 		evs, covered := e.Earnings.Events(ctx, symbol)
 		if asOf != "" {
-			// Results reported after the replay date were unknown then.
-			for i := range evs {
-				if evs[i].Date > asOf {
-					evs[i].EPS, evs[i].SurprisePct, evs[i].Upcoming = math.NaN(), math.NaN(), true
-				}
-			}
+			hideLaterResults(evs, asOf)
 		}
 		p.events, p.covered = evs, covered
 		if from := e.Earnings.CoveredFrom(); covered && from != "" {
@@ -131,6 +133,19 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 	}
 	p.mat = features.Build(in)
 	return p, nil
+}
+
+// hideLaterResults blanks what wasn't public at the close of asOf: results of
+// later reports, their final consensus, and reports made that same evening.
+// A same-day report with unknown timing is hidden too, as it may have come
+// after the close.
+func hideLaterResults(evs []earnings.Event, asOf string) {
+	for i := range evs {
+		ev := &evs[i]
+		if ev.Date > asOf || (ev.Date == asOf && ev.Time != "pre") {
+			ev.EPS, ev.Forecast, ev.SurprisePct, ev.Upcoming = math.NaN(), math.NaN(), math.NaN(), true
+		}
+	}
 }
 
 // MatrixSource adapts prepare for the pooled-model trainer.

@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -71,7 +72,9 @@ func (s *Scheduler) next(from time.Time) time.Time {
 		}
 		c := time.Date(from.Year(), from.Month(), from.Day(), t.Hour(), t.Minute(), 0, 0, s.TZ)
 		if !c.After(from) {
-			c = c.AddDate(0, 0, 1)
+			// Built from the date again, not c plus a day: when the clocks
+			// skip over a slot, c is an hour off.
+			c = time.Date(from.Year(), from.Month(), from.Day()+1, t.Hour(), t.Minute(), 0, 0, s.TZ)
 		}
 		if best.IsZero() || c.Before(best) {
 			best = c
@@ -160,7 +163,7 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 			lastErr = "model training: " + err.Error()
 		}
 	}
-	// Everyone's watchlists are analysed; Telegram alerts (configured by the
+	// Every active person's watchlist is analysed; Telegram alerts (configured by the
 	// server's owner) only cover the owner's own watchlist and journal.
 	syms, err := s.Store.AllWatched(ctx)
 	if err != nil {
@@ -198,8 +201,9 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 	if withScan {
 		res, err := s.Scanner.Run(ctx, s.Universes, syms, s.Horizon, nil)
 		if err == nil {
-			_ = s.Store.SaveScan(ctx, res)
-		} else if err != engine.ErrScanRunning {
+			err = s.Store.SaveScan(ctx, res)
+		}
+		if err != nil && !errors.Is(err, engine.ErrScanRunning) {
 			lastErr = err.Error()
 		}
 	}
@@ -209,14 +213,22 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 			lastErr = err.Error()
 		}
 		for _, t := range ts {
+			if ctx.Err() != nil {
+				break
+			}
 			prev, _ := s.Store.LatestTokenReport(ctx, t.Address, 365*24*time.Hour)
 			rep, err := s.Tokens.Report(ctx, t.Address)
 			if err != nil {
 				s.Log.Warn("token re-check failed", "address", t.Address, "err", err)
 				continue
 			}
-			if err := s.Store.SaveTokenReport(ctx, rep); err != nil {
-				lastErr = err.Error()
+			// A report made while the contract check was down doesn't replace a
+			// complete one: the next run would compare against it and announce
+			// every known danger as new.
+			if !rep.ContractUnchecked || prev == nil || prev.ContractUnchecked {
+				if err := s.Store.SaveTokenReport(ctx, rep); err != nil {
+					lastErr = err.Error()
+				}
 			}
 			if ownerSyms[t.Address] {
 				s.Alerts.TokenChanges(ctx, prev, rep)

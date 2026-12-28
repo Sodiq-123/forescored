@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,8 +56,13 @@ func (s *Service) gather(ctx context.Context, rep *Report) (string, error) {
 		}
 		if s.Assets != nil {
 			if a, err := s.Assets(ctx, rep.Subject); err == nil && a != nil {
-				rep.Name, rep.Price = a.Name, a.Price
-				fmt.Fprintf(&b, "%s (%s), %s on %s. Price %.6g %s on %s; %d years of daily history.\n", a.Name, a.Symbol, a.Class, a.Exchange, a.Price, a.Currency, a.AsOf, a.HistoryBars/252)
+				rep.Name = a.Name
+				// The saved analysis can be months old. Its price is kept as
+				// "the price when researched" only if it is recent.
+				if recent(a.AsOf, rep.Kind) {
+					rep.Price = a.Price
+				}
+				fmt.Fprintf(&b, "%s (%s), %s on %s. Price %.6g %s on %s; %d years of daily history.\n", a.Name, a.Symbol, a.Class, a.Exchange, a.Price, a.Currency, a.AsOf, a.HistoryBars/int(market.BarsPerYear(market.AssetClass(a.Class))))
 				fmt.Fprintf(&b, "Platform forecast summary: %s\n", a.Headline)
 				if e := a.Earnings; e.Next != nil {
 					fmt.Fprintf(&b, "Next earnings report %s; past reports moved the stock ±%.1f%% on average; beat estimates %.0f%% of the time.\n", e.Next.Date, 100*e.AvgAbsMove, 100*e.BeatRate)
@@ -97,7 +103,7 @@ func (s *Service) getJSON(ctx context.Context, u string, v any, header map[strin
 	if resp.StatusCode != http.StatusOK {
 		return resp.Header, fmt.Errorf("%s: %s", u, resp.Status)
 	}
-	return resp.Header, json.NewDecoder(resp.Body).Decode(v)
+	return resp.Header, json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(v)
 }
 
 func (s *Service) cgHeader() map[string]string {
@@ -226,7 +232,7 @@ func (s *Service) coinGeckoFacts(ctx context.Context, id string, rep *Report, b 
 	}
 	if d := strings.TrimSpace(c.Description.En); d != "" {
 		if len(d) > 1200 {
-			d = d[:1200] + "…"
+			d = strings.ToValidUTF8(d[:1200], "") + "…"
 		}
 		fmt.Fprintf(b, "CoinGecko description (written by or for the project, not independent): %s\n", d)
 	}
@@ -252,13 +258,16 @@ func (s *Service) githubFacts(ctx context.Context, repoURL string, b *strings.Bu
 		var repos []struct {
 			FullName string `json:"full_name"`
 		}
-		if _, err := s.getJSON(ctx, "https://api.github.com/orgs/"+parts[0]+"/repos?sort=pushed&per_page=1", &repos, nil); err != nil || len(repos) == 0 {
+		if _, err := s.getJSON(ctx, "https://api.github.com/orgs/"+url.PathEscape(parts[0])+"/repos?sort=pushed&per_page=1", &repos, nil); err != nil || len(repos) == 0 {
 			fmt.Fprintf(b, "GitHub %s: not found or rate-limited.\n", repoURL)
 			return
 		}
 		parts = strings.Split(repos[0].FullName, "/")
 	}
-	full := parts[0] + "/" + parts[1]
+	if len(parts) < 2 {
+		return
+	}
+	full := url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1])
 	var r struct {
 		Stars    int    `json:"stargazers_count"`
 		Forks    int    `json:"forks_count"`
@@ -278,7 +287,7 @@ func (s *Service) githubFacts(ctx context.Context, repoURL string, b *strings.Bu
 		full, r.Stars, r.Forks, r.Issues, dateOnly(r.Created), dateOnly(r.Pushed), commits, contributors, map[bool]string{true: ", ARCHIVED", false: ""}[r.Archived])
 }
 
-var lastPage = func(link string) int {
+func lastPage(link string) int {
 	for _, part := range strings.Split(link, ",") {
 		if strings.Contains(part, `rel="last"`) {
 			if i := strings.Index(part, "&page="); i >= 0 {
@@ -305,6 +314,17 @@ func (s *Service) countPages(ctx context.Context, u string) string {
 		return strconv.Itoa(n)
 	}
 	return strconv.Itoa(len(items))
+}
+
+// recent reports whether a price date (YYYY-MM-DD) is close enough to now,
+// allowing for a long weekend in markets that close.
+func recent(asOf, kind string) bool {
+	limit := 5 * 24 * time.Hour
+	if kind == "crypto" {
+		limit = 2 * 24 * time.Hour
+	}
+	t, err := time.Parse("2006-01-02", asOf)
+	return err == nil && time.Since(t) <= limit
 }
 
 func orNA(s string) string {

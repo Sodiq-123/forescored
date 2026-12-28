@@ -37,7 +37,7 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err := applySchema(ctx, db); err != nil {
+	if err := migrate(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -69,9 +69,14 @@ func (s *Store) Watchlist(ctx context.Context, uid int64) ([]string, error) {
 	return s.symbols(ctx, `SELECT symbol FROM watchlist WHERE user_id = $1 AND kind = 'asset' ORDER BY added_at, symbol`, uid)
 }
 
-// AllWatched returns every asset on anyone's watchlist (for scheduled runs).
+// activeWatch leaves out the watchlists of switched-off accounts, so scheduled
+// runs don't spend money on them. Items from before accounts existed have no
+// owner yet and still count.
+const activeWatch = `(user_id IS NULL OR user_id IN (SELECT id FROM users WHERE NOT disabled))`
+
+// AllWatched returns every asset on an active person's watchlist (for scheduled runs).
 func (s *Store) AllWatched(ctx context.Context) ([]string, error) {
-	return s.symbols(ctx, `SELECT symbol FROM watchlist WHERE kind = 'asset' GROUP BY symbol ORDER BY min(added_at), symbol`)
+	return s.symbols(ctx, `SELECT symbol FROM watchlist WHERE kind = 'asset' AND `+activeWatch+` GROUP BY symbol ORDER BY min(added_at), symbol`)
 }
 
 func (s *Store) symbols(ctx context.Context, q string, args ...any) ([]string, error) {
@@ -91,10 +96,25 @@ func (s *Store) symbols(ctx context.Context, q string, args ...any) ([]string, e
 	return out, rows.Err()
 }
 
-func (s *Store) watchCount(ctx context.Context, uid int64) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM watchlist WHERE user_id = $1`, uid).Scan(&n)
-	return n, err
+// forUser runs f in a transaction that holds the person's row, so checks and
+// writes about one person that must agree can't interleave.
+func (s *Store) forUser(ctx context.Context, uid int64, f func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`, uid).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := f(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) AddWatch(ctx context.Context, uid int64, symbol string) error {
@@ -106,14 +126,24 @@ func (s *Store) AddWatchToken(ctx context.Context, uid int64, address, chain str
 }
 
 func (s *Store) addWatch(ctx context.Context, uid int64, symbol, kind, chain string) error {
-	if n, err := s.watchCount(ctx, uid); err != nil {
-		return err
-	} else if n >= MaxWatch {
-		return ErrWatchFull
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO watchlist(user_id, symbol, kind, chain, added_at) VALUES($1, $2, $3, $4, $5)
-		ON CONFLICT (user_id, symbol) DO NOTHING`, uid, symbol, kind, chain, now())
-	return err
+	return s.forUser(ctx, uid, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO watchlist(user_id, symbol, kind, chain, added_at) VALUES($1, $2, $3, $4, $5)
+			ON CONFLICT (user_id, symbol) DO NOTHING`, uid, symbol, kind, chain, now())
+		if err != nil {
+			return err
+		}
+		if added, _ := res.RowsAffected(); added == 0 {
+			return nil // already on the list
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM watchlist WHERE user_id = $1`, uid).Scan(&n); err != nil {
+			return err
+		}
+		if n > MaxWatch {
+			return ErrWatchFull // rolls the insert back
+		}
+		return nil
+	})
 }
 
 // RemoveWatch removes an asset symbol or a token address (addresses are
@@ -130,13 +160,13 @@ type WatchToken struct {
 	AddedAt string `json:"addedAt"`
 }
 
-// WatchTokens returns a person's tokens; AllWatchTokens everyone's (once each).
+// WatchTokens returns a person's tokens; AllWatchTokens every active person's (once each).
 func (s *Store) WatchTokens(ctx context.Context, uid int64) ([]WatchToken, error) {
 	return s.watchTokens(ctx, `SELECT symbol, chain, `+tsText("added_at")+` FROM watchlist WHERE user_id = $1 AND kind = 'token' ORDER BY added_at, symbol`, uid)
 }
 
 func (s *Store) AllWatchTokens(ctx context.Context) ([]WatchToken, error) {
-	return s.watchTokens(ctx, `SELECT symbol, min(chain), `+tsText("min(added_at)")+` FROM watchlist WHERE kind = 'token' GROUP BY symbol ORDER BY min(added_at), symbol`)
+	return s.watchTokens(ctx, `SELECT symbol, min(chain), `+tsText("min(added_at)")+` FROM watchlist WHERE kind = 'token' AND `+activeWatch+` GROUP BY symbol ORDER BY min(added_at), symbol`)
 }
 
 func (s *Store) watchTokens(ctx context.Context, q string, args ...any) ([]WatchToken, error) {
@@ -304,17 +334,56 @@ func (s *Store) DuePredictions(ctx context.Context, today string) ([]Prediction,
 	return s.queryPreds(ctx, `WHERE NOT resolved AND target_date <= $1 ORDER BY symbol`, today)
 }
 
+// ResolvePrediction records how a prediction turned out. The first result
+// stands: resolving it again changes nothing. Only CorrectOutcomes, run by hand
+// through -rescore, replaces it.
 func (s *Store) ResolvePrediction(ctx context.Context, id int64, exitDate string, realized float64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE predictions SET resolved = true, resolved_at = $1, exit_date = $2, realized_return = $3 WHERE id = $4`, now(), exitDate, realized, id)
+	_, err := s.db.ExecContext(ctx, `UPDATE predictions SET resolved = true, resolved_at = $1, exit_date = $2, realized_return = $3 WHERE id = $4 AND NOT resolved`, now(), exitDate, realized, id)
 	return err
 }
 
+// firstOfDay keeps one forecast per symbol, horizon and price day: the first
+// one made. Running the analysis again on the same prices is no new evidence,
+// and a rerun must not replace a call that looks bad.
+const firstOfDay = `id IN (SELECT DISTINCT ON (symbol, horizon, as_of) id FROM predictions ORDER BY symbol, horizon, as_of, created_at, id)`
+
+// ResolvedPredictions returns the scored forecasts that count in the track
+// record (see firstOfDay), newest first.
 func (s *Store) ResolvedPredictions(ctx context.Context) ([]Prediction, error) {
-	return s.queryPreds(ctx, `WHERE resolved ORDER BY created_at DESC`)
+	return s.queryPreds(ctx, `WHERE resolved AND `+firstOfDay+` ORDER BY created_at DESC, id DESC`)
 }
 
+// OpenPredictions returns the forecasts that will count once they are scored.
 func (s *Store) OpenPredictions(ctx context.Context, limit int) ([]Prediction, error) {
-	return s.queryPreds(ctx, `WHERE NOT resolved ORDER BY created_at DESC LIMIT $1`, limit)
+	return s.queryPreds(ctx, `WHERE NOT resolved AND `+firstOfDay+` ORDER BY created_at DESC, id DESC LIMIT $1`, limit)
+}
+
+// AllResolvedPredictions returns every scored forecast, repeats included.
+func (s *Store) AllResolvedPredictions(ctx context.Context) ([]Prediction, error) {
+	return s.queryPreds(ctx, `WHERE resolved ORDER BY symbol, as_of, id`)
+}
+
+// Outcome is how one forecast turned out.
+type Outcome struct {
+	ID       int64
+	ExitDate string
+	Return   float64
+}
+
+// CorrectOutcomes replaces the outcomes of forecasts that were already scored:
+// all of them, or none if any fails. The forecasts themselves never change.
+func (s *Store) CorrectOutcomes(ctx context.Context, outcomes []Outcome) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, o := range outcomes {
+		if _, err := tx.ExecContext(ctx, `UPDATE predictions SET exit_date = $1, realized_return = $2 WHERE id = $3 AND resolved`, o.ExitDate, o.Return, o.ID); err != nil {
+			return fmt.Errorf("correct the outcome of prediction %d: %w", o.ID, err)
+		}
+	}
+	return tx.Commit()
 }
 
 // ---------------------------------------------------------------------- scans

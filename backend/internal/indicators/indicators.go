@@ -5,12 +5,10 @@ package indicators
 
 import "math"
 
-var NaN = math.NaN()
-
 func nanSlice(n int) []float64 {
 	out := make([]float64, n)
 	for i := range out {
-		out[i] = NaN
+		out[i] = math.NaN()
 	}
 	return out
 }
@@ -156,14 +154,16 @@ func RollingStd(x []float64, n int) []float64 {
 	return out
 }
 
-// BollingerZ is (close - SMA(n)) / StdDev(n): how many standard deviations
-// price sits from its moving average.
+// BollingerZ is (close - SMA(n)) / σ(n): how many standard deviations price
+// sits from its moving average, so ±2 is exactly the standard Bollinger band.
+// Bollinger's σ divides by n, not n-1.
 func BollingerZ(close []float64, n int) []float64 {
 	m, s := SMA(close, n), RollingStd(close, n)
+	toPopulation := math.Sqrt(float64(n-1) / float64(n))
 	out := nanSlice(len(close))
 	for i := range close {
 		if s[i] > 0 {
-			out[i] = (close[i] - m[i]) / s[i]
+			out[i] = (close[i] - m[i]) / (s[i] * toPopulation)
 		}
 	}
 	return out
@@ -316,34 +316,6 @@ func ZScore(x []float64, n int) []float64 {
 		if s[i] > 0 && !math.IsNaN(m[i]) {
 			out[i] = (x[i] - m[i]) / s[i]
 		}
-	}
-	return out
-}
-
-// Slope is the OLS slope of x over the last n points, divided by the
-// absolute mean so it is comparable across scales (fraction per bar).
-func Slope(x []float64, n int) []float64 {
-	out := nanSlice(len(x))
-	xm := float64(n-1) / 2
-	den := 0.0
-	for k := 0; k < n; k++ {
-		den += (float64(k) - xm) * (float64(k) - xm)
-	}
-	for i := n - 1; i < len(x); i++ {
-		ym := 0.0
-		for j := i - n + 1; j <= i; j++ {
-			ym += x[j]
-		}
-		ym /= float64(n)
-		num := 0.0
-		for k := 0; k < n; k++ {
-			num += (float64(k) - xm) * (x[i-n+1+k] - ym)
-		}
-		scale := math.Abs(ym)
-		if scale == 0 {
-			continue
-		}
-		out[i] = num / den / scale
 	}
 	return out
 }

@@ -16,10 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,7 +120,10 @@ type Report struct {
 	Notes       []string           `json:"notes,omitempty"`
 	Listing     *Listing           `json:"listing,omitempty"`   // CoinGecko listing of this exact address
 	Lookalike   *Listing           `json:"lookalike,omitempty"` // the listed coin this one shares a ticker with
-	Risk        *RiskStats         `json:"risk,omitempty"`      // measured volatility, drawdowns and co-movement`
+	Risk        *RiskStats         `json:"risk,omitempty"`      // measured volatility, drawdowns and co-movement
+	// ContractUnchecked: the contract check failed, so there may be dangers
+	// this report couldn't see.
+	ContractUnchecked bool `json:"contractUnchecked,omitempty"`
 }
 
 type Service struct {
@@ -230,9 +235,12 @@ func (s *Service) Search(ctx context.Context, q string) ([]SearchResult, error) 
 	best := map[string]*SearchResult{}
 	addPairs(best, r.Pairs)
 	elsewhere := map[string]Listing{}
+	listingsDown := false
 
 	if s.Registry != nil {
-		if listed, err := s.Registry.Search(ctx, q); err == nil {
+		listed, err := s.Registry.Search(ctx, q)
+		listingsDown = err != nil
+		if err == nil {
 			// Make sure the best-known listed coins are in the results even
 			// if DexScreener's search is flooded with lookalikes.
 			added := 0
@@ -284,6 +292,16 @@ func (s *Service) Search(ctx context.Context, q string) ([]SearchResult, error) 
 		out = append(out, *v)
 	}
 	out = classifySearch(out, elsewhere)
+	if listingsDown {
+		// Without the listings, "original" would only mean "most liquid",
+		// which a copycat can be.
+		for i := range out {
+			if out[i].Original {
+				out[i].Original = false
+				out[i].Warning = "CoinGecko's listings couldn't be checked, so this may be a copycat. Verify the address on the project's official site"
+			}
+		}
+	}
 	if len(out) > 12 {
 		out = out[:12]
 	}
@@ -316,6 +334,10 @@ func (s *Service) pairs(ctx context.Context, address string) ([]dsPair, error) {
 	}
 	var pairs []dsPair
 	for _, p := range r.Pairs {
+		// The token's creator chose these. On one line they can't pass for
+		// lines of verified data in a research prompt.
+		p.BaseToken.Name = strings.Join(strings.Fields(p.BaseToken.Name), " ")
+		p.BaseToken.Symbol = strings.Join(strings.Fields(p.BaseToken.Symbol), " ")
 		if _, ok := chains[p.ChainID]; ok && strings.EqualFold(p.BaseToken.Address, address) {
 			pairs = append(pairs, p)
 		}
@@ -391,6 +413,7 @@ func (s *Service) Report(ctx context.Context, address string) (*Report, error) {
 	}
 	s.identity(ctx, rep)
 	if err := s.security(ctx, rep, ch.goplus, poolIDs, v2); err != nil {
+		rep.ContractUnchecked = true
 		rep.Notes = append(rep.Notes, "Contract security check unavailable: "+err.Error())
 	}
 	if h, err := s.history(ctx, ch.gecko, main.PairAddress, rep.AgeDays, rep.PriceUSD); err == nil {
@@ -415,11 +438,13 @@ func str(m map[string]any, k string) string {
 	return ""
 }
 
-func status(m map[string]any, k string) bool {
-	if sub, ok := m[k].(map[string]any); ok {
-		return str(sub, "status") == "1"
-	}
-	return false
+func status(m map[string]any, k string) bool { return statusText(m, k) == "1" }
+
+// statusText is a Solana permission's "1" (active), "0" (revoked) or ""
+// (GoPlus didn't say, which is not the same as revoked).
+func statusText(m map[string]any, k string) string {
+	sub, _ := m[k].(map[string]any)
+	return str(sub, "status")
 }
 
 func num(s string) float64 {
@@ -448,10 +473,16 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 	for _, v := range r.Result {
 		g = v
 	}
-	if g == nil {
+	if len(g) == 0 {
+		// GoPlus reports its own rate limit as HTTP 200 with another code.
+		if r.Code != 1 {
+			return fmt.Errorf("GoPlus answered with code %d", r.Code)
+		}
 		return errors.New("token not in GoPlus yet")
 	}
-	rep.HolderCount = int(num(str(g, "holder_count")))
+	if n := num(str(g, "holder_count")); n > 0 {
+		rep.HolderCount = int(n)
+	}
 	if hs, ok := g["holders"].([]any); ok {
 		for _, h := range hs {
 			hm, _ := h.(map[string]any)
@@ -493,16 +524,23 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 	add := func(level, title, detail string) {
 		rep.Flags = append(rep.Flags, Flag{Level: level, Area: "Contract", Title: title, Detail: detail})
 	}
+	unknown := func(title, detail string) { add("amber", title, detail+" Treat it as a possible danger, not as safe.") }
 	if chainID == "solana" {
-		if status(g, "mintable") {
+		switch statusText(g, "mintable") {
+		case "1":
 			add("red", "Creator can mint new tokens", "The mint authority is still active, so new supply can be created at any time, diluting every holder. On Solana this is usually revoked for legitimate tokens.")
-		} else {
+		case "0":
 			add("green", "Supply is fixed", "Mint authority revoked: no one can create more tokens.")
+		default:
+			unknown("Couldn't check who can mint", "GoPlus didn't report whether new tokens can be created.")
 		}
-		if status(g, "freezable") {
+		switch statusText(g, "freezable") {
+		case "1":
 			add("red", "Your tokens can be frozen", "A freeze authority exists: the controller can freeze token accounts, so you could be unable to sell.")
-		} else {
+		case "0":
 			add("green", "No freeze authority", "No one can freeze holders' tokens.")
+		default:
+			unknown("Couldn't check who can freeze tokens", "GoPlus didn't report whether holders' accounts can be frozen.")
 		}
 		if status(g, "closable") {
 			add("red", "Token accounts can be closed", "An authority can close accounts holding this token.")
@@ -530,6 +568,8 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 	// EVM (Ethereum, Base)
 	if str(g, "is_honeypot") == "1" || str(g, "cannot_sell_all") == "1" {
 		add("red", "Honeypot: you may not be able to sell", "A simulated sell failed or is restricted. This is the classic meme-coin scam.")
+	} else if str(g, "is_honeypot") == "" {
+		unknown("Selling couldn't be tested", "GoPlus has no simulated sell for this token, so nobody has confirmed you could sell it.")
 	}
 	if str(g, "cannot_buy") == "1" {
 		add("red", "Buying is blocked", "The contract currently blocks purchases.")
@@ -543,8 +583,10 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 			add(level, fmt.Sprintf("%s tax %.0f%%", t.label, 100*v), "Taken on every trade. High or changeable taxes are a common trap.")
 		}
 	}
-	owner := strings.ToLower(str(g, "owner_address"))
-	renounced := owner == "" || isBurn(owner)
+	// GoPlus sends an empty owner when there is none, and leaves the field out
+	// when it couldn't tell (unverified code, for example).
+	owner, ownerKnown := g["owner_address"].(string)
+	renounced := ownerKnown && (owner == "" || isBurn(owner))
 	if str(g, "is_mintable") == "1" {
 		level := "amber"
 		if !renounced {
@@ -552,9 +594,12 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 		}
 		add(level, "Contract can mint new tokens", "New supply can be created, diluting holders.")
 	}
-	if !renounced {
+	switch {
+	case !ownerKnown:
+		unknown("Couldn't check who owns the contract", "GoPlus couldn't tell whether someone still controls it.")
+	case !renounced:
 		add("amber", "Owner still controls the contract", "Ownership is not renounced. Combined with any other permission below, the owner can change the rules.")
-	} else {
+	default:
 		add("green", "Ownership renounced", "No owner can change the contract.")
 	}
 	for _, c := range []struct{ key, level, title, detail string }{
@@ -645,7 +690,7 @@ func (s *Service) history(ctx context.Context, network, pool string, ageDays, pr
 			} `json:"attributes"`
 		} `json:"data"`
 	}
-	u := fmt.Sprintf("https://api.geckoterminal.com/api/v2/networks/%s/pools/%s/ohlcv/%s?limit=%d&currency=usd", network, pool, tf, limit)
+	u := fmt.Sprintf("https://api.geckoterminal.com/api/v2/networks/%s/pools/%s/ohlcv/%s?limit=%d&currency=usd", network, url.PathEscape(pool), tf, limit)
 	if err := s.getJSON(ctx, u, &r); err != nil {
 		return nil, err
 	}
@@ -669,13 +714,21 @@ func (s *Service) history(ctx context.Context, network, pool string, ageDays, pr
 	if tf == "hour" {
 		perDay = 24
 	}
-	h.WindowDays = float64(n) / perDay
+	// Hours or days without a trade have no candle, so periods are measured
+	// by the clock, never by counting candles.
+	span := float64(h.Candles[n-1].Time-h.Candles[0].Time) / 86400
+	if span <= 0 {
+		return nil, errors.New("candles out of order")
+	}
+	h.WindowDays = span + 1/perDay
 	last := h.Candles[n-1].Close
 	if price > 0 {
 		last = price
 	}
 	ret := func(days float64) *float64 {
-		k := n - 1 - int(days*perDay)
+		since := h.Candles[n-1].Time - int64(days*86400)
+		// The price then is the last trade at or before that time.
+		k := sort.Search(n, func(i int) bool { return h.Candles[i].Time > since }) - 1
 		if k < 0 {
 			return nil
 		}
@@ -708,8 +761,9 @@ func (s *Service) history(ctx context.Context, network, pool string, ageDays, pr
 			v += (x - m) * (x - m)
 		}
 		sd := math.Sqrt(v / float64(len(rets)-1))
-		h.AnnualizedVol = sd * math.Sqrt(365*perDay)
-		h.TypicalDayMove = sd * math.Sqrt(perDay) * 0.8
+		dailySD := sd * math.Sqrt(float64(len(rets))/span)
+		h.AnnualizedVol = dailySD * math.Sqrt(365)
+		h.TypicalDayMove = dailySD * 0.8
 	}
 	return h, nil
 }
@@ -740,8 +794,10 @@ func classifySearch(out []SearchResult, elsewhere map[string]Listing) []SearchRe
 	}
 	// Real coins that live on another blockchain: every token here using
 	// their ticker or name is a lookalike.
+	tickers := slices.Sorted(maps.Keys(elsewhere)) // a fixed order, so labels don't change between searches
 	away := func(r SearchResult) *Listing {
-		for sym, l := range elsewhere {
+		for _, sym := range tickers {
+			l := elsewhere[sym]
 			if l.ID == "" || r.Listing != nil {
 				continue
 			}

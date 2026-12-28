@@ -51,10 +51,35 @@ func (s *Store) PracticeRounds(ctx context.Context, uid int64) ([]PracticeRound,
 	return out, rows.Err()
 }
 
-// AddPracticeRound stores a prepared round.
-func (s *Store) AddPracticeRound(ctx context.Context, uid int64, r *PracticeRound) error {
-	return s.db.QueryRowContext(ctx, `INSERT INTO practice_rounds(user_id, set_no, n, symbol, day, body) VALUES($1,$2,$3,$4,$5,$6) RETURNING id, created_at`,
-		uid, r.Set, r.N, r.Symbol, r.Day, r.Body).Scan(&r.ID, &r.CreatedAt)
+// ErrPracticeSetExists means another request stored the same set first.
+var ErrPracticeSetExists = errors.New("this practice set already exists")
+
+// AddPracticeSet stores the rounds of a new set, all of them or none. When two
+// requests make the same set at once, the second waits for the first and gets
+// ErrPracticeSetExists.
+func (s *Store) AddPracticeSet(ctx context.Context, uid int64, rounds []PracticeRound) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, r := range rounds {
+		res, err := tx.ExecContext(ctx, `INSERT INTO practice_rounds(user_id, set_no, n, symbol, day, body) VALUES($1,$2,$3,$4,$5,$6)
+			ON CONFLICT (user_id, set_no, n) DO NOTHING`, uid, r.Set, r.N, r.Symbol, r.Day, r.Body)
+		if err := affected(res, err); errors.Is(err, ErrNotFound) {
+			return ErrPracticeSetExists
+		} else if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// LongHistories lists the stocks, funds and coins with at least minBars days
+// of stored prices in dollars, whether or not they still trade.
+func (s *Store) LongHistories(ctx context.Context, minBars int) ([]string, error) {
+	return s.symbols(ctx, `SELECT symbol FROM price_series WHERE n_bars >= $1 AND meta->>'class' IN ('equity', 'etf', 'crypto')
+		AND meta->>'currency' = 'USD' ORDER BY symbol`, minBars)
 }
 
 // SetPracticeApp stores what the app said on a round's day.
@@ -75,13 +100,8 @@ func (s *Store) DecidePracticeRound(ctx context.Context, uid int64, r *PracticeR
 	return err
 }
 
-// DeletePracticeRounds deletes a person's practice rounds (all, or only the
-// undecided ones of a set left unfinished).
-func (s *Store) DeletePracticeRounds(ctx context.Context, uid int64, undecidedOnly bool) error {
-	q := `DELETE FROM practice_rounds WHERE user_id = $1`
-	if undecidedOnly {
-		q += ` AND call = ''`
-	}
-	_, err := s.db.ExecContext(ctx, q, uid)
+// DeletePracticeRounds deletes all of a person's practice rounds.
+func (s *Store) DeletePracticeRounds(ctx context.Context, uid int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM practice_rounds WHERE user_id = $1`, uid)
 	return err
 }

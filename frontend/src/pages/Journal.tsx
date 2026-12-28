@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useIsAdmin } from '../auth'
+import { useIsAdmin } from '../session'
 import { api, type Journal as JournalT, type JournalSettings, type PracticeState, type Position, type Status } from '../api'
 import { WorthALook } from '../learn'
 import { Loading } from '../components'
-import { pct, price } from '../format'
+import { useLatest } from '../hooks'
+import { isTokenAddress as isToken, pct, price, shortDate } from '../format'
 
 const clean = (x: number) => (Math.abs(x) < 0.005 ? 0 : x)
 const money = (x: number) => {
@@ -15,18 +16,15 @@ const money = (x: number) => {
 // Trade prices keep their significant digits (a token at 0.06395 must not show as 0.0640).
 const tp = (x?: number) => (x == null || !Number.isFinite(x) ? '—' : x >= 1 ? `$${price(x)}` : `$${Number(x.toPrecision(4))}`)
 const pctx = (x: number, d = 1) => pct(x, d).replace(/\.0%$/, '%')
+/** A typed number: undefined when blank, NaN when it isn't a number. */
 const num = (s: string) => (s.trim() === '' ? undefined : Number(s.replace(/,/g, '')))
-const isToken = (s: string) => /^0x[0-9a-fA-F]{40}$/.test(s.trim()) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s.trim())
+const asPct = (x: number) => String(Number((100 * x).toFixed(6))) // 0.07 * 100 is 7.000000000000001
 const isCrypto = (s: string) => /-(USD|USDT|EUR|GBP|BTC|ETH)$/i.test(s.trim())
 const feeFor = (s: JournalSettings, symbol: string) => (isToken(symbol) ? s.feeToken : isCrypto(symbol) ? s.feeCrypto : s.feeStock)
 const kindOf = (p: Position) => (p.kind === 'token' ? 'Token' : isCrypto(p.symbol) ? 'Crypto' : 'Stock')
 const nameOf = (p: Position) => (p.kind === 'token' ? p.name || `${p.symbol.slice(0, 4)}…${p.symbol.slice(-4)}` : p.symbol)
 const href = (p: Position) => (p.kind === 'token' ? `/token/${p.symbol}` : `/asset/${encodeURIComponent(p.symbol)}`)
-const day = (d?: string) => {
-  if (!d) return ''
-  const t = new Date(d.slice(0, 10) + 'T12:00:00Z')
-  return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(t.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
-}
+const day = (d?: string) => (d ? shortDate(d.slice(0, 10)) : '')
 const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
@@ -43,9 +41,10 @@ export default function Journal() {
   const [params] = useSearchParams()
   const [form, setForm] = useState(() => params.has('symbol'))
   const isAdmin = useIsAdmin()
+  const latest = useLatest()
   const load = useCallback(() => {
-    api.journal().then(setJ).catch((e) => setErr((e as Error).message))
-  }, [])
+    latest(api.journal(), (x) => { setJ(x); setErr('') }, (e) => setErr(e.message))
+  }, [latest])
   useEffect(() => {
     load()
     api.status().then(setStatus).catch(() => {})
@@ -63,6 +62,7 @@ export default function Journal() {
         {!form && <button className="primary" onClick={() => setForm(true)}>+ New paper trade</button>}
       </header>
 
+      {err && <div className="callout bad">{err}</div>}
       {form && <TradeForm j={j} onDone={() => { setForm(false); load() }} onCancel={() => setForm(false)} />}
       <Standing j={j} />
       <Checks j={j} />
@@ -176,7 +176,7 @@ function Checks({ j }: { j: JournalT }) {
       <div className="stack" style={{ gap: 10 }}>
         {j.warnings.map((w, i) => (
           <div key={i} className="check-row">
-            <span className={`lvl ${w.level}`} aria-label={w.level === 'red' ? 'problem' : w.level === 'amber' ? 'caution' : 'fine'} />
+            <span className={`lvl ${w.level}`} role="img" aria-label={w.level === 'red' ? 'problem' : w.level === 'amber' ? 'caution' : 'fine'} />
             <span><strong>{w.title}.</strong> <span className="muted">{w.detail}</span></span>
           </div>
         ))}
@@ -223,7 +223,7 @@ function OpenTrade({ p, j, onChange }: { p: Position; j: JournalT; onChange: () 
       <div className="row between" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
         <span>
           <Link to={href(p)} className="trade-name">{nameOf(p)}</Link>{' '}
-          <span className="small muted">{p.kind === 'token' ? '' : ''}{kindOf(p)} · opened {day(p.openedAt)}, {days(p.days)}</span>
+          <span className="small muted">{kindOf(p)} · opened {day(p.openedAt)}, {days(p.days)}</span>
         </span>
         <span className="mono" style={{ fontWeight: 500 }}>
           <span className={clean(p.pnl) > 0 ? 'up' : clean(p.pnl) < 0 ? 'down' : 'muted'}>{clean(p.pnl) > 0 ? '▲' : clean(p.pnl) < 0 ? '▼' : ''} {money(Math.abs(p.pnl))}</span>{' '}
@@ -241,7 +241,7 @@ function OpenTrade({ p, j, onChange }: { p: Position; j: JournalT; onChange: () 
       {(p.note || p.signal) && <p className="small faint">{p.note && `“${p.note}”`}{p.note && p.signal && ' · '}{p.signal && `Signal then: ${p.signal}`}</p>}
       <div className="row" style={{ gap: 14 }}>
         <button onClick={close} disabled={busy}>{busy ? 'Closing…' : 'Close at today’s price'}</button>
-        <button className="linkish small" style={{ color: 'var(--faint)' }} onClick={() => confirm('Delete this entry? Use Close to keep it in your record.') && api.deletePosition(p.id).then(onChange)}>Delete (a mistake)</button>
+        <button className="linkish small" style={{ color: 'var(--faint)' }} onClick={() => confirm('Delete this entry? Use Close to keep it in your record.') && api.deletePosition(p.id).then(onChange).catch((e) => alert((e as Error).message))}>Delete (a mistake)</button>
       </div>
     </div>
   )
@@ -337,17 +337,23 @@ function TradeForm({ j, onDone, onCancel }: { j: JournalT; onDone: () => void; o
   // Today's price, for the plan preview when no entry price is typed.
   useEffect(() => {
     if (sym.length < 1) return
+    let current = true
     const id = setTimeout(() => {
-      api.quote(sym).then((q) => setQuote({ symbol: sym, price: q.price })).catch(() => setQuote(null))
+      api.quote(sym).then((q) => current && setQuote({ symbol: sym, price: q.price })).catch(() => current && setQuote(null))
     }, 500)
-    return () => clearTimeout(id)
+    return () => {
+      current = false
+      clearTimeout(id)
+    }
   }, [sym])
 
   const e = num(entry) ?? (quote?.symbol === sym ? quote.price : undefined)
   const st = num(stop), tg = num(target), amt = num(amount)
   const fee = feeFor(s, sym)
+  // JSON has no NaN: sent as is, a mistyped stop would be saved as no stop at all.
+  const typo = [['stop', st], ['target', tg], ['amount', amt], ['entry price', num(entry)]].find(([, v]) => Number.isNaN(v))?.[0]
   let plan = ''
-  if (sym && e && amt) {
+  if (sym && e && amt && !typo) {
     const qty = amt / (1 + fee) / e
     plan = `buy about ${money(amt)} of ${sym.length > 14 ? 'this token' : sym.toUpperCase()} at ${tp(e)}.`
     if (st && st < e) {
@@ -363,6 +369,7 @@ function TradeForm({ j, onDone, onCancel }: { j: JournalT; onDone: () => void; o
   const sizeIt = () => {
     setErr('')
     setHint('')
+    if (typo) return setErr(`The ${typo} isn’t a number.`)
     if (!sym || st == null) return setErr('Enter the symbol (or token address) and your stop price first.')
     if (!e) return setErr('Still fetching today’s price. Try again in a moment, or type an entry price.')
     if (st >= e) return setErr('The stop must be below the entry price.')
@@ -381,6 +388,7 @@ function TradeForm({ j, onDone, onCancel }: { j: JournalT; onDone: () => void; o
   }
 
   const submit = async () => {
+    if (typo) return setErr(`The ${typo} isn’t a number.`)
     setBusy(true)
     setErr('')
     try {
@@ -423,12 +431,12 @@ function TradeForm({ j, onDone, onCancel }: { j: JournalT; onDone: () => void; o
         </div>
       </div>
       {hint && <p className="small muted">{hint}</p>}
-      <WorthALook symbol={sym} amount={amt} entry={e} stop={st} fee={fee} />
+      <WorthALook key={sym} symbol={sym} amount={amt} entry={e} stop={st} fee={fee} />
       {plan && <p className="plan-say"><strong>The plan:</strong> {plan}</p>}
       <p className="small faint">Long positions only. Fees are taken from the amount: {pct(s.feeStock, 1)} for stocks, {pct(s.feeCrypto, 1)} for crypto, {pct(s.feeToken, 1)} for DEX tokens, on the buy and again on the sell.</p>
       {err && <p className="small down">{err}</p>}
       <div className="row" style={{ gap: 8 }}>
-        <button className="primary" onClick={submit} disabled={busy || !sym || !amt}>{busy ? 'Saving…' : 'Record trade'}</button>
+        <button className="primary" onClick={submit} disabled={busy || !sym || amt === undefined || amt === 0}>{busy ? 'Saving…' : 'Record trade'}</button>
         <button onClick={onCancel}>Cancel</button>
       </div>
     </section>
@@ -440,21 +448,22 @@ function TradeForm({ j, onDone, onCancel }: { j: JournalT; onDone: () => void; o
 function Rules({ s, onDone }: { s: JournalSettings; onDone: () => void }) {
   const [open, setOpen] = useState(false)
   const [v, setV] = useState({
-    account: String(s.account), risk: String(100 * s.riskPerTrade), open: String(100 * s.maxOpenRisk), pos: String(100 * s.maxPosition),
-    fs: String(100 * s.feeStock), fc: String(100 * s.feeCrypto), ft: String(100 * s.feeToken),
+    account: String(s.account), risk: asPct(s.riskPerTrade), open: asPct(s.maxOpenRisk), pos: asPct(s.maxPosition),
+    fs: asPct(s.feeStock), fc: asPct(s.feeCrypto), ft: asPct(s.feeToken),
   })
   const [msg, setMsg] = useState('')
-  const save = () =>
+  const save = () => {
+    // A blank or mistyped box must not be saved as zero (zero is a valid fee).
+    const [account, risk, open, pos, fs, fc, ft] = [v.account, v.risk, v.open, v.pos, v.fs, v.fc, v.ft].map((x) => num(x) ?? NaN)
+    if ([account, risk, open, pos, fs, fc, ft].some(Number.isNaN)) return setMsg('Every box needs a number.')
     api
-      .saveJournalSettings({
-        account: Number(v.account), riskPerTrade: Number(v.risk) / 100, maxOpenRisk: Number(v.open) / 100, maxPosition: Number(v.pos) / 100,
-        feeStock: Number(v.fs) / 100, feeCrypto: Number(v.fc) / 100, feeToken: Number(v.ft) / 100,
-      })
+      .saveJournalSettings({ account, riskPerTrade: risk / 100, maxOpenRisk: open / 100, maxPosition: pos / 100, feeStock: fs / 100, feeCrypto: fc / 100, feeToken: ft / 100 })
       .then(() => {
         setMsg('Saved.')
         onDone()
       })
       .catch((e) => setMsg((e as Error).message))
+  }
   const f = (k: keyof typeof v, label: string) => <label>{label}<input value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} inputMode="decimal" /></label>
   return (
     <section className="panel pad-card">

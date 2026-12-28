@@ -91,6 +91,8 @@ cross-asset models (a few minutes). You can do both ahead of time:
 cd backend
 go run ./cmd/server -backfill   # earnings reports since 2010 from Nasdaq's calendar
 go run ./cmd/server -train      # cross-asset direction + ranking models, prints their out-of-sample record
+go run ./cmd/server -refetch    # list doubtful price histories; add -apply to download them again
+go run ./cmd/server -rescore    # list forecasts whose outcome was scored wrongly; add -apply to correct them
 ```
 
 Analyse one symbol from the terminal:
@@ -128,7 +130,8 @@ warning. *About you* lists every answer with exactly what it changes, and lets p
 sign out other devices or delete the account.
 
 **Hosting for others.** Put the server behind HTTPS (for example Caddy or nginx), set `APP_URL=https://your-domain`, which
-marks the sign-in cookie Secure, and set `TRUST_PROXY=true` only when a reverse proxy sits in front.
+marks the sign-in cookie Secure, and set `TRUSTED_PROXIES` to the number of
+reverse proxies in front (0 if none). Visitors must not be able to reach the server around them.
 
 ## Today and your look
 
@@ -172,13 +175,15 @@ make test
 
 Key tests: indicators never read future data; the model reports *no edge* on pure random walks and finds a planted
 signal; training windows are purged; external market data is lagged correctly; predictions resolve correctly; and the
-Claude request and response format is checked against a mock server.
+Claude request and response format is checked against a mock server. Database tests need a local Postgres; each uses
+its own temporary schema. `cmd/server` tests start the whole program and call it over HTTP.
 
 ## Layout
 
 ```
 backend/
   cmd/server/            entrypoint (HTTP server, scheduler, -analyze CLI)
+  internal/config/       settings from the environment and .env, checked at start
   internal/market/       Yahoo / Twelve Data / Nasdaq / CoinGecko providers, disk cache, benchmarks
   internal/indicators/   causal technical indicators
   internal/features/     ~25 time-aligned model inputs (incl. benchmark, VIX, rates, dollar, crypto F&G)
@@ -199,7 +204,7 @@ backend/
   internal/store/        PostgreSQL persistence (all tables, incl. price cache and trained models)
   internal/tracker/      live prediction scoring and drift monitor
   internal/scheduler/    twice-daily runs
-  internal/api/          JSON API + static UI
+  internal/api/          JSON API + static UI (every route is in routes.go; GET /healthz for uptime checks)
 frontend/src/
   pages/                 Watchlist, Asset (full reasoning), Token (safety report), Opportunities, Track record,
                          Research, Journal, Replay, How it works

@@ -2,6 +2,7 @@ package model
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -17,7 +18,7 @@ type Metrics struct {
 	LogLoss      float64 `json:"logLoss"`
 	AUC          float64 `json:"auc"`    // ranking ability; 0.5 = coin flip
 	UpRate       float64 `json:"upRate"` // realised fraction of up periods
-	PValue       float64 `json:"pValue"` // chance the accuracy edge over baseline is luck
+	PValue       float64 `json:"pValue"` // chance of an accuracy edge over the baseline this large by luck alone
 }
 
 // Bucket is one row of a calibration / confidence table.
@@ -39,14 +40,21 @@ type ConfidenceRow struct {
 	Coverage float64 `json:"coverage"` // share of days that met the threshold
 }
 
-func ComputeMetrics(p, y, base []float64, horizon int) Metrics {
-	return ComputeMetricsN(p, y, base, len(p)/max(1, horizon))
+// MinPeriods is how many non-overlapping test periods are needed before a
+// record is trusted: to validate a horizon, and to calibrate its forecasts.
+const MinPeriods = 20
+
+// ComputeMetrics scores forecasts for one asset. at[i] is the bar forecast i
+// was made on.
+func ComputeMetrics(p, y, base []float64, at []int, horizon int) Metrics {
+	return ComputeMetricsN(p, y, base, at, horizon, len(p)/max(1, horizon))
 }
 
 // ComputeMetricsN takes the effective (independent) sample size explicitly.
 // Pooled cross-asset forecasts need this: 80 assets on the same day are not
-// 80 independent observations.
-func ComputeMetricsN(p, y, base []float64, nEff int) Metrics {
+// 80 independent observations. Forecasts made on the same day share the same
+// at, and horizon is counted in the same steps as at.
+func ComputeMetricsN(p, y, base []float64, at []int, horizon, nEff int) Metrics {
 	n := len(p)
 	m := Metrics{N: n, NEffective: nEff}
 	if n == 0 {
@@ -75,14 +83,79 @@ func ComputeMetricsN(p, y, base []float64, nEff int) Metrics {
 	m.LogLoss = ll / fn
 	m.UpRate = up / fn
 	m.AUC = AUC(p, y)
-	// One-sided z-test of accuracy vs the majority baseline using the
-	// effective (non-overlapping) sample size, which is what matters for
-	// overlapping multi-day labels.
-	ne := float64(max(1, m.NEffective))
-	b := math.Max(0.01, math.Min(0.99, m.BaseAccuracy))
-	z := (m.Accuracy - m.BaseAccuracy) / math.Sqrt(b*(1-b)/ne)
-	m.PValue = 0.5 * math.Erfc(z/math.Sqrt2)
+	m.PValue = pairedP(p, y, base, at, horizon)
 	return m
+}
+
+// pairedP is the one-sided p-value for "the model is right more often than
+// the baseline". It is a paired test: both are scored on the same outcomes, so
+// only the forecasts on which they disagree carry evidence.
+//
+// Those differences are not independent. Assets forecast on the same day move
+// together, so each day counts as one observation, and the outcomes of nearby
+// forecasts overlap, so the variance is Newey-West's. Its lag reaches twice the
+// horizon because its falling weights would otherwise miss part of the overlap.
+// The t distribution's degrees of freedom are the separate horizon-long
+// stretches containing a disagreement, less one. With m of those, luck alone
+// wins them all with chance 0.5^m, so p is never below that.
+func pairedP(p, y, base []float64, at []int, horizon int) float64 {
+	h := max(1, horizon)
+	lo, hi := slices.Min(at), slices.Max(at)
+	diff, count := make([]float64, hi-lo+1), make([]float64, hi-lo+1)
+	differ := map[int]bool{}
+	total := 0.0
+	for i := range p {
+		t := at[i] - lo
+		count[t]++
+		if up := p[i] > 0.5; up != (base[i] > 0.5) {
+			d := -1.0
+			if up == (y[i] == 1) {
+				d = 1
+			}
+			diff[t] += d
+			total += d
+			differ[t/h] = true
+		}
+	}
+	periods := len(differ)
+	if periods == 0 {
+		return 0.5 // they never disagreed
+	}
+	mean := total / float64(len(p))
+	for t := range diff {
+		diff[t] -= mean * count[t]
+	}
+	days := len(diff)
+	lags := min(days-1, max(2*h, int(4*math.Pow(float64(days)/100, 2.0/9))))
+	variance := 0.0
+	for k := 0; k <= lags; k++ {
+		c := 0.0
+		for t := k; t < days; t++ {
+			c += diff[t] * diff[t-k]
+		}
+		if k > 0 {
+			c *= 2 * (1 - float64(k)/float64(lags+1))
+		}
+		variance += c
+	}
+	// Estimating the mean from the same days hides part of the variance.
+	b := float64(lags) / float64(days)
+	variance /= 1 - b + b*b/3
+	floor := math.Pow(0.5, float64(periods))
+	if periods == 1 || variance <= 1e-9 {
+		if total > 0 {
+			return floor
+		}
+		return 1
+	}
+	return math.Max(floor, tUpper(total/math.Sqrt(variance), float64(periods-1)))
+}
+
+// tUpper is the chance that Student's t with df degrees of freedom exceeds t,
+// by Wallace's normal approximation (within 0.01 even at df = 1).
+func tUpper(t, df float64) float64 {
+	z := (8*df + 1) / (8*df + 3) * math.Sqrt(df*math.Log1p(t*t/df))
+	return 0.5 * math.Erfc(math.Copysign(z, t)/math.Sqrt2)
 }
 
 // AUC via the rank-sum (Mann-Whitney) formulation with tie handling.
@@ -241,11 +314,12 @@ func Simulate(dates []string, p, ret []float64, horizon int, barsPerYear, thresh
 		s.BuyHoldCAGR = math.Pow(math.Max(bh, 1e-9), 1/years) - 1
 	}
 	ppy := barsPerYear / float64(horizon)
-	s.Sharpe, s.BuyHoldSharpe = sharpe(rs, ppy), sharpe(brs, ppy)
+	s.Sharpe, s.BuyHoldSharpe = Sharpe(rs, ppy), Sharpe(brs, ppy)
 	return s
 }
 
-func sharpe(r []float64, periodsPerYear float64) float64 {
+// Sharpe is the annualised mean/σ of per-period returns (no risk-free rate).
+func Sharpe(r []float64, periodsPerYear float64) float64 {
 	if len(r) < 2 {
 		return 0
 	}

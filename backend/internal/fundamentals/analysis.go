@@ -45,7 +45,7 @@ type Check struct {
 }
 
 // Comparison is the business now against the business when the stock was at
-// its recent high, using only figures that had been filed by each date.
+// its recent high, using only figures that had been filed before each date.
 type Comparison struct {
 	Date      string  `json:"date"`
 	Price     float64 `json:"price"`
@@ -95,23 +95,29 @@ func pct(x float64) string {
 	return fmt.Sprintf("%+.0f%%", 100*x)
 }
 
+// recentPeak returns the index of the highest close in the lookback window
+// before t, or -1. The last 20 sessions don't count, so a peak isn't "now".
+func recentPeak(p Prices, t int, r Rules) int {
+	peak := -1
+	for i := sort.SearchStrings(p.Dates, addDays(p.Dates[t], -r.LookbackDays)); i <= t-20; i++ {
+		if peak < 0 || p.Closes[i] > p.Closes[peak] {
+			peak = i
+		}
+	}
+	return peak
+}
+
 // Compare evaluates the pattern as of index t of the price series, using
-// only prices up to t and filings made by that date.
+// only prices up to t and filings made before that date. It returns nil when
+// there is nothing to compare: no figures at one of the dates, or none newer
+// than at the peak, as with a stock at its high.
 func Compare(c *Company, p Prices, t int, r Rules) *Comparison {
 	if t < 0 || t >= len(p.Dates) {
 		return nil
 	}
 	date := p.Dates[t]
 	cmp := &Comparison{Date: date, Price: p.Closes[t]}
-	// Highest close in the lookback window (ignoring the last 20 sessions so
-	// a peak isn't "now").
-	start := sort.SearchStrings(p.Dates, addDays(date, -r.LookbackDays))
-	peakI := -1
-	for i := start; i <= t-20; i++ {
-		if peakI < 0 || p.Closes[i] > p.Closes[peakI] {
-			peakI = i
-		}
-	}
+	peakI := recentPeak(p, t, r)
 	if peakI < 0 {
 		return nil
 	}
@@ -143,9 +149,13 @@ func Compare(c *Company, p Prices, t int, r Rules) *Comparison {
 	if math.IsNaN(profit) {
 		profit, label = cmp.NetIncomeChange, "Net profit"
 	}
+	side := "below"
+	if cmp.FromPeak > 0 {
+		side = "above"
+	}
 	cmp.Checks = []Check{
 		{"Price well below its high", cmp.FromPeak <= -r.MinDrop,
-			fmt.Sprintf("%s below the %s high (needs %.0f%% or more)", pct(-cmp.FromPeak)[1:], cmp.PeakDate, 100*r.MinDrop)},
+			fmt.Sprintf("%.0f%% %s the %s high (needs %.0f%% or more below)", 100*math.Abs(cmp.FromPeak), side, cmp.PeakDate, 100*r.MinDrop)},
 		{"Revenue higher than at the high", !math.IsNaN(cmp.RevenueChange) && cmp.RevenueChange >= r.MinRevenue,
 			fmt.Sprintf("12-month revenue %s since then (needs %+.0f%%)", pct(cmp.RevenueChange), 100*r.MinRevenue)},
 		{label + " higher than at the high", !math.IsNaN(profit) && profit >= r.MinProfit,

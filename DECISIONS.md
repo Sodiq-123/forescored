@@ -155,14 +155,17 @@ accuracy would inflate the reported accuracy. Revisit with a proper nested valid
   because it rewards calibrated confidence rather than just direction), AUC, log loss, a calibration table, and
   accuracy by confidence level.
 - **Effective sample size = forecasts ÷ horizon.** 8,000 overlapping 1-year forecasts are only ~30 independent years.
-  The p-value uses the effective size, which is why yearly forecasts almost never validate. That's correct, not a bug.
+  This is why yearly forecasts almost never validate. That's correct, not a bug.
+- **The p-value is a paired test** (since §8.22): the model against the baseline on the same days, with Newey-West errors
+  that allow for overlapping horizons.
 - **Strategy simulation:** non-overlapping holds, long when P > 53% else cash, 0.1% cost per trade, compared with buy
   and hold (total return, CAGR, Sharpe, max drawdown). Accuracy without profit is useless. AAPL showed exactly that:
   a positive-skill next-day model that badly lagged buy & hold, because it sat in cash during a 1,500× run.
 
 ### Calibration
 A two-parameter Platt map fitted on out-of-sample predictions, with the **slope clamped to [0, 1] so it can only shrink
-overconfidence, never amplify it**. Reported backtest metrics are on the *uncalibrated* blend, so calibration can't
+overconfidence, never amplify it**. It needs 50 forecasts and about 20 independent periods; below that the probability is
+left as it is and the page says so (§8.22). Reported backtest metrics are on the *uncalibrated* blend, so calibration can't
 flatter them.
 
 ### The validation gate (`classify` in `engine/explain.go`)
@@ -172,7 +175,9 @@ flatter them.
 | **weak** | Brier skill > 0 but one of the above fails → **LEAN UP / LEAN DOWN** only, never BUY/SELL (since round 3: replays showed weak "BUY"s were mostly the base rate, e.g. BTC 1-year right 21% of 14 times), conviction halved |
 | **no_edge** | Brier skill ≤ 0 → signal is always NO EDGE |
 
-Signals (validated): |P − 50%| ≥ 10 pp → STRONG; ≥ 4 pp → BUY/SELL; else HOLD. Weak: ≥ 6 pp → LEAN UP/DOWN (not a trade signal).
+Signals (validated): |P − base rate| ≥ 10 pp → STRONG; ≥ 4 pp → BUY/SELL; else HOLD. Weak: ≥ 6 pp → LEAN UP/DOWN (not a trade signal).
+The base rate is how often that asset rises over the horizon, and P must also be on the same side of 50% (§8.22; it was
+a flat 50% before, which called an ordinary drift a BUY).
 **Consistency rule:** a BUY with a negative expected return (or a SELL with a positive one) is downgraded to HOLD,
 because a better-than-even chance of a small gain with a fat left tail isn't a buy. I added this after the scanner
 ranked SPY as a BUY with −0.2% expected return.
@@ -180,7 +185,7 @@ ranked SPY as a BUY with −0.2% expected return.
 *Revisit:* p < 0.10 is lenient. See the multiple-testing warning in §6.
 
 ### Conviction score (0–100)
-35% edge size (|P−0.5| ÷ 15 pp) + 35% past accuracy at today's confidence level + 20% statistical significance + 10%
+35% edge size (|P − base rate| ÷ 15 pp) + 35% past accuracy at today's confidence level + 20% statistical significance + 10%
 model agreement. Halved for weak evidence; zero for no edge. The components are shown in the UI so it's never a black
 box.
 
@@ -188,7 +193,7 @@ box.
 The forward-return distribution is built from the analog days' outcomes, each **rescaled by today's volatility ÷ the
 volatility then** (a calm-period analog shouldn't understate today's risk). It gives the 5th–95th percentile price
 targets. Stop = 10th percentile, target = 75th percentile, and size = **quarter-Kelly capped at 20%**, only for BUY
-signals. Full Kelly is shown for reference but is far too aggressive given estimation error.
+signals. Kelly uses the range shown, after the volatility and earnings adjustments. Full Kelly is shown for reference but is far too aggressive given estimation error.
 
 ### Historical evidence table
 Raw, model-free conditional statistics: for each notable condition true today (above the 200-day, RSI > 70, near the
@@ -352,7 +357,7 @@ on all assets at once. It joins each asset's forecast as a third ensemble member
   Each fold's coefficients are stored, so applying the model to an asset uses, for every past date, only the fold
   that had not seen that date. Its contribution to the per-asset backtest stays genuinely out-of-sample.
 - **Significance counts dates, not asset-days.** 80 assets on the same day are not 80 independent observations, so
-  the effective sample is distinct dates ÷ horizon.
+  the effective sample is trading days ÷ horizon (corrected in §8.21).
 - **It only joins the blend if it has proven skill** (Brier skill > 0 and p < 0.10 on its own out-of-sample record).
   I added this after the first real training (below): equal-weighting a no-skill model only drags every forecast
   toward the base rate. When excluded it's still shown on the Drivers tab, marked "not used".
@@ -393,7 +398,8 @@ beats the median of its peers. The Opportunities page leads with it.
 - **Gate:** validated needs IC t ≥ 2 *and* the top-fifth basket beating the universe after costs *and* ≥ 20 periods.
   Weak = leaning the right way. No edge = the top picks didn't beat the rest.
 
-**Measured (out-of-sample 2014–2026; crypto 2022–2026; final retrain with full earnings history):**
+**Measured (out-of-sample 2014–2026; crypto 2022–2026; final retrain with full earnings history).** Old figures: §8.22 has
+the current ones, and explains why the stock average here (+21.9%) was wrong.
 
 | Universe | Horizon | IC (t-stat) | Top fifth vs universe | Basket CAGR vs universe | Status |
 |---|---|---|---|---|---|
@@ -780,7 +786,7 @@ companies, back to about 2009. Each quarter's trailing-twelve-month revenue, ope
 operating cash flow, capital spending, free cash flow, debt, cash and equity are built **point in time**:
 
 - every figure keeps the *first* filing that reported it (later restatements don't leak backwards);
-- a twelve-month figure only counts from the date its last component was filed;
+- a twelve-month figure only counts from the trading day after its last component was filed (§8.22);
 - 10-Q cash flows are year-to-date, so a quarter is the difference between consecutive year-to-date figures;
 - the fourth quarter is the annual figure minus the nine-month figure.
 
@@ -806,6 +812,8 @@ result.
 
 **The tests** (`internal/strategies`, `-strategy-tests` or the *Re-run tests* button; first run about 12 minutes) use
 every stock that was in the S&P 500 since 2012: 815 tickers, of which 613 had prices and 600 had SEC data.
+
+The figures below are from 6 Oct 2026; §8.22 has the current ones.
 
 *Stronger business, lower price*, monthly from Jan 2012 to Aug 2026: 581 stocks, 176 months, only members at each
 date, only filings made by each date.
@@ -861,7 +869,7 @@ validation verdicts, the track record and warnings are identical for every user.
   all rows were kept.
 - **What is per person:** the watchlist (capped at 60 items), journal positions and settings, profile, and sessions.
   **What is shared:** reports and predictions, scans, rankings, research reports, and token reports. The scheduled run
-  analyses the union of everyone's watchlists. Telegram alerts go only to the owner (the first admin) and only for the
+  analyses the union of every active account's watchlist; switched-off accounts are skipped. Telegram alerts go only to the owner (the first admin) and only for the
   owner's own watchlist and journal.
 - **Admin only:** scans, model training, Run all, strategy re-runs, earnings backfill, prediction scoring, the alert test,
   Claude spend, and managing people and invites. The last active admin can't be demoted, switched off or deleted.
@@ -971,7 +979,7 @@ answer in plain words, then the evidence, with technical detail folded away.
 - **Track record:** leads with how many forecasts *from tested models* have been scored (6, too few to judge) before the
   overall coin-flip figures; hit rates are drawn against "always guessing the more common direction".
 - **Token safety, Replay, How it works, About you, Welcome, sign-in, Admin:** same pattern. Replay now returns the
-  plain-language answers too (`replay` in `api.go` uses `withPlain`).
+  plain-language answers too (`handleReplay` in `api/reports.go` adds them).
 
 **Scheduler bug found and fixed.** No scheduled run had happened since 17 Nov 22:30: the Mac was asleep at each run
 time, and the scheduler slept on a Go timer, which on macOS doesn't count time asleep, so it kept waiting. It now
@@ -1005,7 +1013,8 @@ rule for everyone, and asked why not machine learning. The answer, which they ac
 - **Journal habits are stated only when the record shows them** (`habits.go`): facts (counts) appear at once;
   comparisons need 8 trades each side (tested vs untested signals), 5 losers and 5 winners (holding time) or 5
   stop-outs, and are named only if a permutation test puts luck below 1 in 20. Each new trade now saves whether its
-  signal was a tested edge (`positions.edge`), since the signal text alone didn't say.
+  signal was a tested edge (`positions.edge`), since the signal text alone didn't say. "Tested" needs a named buy signal
+  confirmed by an analysis made before the entry and at most 4 days old.
 - **Personal model** (`model.go`, built after the user reviewed the mockups): learns from one person's closed paper
   trades and practice buys which of their setups tend to lose. With tens of trades anything bigger than one yes-or-no
   question fits noise, so it asks each of a fixed list (`setup.go`: big week up or down, near or well below a
@@ -1015,8 +1024,8 @@ rule for everyone, and asked why not machine learning. The answer, which they ac
   10 trades shows the best guess with a 90% range and names a hint only below a 1-in-4 chance of luck. From 30, the
   full test picks the question on the earlier two-thirds of trades, checks it on the later third and needs luck
   below 1 in 20; only then ✓. "Made money" (after fees) is the outcome, so paper and practice trades compare alike.
-- **Practice rounds** (`practice.go`, `/journal/practice`): 10 real past days per set, from a pool of 24 well-known
-  stocks, funds and coins plus the person's watchlist, at least 1,300 bars into the history (the engine needs about
+- **Practice rounds** (`practice.go`, `/journal/practice`): 10 real past days per set, from every stored stock, fund and coin
+  with enough history (about 660, §8.22), at least 1,300 bars into the history (the engine needs about
   830 rows after warm-up for a month-ahead reading) and with a full month after. The chart shows six months of
   closes divided by the day's close (no price level, name or date). The person picks buy or skip, a stop (5/8/12%)
   and a target (10/15/25%). The plan plays out on daily highs and lows: stop first if both are hit in one day, a gap
@@ -1036,8 +1045,7 @@ habits and the personal model, with undo, forget (one thing or everything), paus
 are kept apart from paper trades and are deleted separately ("Delete practice rounds"); both exports include them.
 
 A schema comment containing a semicolon broke the schema split and would have stopped the server starting; caught
-by the store tests and fixed. Note: backend tests share one test database, so run them with `-p 1` (as `make test`
-does).
+by the store tests and fixed. (Tests shared one database then and needed `-p 1`; since §8.21 each has its own schema.)
 
 ### 8.19 The schema in one file per area (19 Nov 2026)
 
@@ -1068,12 +1076,157 @@ saw the most. Agreed with the user:
 - **Not added:** a suggestion to go from full back to simple. Taking detail away unasked feels patronising, and the
   setting is one tap away.
 
+### 8.21 Code review: how the server is put together, and what the numbers got wrong (26 Dec 2026)
+
+The user asked for a review of the whole codebase against Mat Ryer's
+[How I write HTTP services in Go after 13 years](https://grafana.com/blog/how-i-write-http-services-in-go-after-13-years/).
+
+**Structure, following the article**
+
+- `main` only calls `run(ctx, args, getenv, stdout, stderr) error`. Nothing below it reads the real environment or exits
+  the process, so tests start the whole program, wait for `/healthz` and call it like a browser would.
+- `api.NewServer(...)` takes every dependency as an argument and returns an `http.Handler`. Every route is in one file,
+  `api/routes.go`. A route needs a signed-in user unless it is registered on the public mux.
+- Each handler is made by a function that takes only what it uses (`handleReport(log, st)`). JSON is read and written in
+  one place (`api/json.go`), and a request type checks itself through `Valid`.
+- Shutdown stops taking requests, lets those in progress finish, then stops background jobs and waits for them.
+- **Settings are strict.** A setting that is present but unusable stops the start with a message naming every bad one.
+  `BACKGROUND_JOBS=false` starts the server without the schedule, history download or first training.
+- **One departure:** `NewServer` has a long argument list. The article prefers that to hidden dependencies.
+- The CORS code is gone: the UI is always same-origin, and its prefix check also accepted `http://localhost.evil.com`.
+- Each database test gets its own schema, so packages can be tested in parallel. Before, they wiped each other's tables.
+
+**Mistakes that affected the numbers (fixed)**
+
+- Forecasts could be scored on the day they fell due before the market closed, and scoring is permanent.
+- Replays saw some of the future: earnings results and consensus, and cross-asset models chosen on their full record.
+  They now use only what was known by that date. Models saved before this change have no dated record, so replays leave
+  the cross-asset section out until the next training.
+- Switching to a fallback price provider could join two price levels and create a crash that never happened.
+- SEC figures that changed tag were dated a year late; 16 and 17-week quarters (Costco, Kroger, PepsiCo) were rejected;
+  a balance-sheet figure could be used before it was filed.
+- The cross-asset models' effective sample was overstated, monthly ranking rebalances overlapped by one bar, and the
+  order of S&P 500 members varied between runs.
+- Calibration turned 60% into 100% when every past outcome had been "up".
+
+**Afterwards:** the four points left open here, and the outcomes scored too early, were settled the next day in §8.22.
+
+### 8.22 The open decisions, settled (27 Dec 2026)
+
+The user asked for the best option on every decision the review left open.
+
+**Forecasts and the track record**
+
+- **Outcomes corrected.** `-rescore` works out every scored forecast again from stored prices, with the code that scores
+  new ones: 53 of 608 changed, 11 of them between up and down. 10 had no prices to check against and were left alone.
+- **One forecast per asset, horizon and day counts, the first.** A rerun can't replace a bad call. Every row is kept.
+- **The accuracy p-value is a paired test**, clustered by day, with a lag of twice the horizon. On simulated models with no
+  skill, p < 0.10 comes up 10–15% of the time, so a borderline pass is weaker than it looks.
+- **Calibration needs about 20 independent periods.** Below that a probability is shown as uncalibrated.
+- **Signals and conviction are measured from the asset's base rate.** Fewer BUYs, and mostly lower conviction.
+- **Crypto windows use a 7-day week and a 365-day year.** Coins with about 3 years of history may lose forecasts.
+- Left as they were: the backtest's "long when P > 53%" rule, a separate published strategy; and expected return, which is
+  not rescaled for volatility.
+
+**Prices and filings**
+
+- **No joined price levels were found.** `-refetch` lists fallback series, stubs and jumps on dates where the old bug could
+  have struck. Every long history it could download again had the same jump, so those moves were real.
+- **A stub can no longer wipe out a history.** When a company is delisted, Yahoo may answer with one bar, and that replaced
+  years of prices. A download under half the stored length is now refused. After 10 days without a new bar the series is
+  marked ended, checked monthly, and gets no forecasts. Kenvue's history came back from the 17 Nov backup; WBD, EA, CMA,
+  AVB, EQR, LEG, PSKY, QRVO and TGNA have no free source left, which adds a little survivorship bias.
+- **A filing counts from the next trading day**, and **the average stock is every index member** with prices and SEC data that
+  month, including those at their highs.
+- **PARA is left out** of the strategy tests and the stock ranking. Its ticker now belongs to another company, whose
+  prices rose 90,000% in one day while Paramount was still a member. A price over $1 million, or a tenfold day, while a
+  member now rules a series out (`pooled.WrongCompany`).
+- **Reorganised companies keep their history.** Exxon, Sysco and Navient have new holding companies with new SEC numbers and
+  no history of their own. `predecessors` in `fundamentals/sec.go` joins the old and new filings, and needs a line for each
+  new case. If the SEC can't be reached, the stored filings are used.
+- **The S&P 500 list had moved**, so the saved copy had gone stale. The new file is read by column name.
+
+**Practice rounds**
+
+- Nothing that identifies the company leaves the server before the decision. Rounds draw from every stored history long
+  enough, and lean towards some that collapsed. Rising and falling months come up equally often.
+- That balance would mislead the personal model, so each round stores a weight that undoes it. The page says both that the
+  balance exists and that most failed companies are missing.
+- A unique index stops two tabs making the same set twice.
+
+**Accounts, email and hosting**
+
+- Email to another machine needs verified TLS, or it isn't sent. Only localhost may go without.
+- `TRUSTED_PROXIES` is the number of reverse proxies in front (default 0). The visitor's address is read that many places
+  from the right of `X-Forwarded-For`, so it can't be faked. `TRUST_PROXY=true` still means 1.
+- The unused stop/target update route is gone. The frontend has Vitest tests, which `make test` runs.
+
+**Results before and after** (trained 26 Nov and 28 Dec 2026; strategy tests 6 Oct and 28 Dec). These replace the figures in
+§8.1, §8.2 and the strategy section above. The code, the data and the test dates all changed, so a difference can't be
+pinned on any one decision.
+
+Direction models. A model joins the forecasts when skill is above 0 and p is below 0.10:
+
+| Pool | Horizon | Hit rate | Always guessing the base rate | Brier skill | p | Joins now |
+|---|---|---|---|---|---|---|
+| stocks and ETFs | 1d | 52.3% → 52.3% | 52.3% | +0.05% → +0.05% | 0.50 → 0.59 | no |
+| stocks and ETFs | 1w | 55.1% → 55.2% | 55.2% | +0.02% → +0.02% | 0.50 → 0.48 | no |
+| stocks and ETFs | 1m | 58.1% → 57.2% | 58.9% | −1.54% → −2.92% | 0.60 → 0.99 | no |
+| crypto | 1d | 50.4% → 50.6% | 49.3% | +0.11% → +0.13% | 0.16 → 0.06 | **yes** |
+| crypto | 1w | 47.4% → 49.7% | 49.1% | −0.33% → −0.13% | 0.72 → 0.39 | no |
+| crypto | 1m | 48.5% → 51.8% | 43.0% | −0.09% → −0.13% | 0.23 → 0.03 | no |
+| commodities | 1d | 50.8% → 51.2% | 49.7% | +0.03% → +0.02% | 0.10 → 0.002 | **yes** |
+| commodities | 1w | 50.9% → 50.7% | 51.0% | −0.03% → 0.00% | 0.48 → 0.64 | no |
+| commodities | 1m | 51.5% → 51.5% | 49.4% | +0.02% → +0.07% | 0.43 → 0.05 | **yes** |
+
+Rankings. The basket is the top fifth, after costs, a year:
+
+| Universe | Horizon | IC (t) | Basket | All, equally weighted | Status |
+|---|---|---|---|---|---|
+| stocks | 1d | 0.027 (7.4) → 0.026 (7.3) | −2.9% → −3.0% | 21.9% → 11.8% | no edge → weak |
+| stocks | 1w | 0.026 (3.1) → 0.028 (3.2) | 8.7% → 7.8% | 21.8% → 11.6% | no edge |
+| stocks | 1m | 0.034 (2.0) → 0.033 (2.0) | 9.3% → 9.0% | 17.9% → 11.6% | no edge |
+| ETFs | 1d | 0.032 (5.7) → 0.030 (5.4) | −11.5% → −11.3% | 9.8% → 10.3% | weak |
+| ETFs | 1w | 0.038 (3.1) → 0.031 (2.6) | 5.0% → 5.7% | 9.7% → 10.2% | weak |
+| ETFs | 1m | 0.026 (1.2) → 0.057 (2.4) | 7.6% → 6.6% | 9.8% → 10.3% | no edge |
+| crypto | 1d | 0.078 (11.3) → 0.071 (10.2) | 4.2% → −6.1% | −7.0% → −12.1% | validated |
+| crypto | 1w | 0.089 (4.7) → 0.070 (3.7) | 11.3% → −1.2% | −9.9% → −11.3% | validated |
+| crypto | 1m | 0.037 (1.0) → 0.035 (0.9) | −12.0% → −20.5% | −8.5% → −7.1% | no edge |
+| commodities | 1d | 0.022 (3.3) → 0.020 (3.0) | −12.2% → −7.2% | 8.3% → 8.7% | weak |
+| commodities | 1w | 0.028 (1.8) → 0.017 (1.1) | 20.8% → 16.8% | 7.9% → 8.5% | weak |
+| commodities | 1m | 0.057 (1.9) → 0.088 (3.0) | 1.0% → 9.5% | 7.7% → 7.5% | no edge → **validated** |
+| meme coins | 1d | 0.096 (9.1) → 0.090 (8.4) | −72.6% → −68.1% | −44.1% → −54.3% | weak |
+| meme coins | 1w | 0.057 (2.0) → 0.052 (1.9) | −66.4% → −76.8% | −61.7% → −55.9% | weak → no edge |
+
+- **The old stock average was wrong**, because of PARA's 90,000% day. Even against the corrected one, no stock basket wins.
+- **"Validated" for crypto means losing less than the average coin.** Both baskets now lose money.
+- **Don't lean on the monthly statuses.** Monthly ETFs came out validated on 27 Dec and no edge on 28 Dec, on nearly the same
+  data. The monthly commodities basket is two of ten assets, and one of 14 rankings tested.
+
+Strategy tests:
+
+| | Before | After |
+|---|---|---|
+| Stocks with prices and SEC data | 600 of 815 | 615 of 856 |
+| Pattern portfolio, a year | +10.4% | +9.5% |
+| 20% dips only, a year | +12.5% | +13.0% |
+| Average stock, a year | +14.3% | +14.6% |
+| Pattern's monthly edge (t) | −0.21% (−0.86) | −0.30% (−1.17) |
+| Worst fall: pattern / average stock | −35% / −26% | −38% / −25% |
+| Pattern, 12 months vs average stock | +0.7% (4,111 cases) | −1.4% (4,206 cases) |
+| 20% dips, 12 months vs average stock | +1.0% | +1.6% |
+| Fibonacci 0.618 bounce rate (z) | 55.4% (−0.85) | 55.4% (−0.86) |
+| Status | no edge; not special | no edge; not special |
+
 ## 9. Where to change things
 
 | Want to change | File |
 |---|---|
 | What a new person sees, and the levels | `backend/internal/profile/profile.go` → `Level`, `Settings` |
 | Learning rules (suggestions) | `backend/internal/learn/rules.go` |
+| Routes, and who may call them | `backend/internal/api/routes.go` |
+| Starting up and shutting down | `backend/cmd/server/run.go`, `serve.go` |
+| Settings and their defaults | `backend/internal/config/config.go` |
 | Database tables | `backend/internal/store/schema/*.sql` (one file per area, applied in order) |
 | Validation thresholds / signal cut-offs | `backend/internal/engine/explain.go` → `classify` |
 | News influence caps and decay | `backend/internal/news/lexicon.go` → `horizonNews` |

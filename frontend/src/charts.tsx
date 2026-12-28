@@ -6,7 +6,6 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
-  type IChartApi,
   type UTCTimestamp,
 } from 'lightweight-charts'
 import type { Bucket, Report } from './api'
@@ -36,7 +35,6 @@ const ts = (d: string) => (Date.parse(d + 'T00:00:00Z') / 1000) as UTCTimestamp
 /** Candlestick chart with 50/200-day averages and the selected horizon's forecast range. */
 export function PriceChart({ report, targets }: { report: Report; targets?: Record<string, number> }) {
   const el = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<IChartApi | null>(null)
 
   const look = useLookVersion()
   useEffect(() => {
@@ -47,7 +45,6 @@ export function PriceChart({ report, targets }: { report: Report; targets?: Reco
       ...baseOptions(p),
       crosshair: { mode: 0 },
     })
-    chartRef.current = chart
     const candles = chart.addSeries(CandlestickSeries, {
       upColor: p.up, downColor: p.down, borderVisible: false, wickUpColor: p.up, wickDownColor: p.down,
     })
@@ -77,7 +74,6 @@ export function PriceChart({ report, targets }: { report: Report; targets?: Reco
     if (n > 260) chart.timeScale().setVisibleRange({ from: ts(c.dates[n - 260]), to: ts(c.dates[n - 1]) })
     return () => {
       chart.remove()
-      chartRef.current = null
     }
   }, [report, targets, look])
 
@@ -92,7 +88,7 @@ export function CalibrationChart({ buckets }: { buckets: Bucket[] }) {
   const used = buckets.filter((b) => b.n > 0)
   const maxN = Math.max(1, ...used.map((b) => b.n))
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: 480 }}>
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: 480 }} role="img" aria-label={`Predicted chance against how often it rose: ${used.map((b) => `${pct(b.meanPred, 0)} predicted, ${pct(b.upRate, 0)} rose`).join('; ')}`}>
       {[0, 0.25, 0.5, 0.75, 1].map((v) => (
         <g key={v}>
           <line x1={P} x2={W - P} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--border)' }} />
@@ -131,7 +127,7 @@ export function EquityChart({ equity, buyHold, dates }: { equity: number[]; buyH
   const path = (vals: number[]) => vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')
   const ticks = [Math.exp(lo), Math.exp((lo + hi) / 2), Math.exp(hi)]
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxHeight: 280 }}>
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxHeight: 280 }} role="img" aria-label={`Growth of 1 from ${dates[0]} to ${dates[dates.length - 1]}: ${equity[equity.length - 1].toFixed(2)}× against ${buyHold[buyHold.length - 1]?.toFixed(2) ?? '—'}× for the comparison`}>
       {ticks.map((t) => (
         <g key={t}>
           <line x1={P} x2={W - 10} y1={y(t)} y2={y(t)} style={{ stroke: 'var(--border)' }} />

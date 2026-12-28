@@ -93,6 +93,7 @@ export interface HorizonForecast {
   signal: string
   status: 'validated' | 'weak' | 'no_edge' | ''
   statusNote: string
+  calibrationNote?: string // set when the probability could not be calibrated: says so, and why
   conviction: number
   convictionParts: Record<string, number>
   trackAtConfidence?: ConfidenceRow
@@ -100,8 +101,8 @@ export interface HorizonForecast {
   priceTargets: Record<string, number>
   returnRange: Record<string, number>
   risk: {
-    stopLoss: number
-    takeProfit: number
+    stopLoss: number // 0: no sensible level
+    takeProfit: number // 0: no sensible level
     rewardRisk: number
     kellyFraction: number
     suggestedSize: number
@@ -166,6 +167,8 @@ export interface Position {
   kind: 'asset' | 'token'
   chain?: string
   name?: string
+  createdAt: string
+  edge?: string
   openedAt: string
   entry: number
   quantity: number
@@ -973,6 +976,7 @@ export interface Prediction {
   resolved: boolean
   exitDate?: string
   realizedReturn?: number
+  baseRate?: number
 }
 
 export interface TrackStats {
@@ -984,6 +988,7 @@ export interface TrackStats {
 }
 
 export interface TrackRecord {
+  counted: string // which forecasts count, in one sentence
   total: number
   open: number
   overall: TrackStats
@@ -1286,12 +1291,12 @@ export interface PracticeRound {
   set: number
   n: number
   of: number
-  hint: string
   before: number[]
-  hold: number
   app?: AppSaid
   working: boolean
   decided: boolean
+  // The rest is sent only once decided.
+  hold?: number
   call?: 'buy' | 'skip'
   stopPct?: number
   targetPct?: number
@@ -1343,12 +1348,17 @@ export interface ReminderSet {
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'market-oracle' } // the server refuses changes without it (forgery protection)
   if (body) headers['Content-Type'] = 'application/json'
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  const text = await res.text()
+  let res: Response, text: string
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    text = await res.text()
+  } catch {
+    throw new Error('Can’t reach the server. Check your connection and try again.')
+  }
   let data: unknown = null
   try {
     data = text ? JSON.parse(text) : null
@@ -1439,7 +1449,6 @@ export const api = {
   journal: () => req<Journal>('GET', '/api/journal'),
   openPosition: (p: OpenPosition) => req<Position>('POST', '/api/journal', p),
   closePosition: (id: number, exit?: number) => req('POST', `/api/journal/${id}/close`, { exit: exit ?? 0 }),
-  updatePlan: (id: number, stop?: number, target?: number) => req('PUT', `/api/journal/${id}/plan`, { stop, target }),
   deletePosition: (id: number) => req('DELETE', `/api/journal/${id}`),
   saveJournalSettings: (s: JournalSettings) => req<JournalSettings>('PUT', '/api/journal/settings', s),
   businessVsPrice: (sym: string) => req<BusinessVsPrice>('GET', `/api/fundamentals/${enc(sym)}`),

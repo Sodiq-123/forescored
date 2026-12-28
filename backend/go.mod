@@ -1,6 +1,6 @@
 module github.com/sodiq/financial-market/backend
 
-go 1.26.6
+go 1.26.12
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.78.0

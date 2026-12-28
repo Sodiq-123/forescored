@@ -3,9 +3,13 @@ package token
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -99,7 +103,7 @@ func (r *Registry) get(ctx context.Context, u string, v any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("coingecko: %s", resp.Status)
 	}
-	return json.NewDecoder(resp.Body).Decode(v)
+	return json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(v)
 }
 
 // ensure loads the address book: from memory, else the database (if under a
@@ -125,7 +129,11 @@ func (r *Registry) ensure(ctx context.Context) error {
 		Name      string            `json:"name"`
 		Platforms map[string]string `json:"platforms"`
 	}
-	if err := r.get(ctx, "https://api.coingecko.com/api/v3/coins/list?include_platform=true", &list); err != nil {
+	err := r.get(ctx, "https://api.coingecko.com/api/v3/coins/list?include_platform=true", &list)
+	if err == nil && len(list) == 0 {
+		err = errors.New("coingecko: empty coin list") // would make every coin look unlisted
+	}
+	if err != nil {
 		if r.coins != nil {
 			r.loadedAt = time.Now() // keep the stale copy; retry tomorrow
 			return nil
@@ -245,11 +253,12 @@ func (r *Registry) Search(ctx context.Context, q string) ([]Listing, error) {
 			}
 			continue
 		}
-		for chain := range rc.Addr {
+		for _, chain := range slices.Sorted(maps.Keys(rc.Addr)) {
 			out = append(out, listing(c.ID, rc, chain, c.Rank))
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].better(out[j]) })
+	maps.DeleteFunc(r.searches, func(_ string, c cachedSearch) bool { return time.Since(c.at) >= time.Hour })
 	r.searches[q] = cachedSearch{at: time.Now(), res: out}
 	r.mu.Unlock()
 	return out, nil

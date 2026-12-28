@@ -73,11 +73,21 @@ func (n *Notifier) once(ctx context.Context, key string, within time.Duration, t
 	if n == nil {
 		return
 	}
-	if fresh, err := n.Store.MarkAlert(ctx, key, within); err != nil || !fresh {
+	// Marked before sending, so two runs at once can't both send it.
+	fresh, err := n.Store.MarkAlert(ctx, key, within)
+	if err != nil {
+		n.Log.Warn("alert not sent", "key", key, "err", err)
+		return
+	}
+	if !fresh {
 		return
 	}
 	if err := n.Send(ctx, text); err != nil {
 		n.Log.Warn("alert not sent", "key", key, "err", err)
+		// Even when ctx was cancelled mid-send, let the next check try again.
+		if err := n.Store.UnmarkAlert(context.WithoutCancel(ctx), key); err != nil {
+			n.Log.Warn("alert won't be retried", "key", key, "err", err)
+		}
 	}
 }
 

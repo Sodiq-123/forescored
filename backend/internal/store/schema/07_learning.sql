@@ -44,4 +44,19 @@ CREATE TABLE IF NOT EXISTS practice_rounds (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   decided_at  TIMESTAMPTZ
 );
-CREATE INDEX IF NOT EXISTS practice_rounds_user ON practice_rounds(user_id, set_no, n);
+
+-- Each round of a set exists once. Copies made before this rule (a set started
+-- in two places at once) move to the end of their set, so no decision is lost.
+UPDATE practice_rounds p SET n = c.top + c.k
+FROM (
+  SELECT id, top, row_number() OVER (PARTITION BY user_id, set_no ORDER BY id) AS k
+  FROM (
+    SELECT id, user_id, set_no,
+      max(n) OVER (PARTITION BY user_id, set_no) AS top,
+      row_number() OVER (PARTITION BY user_id, set_no, n ORDER BY id) AS copy
+    FROM practice_rounds
+  ) r
+  WHERE copy > 1
+) c
+WHERE p.id = c.id;
+CREATE UNIQUE INDEX IF NOT EXISTS practice_rounds_once ON practice_rounds(user_id, set_no, n);

@@ -66,3 +66,22 @@ func TestNoiseStaysFlat(t *testing.T) {
 		t.Fatalf("model overfits noise: max deviation %.3f", maxDev)
 	}
 }
+
+// Importance describes the trees that are kept, not those early stopping threw
+// away.
+func TestImportanceIgnoresDiscardedTrees(t *testing.T) {
+	X, y := data(5000, true, 7)
+	vX, vy := data(1000, true, 8)
+	for i := range vy {
+		vy[i] = 1 - vy[i] // validation contradicts training, so no tree helps
+	}
+	m := Fit(X, y, vX, vy, DefaultParams())
+	if len(m.Trees) != 0 {
+		t.Fatalf("setup: %d trees kept, want 0", len(m.Trees))
+	}
+	for j, v := range m.Importance {
+		if v != 0 {
+			t.Errorf("feature %d has importance %.2f in a model with no trees", j, v)
+		}
+	}
+}

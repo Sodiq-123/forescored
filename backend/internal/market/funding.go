@@ -64,7 +64,7 @@ func (s *Service) Funding(ctx context.Context, symbol string) (map[string]float6
 		if len(ser.Bars) == 0 {
 			return nil, ErrNotFound
 		}
-		_ = s.cache.Put(key, ser)
+		s.put(key, ser)
 		cached = ser
 	}
 	return seriesMap(cached), nil
@@ -79,9 +79,6 @@ func seriesMap(s *Series) map[string]float64 {
 }
 
 func (s *Service) fetchFunding(ctx context.Context, coin string, since time.Time) (map[string]float64, error) {
-	if s.fundC == nil {
-		s.fundC = newPoliteClient(2100 * time.Millisecond)
-	}
 	sym, ok := bitmexSymbols[coin]
 	if !ok {
 		return s.fetchHyperliquid(ctx, coin, since)
@@ -146,7 +143,7 @@ func (s *Service) fetchBitmex(ctx context.Context, sym string, since time.Time) 
 func (s *Service) fetchHyperliquid(ctx context.Context, coin string, since time.Time) (map[string]float64, error) {
 	out := map[string]float64{}
 	start := since.UnixMilli()
-	client := &http.Client{Timeout: 30 * time.Second}
+	lastDay := ""
 	for i := 0; i < 400; i++ {
 		payload, _ := json.Marshal(map[string]any{"type": "fundingHistory", "coin": coin, "startTime": start})
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.hyperliquid.xyz/info", bytes.NewReader(payload))
@@ -154,14 +151,20 @@ func (s *Service) fetchHyperliquid(ctx context.Context, coin string, since time.
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req)
+		resp, err := s.hyperC.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("hyperliquid funding: %w", err)
 		}
-		body, _ := io.ReadAll(resp.Body)
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
+		if rerr != nil {
+			return nil, fmt.Errorf("hyperliquid funding: %w", rerr)
+		}
 		if resp.StatusCode != http.StatusOK {
 			if len(out) > 0 {
+				// Cut off part-way (usually a rate limit): the last day's sum
+				// is missing hours, so leave it for the next refresh.
+				delete(out, lastDay)
 				break
 			}
 			return nil, fmt.Errorf("hyperliquid funding %s: http %d", coin, resp.StatusCode)
@@ -178,7 +181,8 @@ func (s *Service) fetchHyperliquid(ctx context.Context, coin string, since time.
 		}
 		for _, r := range rows {
 			v, _ := strconv.ParseFloat(r.FundingRate, 64)
-			out[time.UnixMilli(r.Time).UTC().Format("2006-01-02")] += v
+			lastDay = time.UnixMilli(r.Time).UTC().Format("2006-01-02")
+			out[lastDay] += v
 		}
 		last := rows[len(rows)-1].Time
 		if last <= start || len(rows) < 500 {

@@ -72,38 +72,24 @@ func (t *Tracker) RefreshDrift(ctx context.Context) error {
 	return nil
 }
 
+// computeDrift expects at most one forecast per symbol, horizon and as-of day,
+// as the store returns them.
 func computeDrift(res []store.Prediction) map[string]*engine.Drift {
-	// One forecast per symbol, horizon and as-of day (the latest run wins):
-	// twice-daily runs on the same bar are not independent evidence.
-	type day struct {
-		asOf string
-		p    store.Prediction
-	}
-	groups := map[string]map[string]store.Prediction{}
-	for _, p := range res { // newest first
-		if p.RealizedReturn == nil {
-			continue
-		}
-		k := driftKey(p.Symbol, p.Horizon)
-		if groups[k] == nil {
-			groups[k] = map[string]store.Prediction{}
-		}
-		if _, seen := groups[k][p.AsOf]; !seen {
-			groups[k][p.AsOf] = p
+	groups := map[string][]store.Prediction{}
+	for _, p := range res {
+		if p.RealizedReturn != nil {
+			k := driftKey(p.Symbol, p.Horizon)
+			groups[k] = append(groups[k], p)
 		}
 	}
 	out := map[string]*engine.Drift{}
-	for k, byDay := range groups {
-		days := make([]day, 0, len(byDay))
-		for d, p := range byDay {
-			days = append(days, day{d, p})
-		}
-		sort.Slice(days, func(i, j int) bool { return days[i].asOf > days[j].asOf })
+	for k, days := range groups {
+		sort.Slice(days, func(i, j int) bool { return days[i].AsOf > days[j].AsOf })
 		if len(days) > driftWindow {
 			days = days[:driftWindow]
 		}
 		n := len(days)
-		if n < driftMinN || n/max(1, days[0].p.Bars) < driftMinIndp {
+		if n < driftMinN || n/max(1, days[0].Bars) < driftMinIndp {
 			continue
 		}
 		// Compare each forecast with the base rate the model knew at the
@@ -112,27 +98,27 @@ func computeDrift(res []store.Prediction) map[string]*engine.Drift {
 		// counting overlapping horizons as one period.
 		var brier, base, hit, sum, sum2 float64
 		for _, d := range days {
-			y := b2f(*d.p.RealizedReturn > 0)
+			y := b2f(*d.RealizedReturn > 0)
 			b := 0.5
-			if d.p.BaseRate != nil {
-				b = *d.p.BaseRate
+			if d.BaseRate != nil {
+				b = *d.BaseRate
 			}
-			lm, lb := (d.p.PUp-y)*(d.p.PUp-y), (b-y)*(b-y)
+			lm, lb := (d.PUp-y)*(d.PUp-y), (b-y)*(b-y)
 			brier, base = brier+lm, base+lb
 			sum, sum2 = sum+lm-lb, sum2+(lm-lb)*(lm-lb)
-			if (d.p.PUp > 0.5) == (y == 1) {
+			if (d.PUp > 0.5) == (y == 1) {
 				hit++
 			}
 		}
 		fn := float64(n)
 		mean := sum / fn
 		sd := math.Sqrt(math.Max(0, sum2/fn-mean*mean))
-		indp := float64(n / max(1, days[0].p.Bars))
+		indp := float64(n / max(1, days[0].Bars))
 		if mean <= 0 || mean < sd/math.Sqrt(indp) {
 			continue
 		}
 		brier, base = brier/fn, base/fn
-		out[k] = &engine.Drift{N: n, Brier: brier, BaseBrier: base, HitRate: hit / fn, FirstAsOf: days[n-1].asOf, LastAsOf: days[0].asOf}
+		out[k] = &engine.Drift{N: n, Brier: brier, BaseBrier: base, HitRate: hit / fn, FirstAsOf: days[n-1].AsOf, LastAsOf: days[0].AsOf}
 	}
 	return out
 }

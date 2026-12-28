@@ -25,7 +25,7 @@ func simulate(n int, garch bool, seed uint64) []float64 {
 func TestHARBeatsNaiveOnClusteredVolatility(t *testing.T) {
 	c := simulate(6000, true, 7)
 	for _, h := range []int{1, 5, 21} {
-		f := Model(c, nil, h)
+		f := Model(c, nil, h, 252)
 		if f == nil {
 			t.Fatalf("h=%d: nil forecast", h)
 		}
@@ -45,7 +45,7 @@ func TestHARBeatsNaiveOnClusteredVolatility(t *testing.T) {
 // close to the truth and keep honest ranges.
 func TestConstantVolatility(t *testing.T) {
 	c := simulate(6000, false, 3)
-	f := Model(c, nil, 5)
+	f := Model(c, nil, 5, 252)
 	if math.Abs(f.Daily-0.01) > 0.0015 {
 		t.Errorf("daily σ forecast %.4f, want ≈ 0.01", f.Daily)
 	}
@@ -55,7 +55,7 @@ func TestConstantVolatility(t *testing.T) {
 }
 
 func TestShortHistory(t *testing.T) {
-	if Model(simulate(500, true, 1), nil, 5) != nil {
+	if Model(simulate(500, true, 1), nil, 5, 252) != nil {
 		t.Error("expected nil for short history")
 	}
 }

@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type CoinMatch, type Driver, type SearchResult, type TokenSearchResult } from './api'
-import { pct, pp, signalClass, statusLabel } from './format'
+import { isTokenAddress, pct, pp, pressable, signalClass, statusLabel } from './format'
+import { useDismiss } from './hooks'
 
 /** Colour is never the only cue: up and down signals also carry ▲ and ▼. */
 export function SignalBadge({ signal, large }: { signal: string; large?: boolean }) {
@@ -77,9 +78,12 @@ export function Loading({ label }: { label: string }) {
   )
 }
 
-const evmAddr = /^0x[0-9a-fA-F]{40}$/
-const solAddr = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
-export const isTokenAddress = (q: string) => evmAddr.test(q.trim()) || solAddr.test(q.trim())
+/** A price move: ▲ 1.2%, ▼ 3.4%, or a plain 0.0% when it's flat. */
+export function Change({ x }: { x?: number }) {
+  if (x == null || !Number.isFinite(x)) return null
+  if (Math.abs(x) < 0.0005) return <span className="muted">0.0%</span>
+  return <span className={x > 0 ? 'up' : 'down'}>{x > 0 ? '▲' : '▼'} {Math.abs(x * 100).toFixed(1)}%</span>
+}
 
 type SearchItem =
   | { kind: 'asset'; key: string; symbol: string; name: string; meta: string }
@@ -109,33 +113,37 @@ export function SearchBox({
   const [tokens, setTokens] = useState<TokenSearchResult[]>([])
   const [coinList, setCoinList] = useState<CoinMatch[]>([])
   const [open, setOpen] = useState(false)
-  const [hl, setHl] = useState(-1)
+  const [hlKey, setHlKey] = useState('') // by key: late results can move a row
+  const listId = useId()
   const nav = useNavigate()
   const box = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const t = q.trim()
-    if (t.length < 1 || isTokenAddress(t)) {
-      setAssets([])
-      setTokens([])
-      setCoinList([])
-      return
-    }
+    if (t.length < 1 || isTokenAddress(t)) return
+    let current = true // a slow reply for an earlier query must not replace this one's results
+    const load = <T,>(p: Promise<T[] | null>, set: (r: T[]) => void) => p.catch(() => null).then((r) => { if (current) set(r ?? []) })
     const id = setTimeout(() => {
-      api.search(t).then((r) => setAssets(r ?? [])).catch(() => setAssets([]))
-      if (t.length >= 2) api.tokenSearch(t).then((r) => setTokens(r ?? [])).catch(() => setTokens([]))
-      if (t.length >= 2 && withCoins) api.coinSearch(t).then((r) => setCoinList((r ?? []).filter((c) => c.rank))).catch(() => setCoinList([]))
+      const none = Promise.resolve(null)
+      load(api.search(t), setAssets)
+      load(t.length >= 2 ? api.tokenSearch(t) : none, setTokens)
+      load(t.length >= 2 && withCoins ? api.coinSearch(t).then((r) => (r ?? []).filter((c) => c.rank)) : none, setCoinList)
     }, 300)
-    return () => clearTimeout(id)
+    return () => {
+      current = false
+      clearTimeout(id)
+    }
   }, [q, withCoins])
 
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [])
+  useDismiss(box, () => setOpen(false))
+  const type = (v: string) => {
+    setQ(v)
+    setHlKey('')
+    if (v.trim() && !isTokenAddress(v)) return
+    setAssets([])
+    setTokens([])
+    setCoinList([])
+  }
 
   const t = q.trim()
   const items: SearchItem[] = isTokenAddress(t)
@@ -164,7 +172,7 @@ export function SearchBox({
   }
   const go = (it?: SearchItem) => {
     setOpen(false)
-    setQ('')
+    type('')
     if (!it) {
       if (isTokenAddress(t)) choose({ kind: 'token', address: t })
       else if (t) choose({ kind: 'asset', symbol: t.toUpperCase() })
@@ -173,6 +181,8 @@ export function SearchBox({
     choose(it.kind === 'asset' ? { kind: 'asset', symbol: it.symbol.toUpperCase() } : it.kind === 'coin' ? { kind: 'coin', id: it.id } : { kind: 'token', address: it.address })
   }
 
+  const hl = items.findIndex((i) => i.key === hlKey)
+  const move = (to: number) => setHlKey(items[to]?.key ?? '')
   const firstToken = items.findIndex((i) => i.kind === 'token')
   const firstCoin = items.findIndex((i) => i.kind === 'coin')
   return (
@@ -180,27 +190,33 @@ export function SearchBox({
       <input
         value={q}
         placeholder={placeholder}
+        aria-label={placeholder}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open && items.length > 0}
+        aria-controls={listId}
+        aria-activedescendant={open && hl >= 0 ? `${listId}-${hl}` : undefined}
+        autoComplete="off"
         onChange={(e) => {
-          setQ(e.target.value)
+          type(e.target.value)
           setOpen(true)
-          setHl(-1)
         }}
         onFocus={() => setOpen(true)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') setHl((h) => Math.min(h + 1, items.length - 1))
-          if (e.key === 'ArrowUp') setHl((h) => Math.max(h - 1, -1))
+          if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); move(Math.min(hl + 1, items.length - 1)) }
+          if (e.key === 'ArrowUp') { e.preventDefault(); move(hl - 1) }
+          if (e.key === 'Tab') setOpen(false)
           if (e.key === 'Enter' && t) go(hl >= 0 ? items[hl] : isTokenAddress(t) ? items[0] : undefined)
-          if (e.key === 'Escape') setOpen(false)
         }}
       />
       {open && items.length > 0 && (
-        <div className="results">
+        <div className="results" role="listbox" id={listId} aria-label="Search results">
           {items.map((it, i) => (
             <Fragment key={it.key}>
-              {i === firstCoin && <div className="search-section">Coins on any blockchain (CoinGecko) · opens research</div>}
-              {i === firstToken && !isTokenAddress(t) && <div className="search-section">DEX tokens (Solana · Ethereum · Base)</div>}
-              {i === 0 && it.kind === 'asset' && <div className="search-section">Stocks, ETFs, crypto</div>}
-              <div className={i === hl ? 'hl' : ''} onMouseDown={() => go(it)}>
+              {i === firstCoin && <div className="search-section" role="presentation">Coins on any blockchain (CoinGecko) · opens research</div>}
+              {i === firstToken && !isTokenAddress(t) && <div className="search-section" role="presentation">DEX tokens (Solana · Ethereum · Base)</div>}
+              {i === 0 && it.kind === 'asset' && <div className="search-section" role="presentation">Stocks, ETFs, crypto</div>}
+              <div id={`${listId}-${i}`} role="option" aria-selected={i === hl} className={i === hl ? 'hl' : ''} onMouseDown={() => go(it)}>
                 <span>
                   <strong className="mono">{it.kind === 'asset' ? it.symbol : it.name.split(' · ')[0]}</strong>{' '}
                   <span className="muted">{it.kind === 'asset' ? it.name : it.name.split(' · ').slice(1).join(' · ') || it.name}</span>
@@ -230,7 +246,7 @@ export function DriverList({ drivers, limit = 12 }: { drivers: Driver[]; limit?:
         const w = (Math.abs(d.probImpact) / maxAbs) * 50
         const pos = d.probImpact >= 0
         return (
-          <div key={d.key} className="driver" onClick={() => setOpen(open === d.key ? null : d.key)}>
+          <div key={d.key} className="driver" aria-expanded={open === d.key} {...pressable(() => setOpen(open === d.key ? null : d.key))}>
             <div className="lbl">
               {d.label}
               <span className="grp">

@@ -1,9 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { NavLink, Route, Routes, Link, Navigate, useLocation } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { NavLink, Route, Routes, Link, Navigate, useLocation, type Location } from 'react-router-dom'
 import { api, type Status } from './api'
-import { useAuth, useMe } from './auth'
+import { useAuth, useMe } from './session'
 import { Brand, Loading, SearchBox } from './components'
+import { ErrorBoundary } from './ErrorBoundary'
 import { ago } from './format'
+import { useDismiss, useOpenOnPage } from './hooks'
 import { Forgot, Login, Reset, Signup } from './pages/Auth'
 import { useLookSync } from './theme'
 // Pages load on demand so the chart library isn't in the first download.
@@ -24,9 +26,15 @@ const AboutYou = lazy(() => import('./pages/AboutYou'))
 const Admin = lazy(() => import('./pages/Admin'))
 
 export default function App() {
-  const { me } = useAuth()
+  const { me, loadError, retry } = useAuth()
   useLookSync(me?.prefs)
-  if (me === undefined) return <Loading label="Loading…" />
+  if (me === undefined) {
+    return loadError ? (
+      <div className="page">
+        <div className="callout bad" role="alert">{loadError}<div style={{ marginTop: 8 }}><button onClick={retry}>Try again</button></div></div>
+      </div>
+    ) : <Loading label="Loading…" />
+  }
   if (!me) {
     return (
       <Routes>
@@ -34,18 +42,27 @@ export default function App() {
         <Route path="/signup" element={<Signup />} />
         <Route path="/forgot" element={<Forgot />} />
         <Route path="/reset" element={<Reset />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<ToLogin />} />
       </Routes>
     )
   }
   return <SignedIn />
 }
 
+/** Signing in again after a session ends returns to the page the person was on. */
+function ToLogin() {
+  return <Navigate to="/login" state={{ from: useLocation() }} replace />
+}
+function AfterLogin() {
+  const { state } = useLocation() as Location<{ from?: Location } | null>
+  return <Navigate to={state?.from ?? '/'} replace />
+}
+
 // ---------- icons (one stroke style throughout) ----------
 const I = ({ children }: { children: ReactNode }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
 )
-export const Icon = {
+const Icon = {
   today: <I><circle cx="12" cy="12" r="4" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></I>,
   watch: <I><path d="M4 6h16M4 12h16M4 18h10" /></I>,
   scan: <I><path d="M3 17l5-5 4 4 8-8" /><path d="M15 8h5v5" /></I>,
@@ -78,7 +95,7 @@ function SignedIn() {
   const me = useMe()
   const loc = useLocation()
   const [status, setStatus] = useState<Status | null>(null)
-  const [search, setSearch] = useState(false)
+  const [search, setSearch] = useOpenOnPage()
   useEffect(() => {
     const load = () => api.status().then(setStatus).catch(() => setStatus(null))
     load()
@@ -86,7 +103,6 @@ function SignedIn() {
     return () => clearInterval(id)
   }, [])
   useEffect(() => {
-    setSearch(false)
     window.scrollTo(0, 0)
   }, [loc.pathname])
 
@@ -118,7 +134,7 @@ function SignedIn() {
         )}
 
         <main className="page">
-          <Suspense fallback={<Loading label="Loading…" />}>
+          <ErrorBoundary page={loc.pathname}><Suspense fallback={<Loading label="Loading…" />}>
             {/* New people answer the setup questions first (they can skip). */}
             {me.profile.status === '' && !['/welcome', '/about-you', '/reset'].includes(loc.pathname) ? <Navigate to="/welcome" replace /> : (
               <Routes>
@@ -126,7 +142,7 @@ function SignedIn() {
                 <Route path="/about-you" element={<AboutYou />} />
                 {me.user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
                 <Route path="/reset" element={<Reset />} />
-                <Route path="/login" element={<Navigate to="/" replace />} />
+                <Route path="/login" element={<AfterLogin />} />
                 <Route path="/signup" element={<Navigate to="/" replace />} />
                 <Route path="/" element={<Today />} />
                 <Route path="/watchlist" element={<Dashboard status={status} />} />
@@ -140,9 +156,10 @@ function SignedIn() {
                 <Route path="/journal/practice" element={<Practice />} />
                 <Route path="/research" element={<ResearchHome />} />
                 <Route path="/research/:subject" element={<Research />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             )}
-          </Suspense>
+          </Suspense></ErrorBoundary>
         </main>
       </div>
 
@@ -155,17 +172,23 @@ function TabBar() {
   const me = useMe()
   const { signOut } = useAuth()
   const loc = useLocation()
-  const [open, setOpen] = useState(false)
-  useEffect(() => setOpen(false), [loc.pathname])
+  const [open, setOpen] = useOpenOnPage()
+  const sheet = useRef<HTMLDivElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (open) sheet.current?.focus() }, [open])
+  const close = () => {
+    setOpen(false)
+    more.current?.focus()
+  }
   const inMore = [...LEARN.map((n) => n.to), '/scanner', '/about-you', '/admin'].some((p) => loc.pathname.startsWith(p))
   return (
     <>
       <nav className="tabbar" aria-label="Main">
         {TABS.map((n) => <NavLink key={n.to} to={n.to} end={n.end}>{n.icon}{n.label}</NavLink>)}
-        <button className={inMore ? 'active' : ''} onClick={() => setOpen(true)} aria-haspopup="dialog">{Icon.more}More</button>
+        <button ref={more} className={inMore ? 'active' : ''} onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}>{Icon.more}More</button>
       </nav>
-      <div className={`sheet-wrap ${open ? 'open' : ''}`} onClick={() => setOpen(false)}>
-        <div className="sheet" role="dialog" aria-label="More" onClick={(e) => e.stopPropagation()}>
+      <div className={`sheet-wrap ${open ? 'open' : ''}`} onClick={close} onKeyDown={(e) => e.key === 'Escape' && close()}>
+        <div ref={sheet} tabIndex={-1} style={{ outline: 'none' }} className="sheet" role="dialog" aria-modal="true" aria-label="More" onClick={(e) => e.stopPropagation()}>
           <div className="grip" />
           <NavLink to="/scanner" className="navlink">{Icon.scan}Opportunities</NavLink>
           {LEARN.map((n) => <NavLink key={n.to} to={n.to} className="navlink">{n.icon}{n.label}</NavLink>)}
@@ -195,15 +218,9 @@ const initials = (label: string) => label.split(/[\s@.]+/).filter(Boolean).slice
 function UserMenu() {
   const me = useMe()
   const { signOut } = useAuth()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useOpenOnPage()
   const ref = useRef<HTMLDivElement>(null)
-  const loc = useLocation()
-  useEffect(() => setOpen(false), [loc.pathname])
-  useEffect(() => {
-    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false)
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [])
+  useDismiss(ref, useCallback(() => setOpen(false), [setOpen]))
   const label = me.user.name || me.user.email
   return (
     <div className="usermenu" ref={ref}>

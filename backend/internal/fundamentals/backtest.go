@@ -38,7 +38,7 @@ type Backtest struct {
 	To         string                `json:"to"`
 	Stocks     int                   `json:"stocks"`
 	Months     int                   `json:"months"`
-	Groups     map[string]GroupStats `json:"groups"` // signal | dip_only | all
+	Groups     map[string]GroupStats `json:"groups"` // signal | dip_only (the price drop without the signal) | all
 	Portfolio  Portfolio             `json:"portfolio"`
 	DipOnly    Portfolio             `json:"dipOnly"` // same portfolio from the price drop alone
 	Status     string                `json:"status"`
@@ -48,6 +48,11 @@ type Backtest struct {
 }
 
 // RunBacktest evaluates the rules at every month end, point in time.
+//
+// The universe every group is compared with is each index member with a price
+// that day, whether or not the pattern could be judged for it. Compare has
+// nothing to say about a stock near its high, so counting only the stocks it
+// judges would leave steady risers out of the average.
 func RunBacktest(items []Item, r Rules, from string) *Backtest {
 	bt := &Backtest{Groups: map[string]GroupStats{}, Rules: r}
 	// Month ends from the longest price history.
@@ -57,10 +62,10 @@ func RunBacktest(items []Item, r Rules, from string) *Backtest {
 			ref = it.Prices
 		}
 	}
-	var months []string
+	var monthEnds []string
 	for i := 1; i < len(ref.Dates); i++ {
 		if ref.Dates[i][:7] != ref.Dates[i-1][:7] && ref.Dates[i-1] >= from {
-			months = append(months, ref.Dates[i-1])
+			monthEnds = append(monthEnds, ref.Dates[i-1])
 		}
 	}
 	type obs struct {
@@ -76,7 +81,8 @@ func RunBacktest(items []Item, r Rules, from string) *Backtest {
 	var sigRets, dipRets, benchRets []float64
 	var holdings float64
 	stocks := map[string]bool{}
-	for _, d := range months {
+	var months []string // the month ends with enough stocks to compare
+	for _, d := range monthEnds {
 		var rows []obs
 		for _, it := range items {
 			if it.Member != nil && !it.Member(d) {
@@ -86,12 +92,14 @@ func RunBacktest(items []Item, r Rules, from string) *Backtest {
 			if t < 0 || dayGap(it.Prices.Dates[t], d) > 5 || t+21 >= len(it.Prices.Closes) {
 				continue
 			}
-			c := Compare(it.Company, it.Prices, t, r)
-			if c == nil {
-				continue
-			}
 			p := it.Prices.Closes
-			o := obs{signal: c.Signal, dip: c.FromPeak <= -r.MinDrop, f1: p[t+21]/p[t] - 1}
+			o := obs{f1: p[t+21]/p[t] - 1}
+			if peak := recentPeak(it.Prices, t, r); peak >= 0 {
+				o.dip = p[t]/p[peak]-1 <= -r.MinDrop
+			}
+			if c := Compare(it.Company, it.Prices, t, r); c != nil {
+				o.signal = c.Signal
+			}
 			if t+126 < len(p) {
 				o.f6, o.ok6 = p[t+126]/p[t]-1, true
 			}
@@ -105,6 +113,7 @@ func RunBacktest(items []Item, r Rules, from string) *Backtest {
 			continue
 		}
 		bt.Months++
+		months = append(months, d)
 		var u1, u6, u12 float64
 		var n6, n12 int
 		for _, o := range rows {
@@ -218,7 +227,7 @@ func dayGap(a, b string) int {
 
 // portfolio holds the signal stocks for one month at a time (equal weight),
 // in cash-equivalent "universe" months when there are none, and compares it
-// with holding the whole universe.
+// with holding the whole universe. months[i] dates rets[i] and bench[i].
 func portfolio(rets, bench []float64, months []string) Portfolio {
 	var p Portfolio
 	eq, bq, peak, bpeak := 1.0, 1.0, 1.0, 1.0
@@ -236,9 +245,7 @@ func portfolio(rets, bench []float64, months []string) Portfolio {
 		p.MaxDrawdown = math.Min(p.MaxDrawdown, eq/peak-1)
 		p.BenchMaxDD = math.Min(p.BenchMaxDD, bq/bpeak-1)
 		p.Equity, p.Bench = append(p.Equity, eq), append(p.Bench, bq)
-		if i < len(months) {
-			p.Dates = append(p.Dates, months[i])
-		}
+		p.Dates = append(p.Dates, months[i])
 	}
 	p.Months = len(ex)
 	if n := float64(len(rets)); n > 0 {

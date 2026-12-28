@@ -224,16 +224,25 @@ func solve(A [][]float64, b []float64) ([]float64, error) {
 
 // Platt holds a 2-parameter calibration map p' = σ(a + b·logit(p)).
 type Platt struct {
-	A, B float64
+	A, B   float64
+	Fitted bool // false: too little evidence, so p is left as it was
 }
 
 func (c Platt) Apply(p float64) float64 { return sigmoid(c.A + c.B*logit(p)) }
 
 // FitPlatt fits the calibration map on out-of-sample predictions. The slope
 // is clamped to [0, 1] so calibration can only shrink overconfident models
-// toward the base rate, never amplify them.
-func FitPlatt(preds, y []float64) Platt {
-	if len(preds) < 50 {
+// toward the base rate, never amplify them. If every outcome was the same
+// (a short test span in which each overlapping year rose) the best-fitting
+// intercept is infinite, i.e. "100% certain", so the forecast is left alone. So
+// it is with fewer than MinPeriods independent periods: overlapping forecasts
+// are numerous but say little about how often such forecasts come true.
+func FitPlatt(preds, y []float64, periods int) Platt {
+	ups := 0.0
+	for _, v := range y {
+		ups += v
+	}
+	if periods < MinPeriods || len(preds) < 50 || ups == 0 || ups == float64(len(y)) {
 		return Platt{A: 0, B: 1}
 	}
 	Z := make([][]float64, len(preds))
@@ -262,5 +271,5 @@ func FitPlatt(preds, y []float64) Platt {
 			a += g / h
 		}
 	}
-	return Platt{A: a, B: b}
+	return Platt{A: a, B: b, Fitted: true}
 }

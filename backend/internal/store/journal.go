@@ -29,7 +29,7 @@ type Position struct {
 	FeeRate   float64  `json:"feeRate"`            // fee per side, fixed when the trade was opened
 	FeeOpen   float64  `json:"feeOpen"`            // fee paid on the buy
 	FeeClose  *float64 `json:"feeClose,omitempty"` // fee paid on the sell
-	Edge      string   `json:"edge,omitempty"`     // tested | untested | "" (unknown): was the signal a tested edge when opened
+	Edge      string   `json:"edge,omitempty"`     // tested | untested | "" (unknown): was the signal a tested buy when opened (learn.Service.Edge)
 }
 
 // Positions returns a person's journal.
@@ -58,16 +58,12 @@ func (s *Store) AddPosition(ctx context.Context, uid int64, p *Position) error {
 		p.Symbol, p.Kind, p.Chain, p.Name, p.OpenedAt, p.Entry, p.Quantity, p.Stop, p.Target, p.Signal, p.Note, p.FeeRate, p.FeeOpen, uid, p.Edge).Scan(&p.ID)
 }
 
-// ClosePosition, UpdatePositionPlan and DeletePosition only touch the
-// person's own positions (another id reports ErrNotFound).
+// ClosePosition and DeletePosition only touch the person's own positions
+// (another id reports ErrNotFound). A closed trade
+// can be deleted but not changed: habits are learned from it as it was.
 func (s *Store) ClosePosition(ctx context.Context, uid, id int64, date string, exit float64) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE positions SET closed_at = $1, exit_price = $2, fee_close = $2 * quantity * fee_rate
 		WHERE id = $3 AND user_id = $4 AND closed_at IS NULL`, date, exit, id, uid)
-	return affected(res, err)
-}
-
-func (s *Store) UpdatePositionPlan(ctx context.Context, uid, id int64, stop, target *float64) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE positions SET stop = $1, target = $2 WHERE id = $3 AND user_id = $4`, stop, target, id, uid)
 	return affected(res, err)
 }
 
@@ -118,4 +114,11 @@ func (s *Store) MarkAlert(ctx context.Context, key string, within time.Duration)
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// UnmarkAlert forgets that an alert was sent, for one that couldn't be
+// delivered, so the next check sends it.
+func (s *Store) UnmarkAlert(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM alerts_sent WHERE key = $1`, key)
+	return err
 }

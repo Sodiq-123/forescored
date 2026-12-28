@@ -89,13 +89,14 @@ type Live struct {
 	PAnalogs      float64            `json:"pAnalogs"`
 	PExternal     float64            `json:"pExternal"`   // cross-asset model (NaN if unavailable)
 	PRaw          float64            `json:"pRaw"`        // equal-weight blend
-	PCalibrated   float64            `json:"pCalibrated"` // after Platt shrinkage
+	PCalibrated   float64            `json:"pCalibrated"` // after Platt shrinkage; equals PRaw if Platt.Fitted is false
 	BaseRate      float64            `json:"baseRate"`    // historical up-rate for this horizon
 	Z             []float64          `json:"-"`
 	Contributions []float64          `json:"-"`
 	Neighbors     []Neighbor         `json:"-"`
 	Weights       []float64          `json:"-"`
 	Intercept     float64            `json:"-"`
+	Outcomes      []float64          `json:"-"`            // the analogs' log returns, scaled to today's volatility
 	RetQuantiles  map[string]float64 `json:"retQuantiles"` // conditional forward log-return quantiles
 	UncondQuant   map[string]float64 `json:"uncondQuantiles"`
 	ExpectedRet   float64            `json:"expectedReturn"` // mean simple return of vol-scaled analogs
@@ -202,6 +203,7 @@ func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *Ex
 	}
 	o := &res.OOS
 	var pe, ye, be []float64
+	var xi []int
 	for _, bo := range outs {
 		for i := range bo.plr {
 			k := bo.start + i
@@ -212,6 +214,7 @@ func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *Ex
 			o.PEns = append(o.PEns, blend(bo.plr[i], bo.pknn[i], x))
 			o.Base = append(o.Base, bo.base[i])
 			if !math.IsNaN(x) {
+				xi = append(xi, ds.Idx[k])
 				pe, ye, be = append(pe, x), append(ye, ds.Y[k]), append(be, bo.base[i])
 			}
 			o.Y = append(o.Y, ds.Y[k])
@@ -220,11 +223,11 @@ func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *Ex
 	}
 
 	v := &res.Validation
-	v.Ensemble = ComputeMetrics(o.PEns, o.Y, o.Base, h)
-	v.Logistic = ComputeMetrics(o.PLR, o.Y, o.Base, h)
-	v.Analogs = ComputeMetrics(o.PKNN, o.Y, o.Base, h)
+	v.Ensemble = ComputeMetrics(o.PEns, o.Y, o.Base, o.Idx, h)
+	v.Logistic = ComputeMetrics(o.PLR, o.Y, o.Base, o.Idx, h)
+	v.Analogs = ComputeMetrics(o.PKNN, o.Y, o.Base, o.Idx, h)
 	if len(pe) >= 100 {
-		em := ComputeMetrics(pe, ye, be, h)
+		em := ComputeMetrics(pe, ye, be, xi, h)
 		v.External = &em
 	}
 	v.Calibration = Calibration(o.PEns, o.Y, o.Ret)
@@ -234,11 +237,11 @@ func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *Ex
 		dates[i] = m.Dates[t]
 	}
 	v.Strategy = Simulate(dates, o.PEns, o.Ret, h, barsPerYear, cfg.SignalEdge, cfg.TradeCost)
-	v.Strategy.Equity, v.Strategy.BuyHold, v.Strategy.Dates = thin(v.Strategy.Equity, v.Strategy.BuyHold, v.Strategy.Dates, 400)
+	v.Strategy.Equity, v.Strategy.BuyHold, v.Strategy.Dates = Thin(v.Strategy.Equity, v.Strategy.BuyHold, v.Strategy.Dates, 400)
 	if len(dates) > 0 {
 		v.TestFrom, v.TestTo = dates[0], dates[len(dates)-1]
 	}
-	res.Platt = FitPlatt(o.PEns, o.Y)
+	res.Platt = FitPlatt(o.PEns, o.Y, v.Ensemble.NEffective)
 
 	// Final model on all labelled history for the live forecast.
 	last := len(m.Close) - 1
@@ -280,17 +283,18 @@ func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *Ex
 		mean += math.Exp(cond[i]) - 1
 	}
 	live.ExpectedRet = mean / float64(len(nb))
-	live.RetQuantiles = quantiles(cond)
+	live.Outcomes, live.RetQuantiles = cond, Quantiles(cond)
 	uncond := make([]float64, len(all))
 	for i, k := range all {
 		uncond[i] = ds.RetNorm[k] * scale
 	}
-	live.UncondQuant = quantiles(uncond)
+	live.UncondQuant = Quantiles(uncond)
 	res.Live = live
 	return res, nil
 }
 
-func quantiles(x []float64) map[string]float64 {
+// Quantiles are the percentiles that describe a forecast range.
+func Quantiles(x []float64) map[string]float64 {
 	return map[string]float64{
 		"p05": Quantile(x, 0.05), "p10": Quantile(x, 0.10), "p25": Quantile(x, 0.25),
 		"p50": Quantile(x, 0.50), "p75": Quantile(x, 0.75), "p90": Quantile(x, 0.90), "p95": Quantile(x, 0.95),
@@ -378,7 +382,9 @@ func chooseLambda(ds *Dataset, first, h int, cfg Config) float64 {
 	return best * float64(first) / float64(len(tr))
 }
 
-func thin(a, b []float64, d []string, n int) ([]float64, []float64, []string) {
+// Thin samples two aligned curves down to at most n evenly spaced points for
+// display, keeping the first and last.
+func Thin(a, b []float64, d []string, n int) ([]float64, []float64, []string) {
 	if len(a) <= n {
 		return a, b, d
 	}

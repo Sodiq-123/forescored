@@ -1,10 +1,15 @@
 package news
 
 import (
+	"cmp"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // A compact finance-specific lexicon (in the spirit of Loughran-McDonald).
@@ -55,16 +60,59 @@ var negators = map[string]bool{"not": true, "no": true, "never": true, "without"
 
 var tokenRe = regexp.MustCompile(`[a-z0-9\-]+`)
 
+// phraseOrder is longest first, so the most specific phrase claims its words
+// and the same headline always gets the same score.
+var phraseOrder = slices.SortedFunc(maps.Keys(phrases), func(a, b string) int {
+	return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b))
+})
+
+// wordStart finds phrase in s where a word begins ("rate cut" is not in
+// "corporate cuts"), or returns -1.
+func wordStart(s, phrase string) int {
+	for from := 0; ; {
+		i := strings.Index(s[from:], phrase)
+		if i < 0 {
+			return -1
+		}
+		i += from
+		if before, _ := utf8.DecodeLastRuneInString(s[:i]); i == 0 || !isWordRune(before) {
+			return i
+		}
+		from = i + len(phrase)
+	}
+}
+
+// hasWord reports whether word appears in s as a whole word.
+func hasWord(s, word string) bool {
+	if word == "" {
+		return false
+	}
+	for {
+		i := wordStart(s, word)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(word):]
+		if after, _ := utf8.DecodeRuneInString(s); s == "" || !isWordRune(after) {
+			return true
+		}
+	}
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
 // LexiconScore returns a sentiment in [-1, 1] and the terms that drove it.
 func LexiconScore(text string) (float64, []string) {
 	t := strings.ToLower(text)
 	total := 0.0
 	var hits []string
-	for p, w := range phrases {
-		if strings.Contains(t, p) {
-			total += w
+	for _, p := range phraseOrder {
+		if i := wordStart(t, p); i >= 0 {
+			total += phrases[p]
 			hits = append(hits, p)
-			t = strings.ReplaceAll(t, p, " ")
+			for ; i >= 0; i = wordStart(t, p) {
+				t = t[:i] + " " + t[i+len(p):]
+			}
 		}
 	}
 	toks := tokenRe.FindAllString(t, -1)
@@ -88,9 +136,13 @@ func LexiconScore(text string) (float64, []string) {
 // ScoreLexicon fills lexicon fields and, when no LLM judgement exists,
 // derives direction/relevance from the lexicon.
 func ScoreLexicon(arts []Article, symbol, name string) {
-	base := strings.ToLower(strings.SplitN(symbol, ".", 2)[0])
-	base = strings.TrimSuffix(base, "-usd")
-	nm := strings.ToLower(cleanName(name))
+	// Tickers are matched in capitals and as whole words: Ford's "F" is a
+	// letter of nearly every headline.
+	base := strings.TrimSuffix(strings.ToUpper(strings.SplitN(symbol, ".", 2)[0]), "-USD")
+	first := "" // of the name's words
+	if f := strings.Fields(strings.ToLower(cleanName(name))); len(f) > 0 {
+		first = f[0]
+	}
 	for i := range arts {
 		a := &arts[i]
 		a.LexScore, a.LexHits = LexiconScore(a.Title + ". " + a.Summary)
@@ -99,9 +151,8 @@ func ScoreLexicon(arts []Article, symbol, name string) {
 		}
 		a.ScoredBy = "lexicon"
 		a.Direction = a.LexScore
-		tl := strings.ToLower(a.Title)
 		switch {
-		case a.Scope == "asset" && (strings.Contains(tl, base) || (nm != "" && strings.Contains(tl, strings.Fields(nm)[0]))):
+		case a.Scope == "asset" && (hasWord(a.Title, base) || hasWord(strings.ToLower(a.Title), first)):
 			a.Relevance = 0.9
 		case a.Scope == "asset":
 			a.Relevance = 0.5

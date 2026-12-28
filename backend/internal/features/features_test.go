@@ -63,3 +63,108 @@ func TestEarningsColumns(t *testing.T) {
 		t.Fatalf("after-hours reaction bars wrong: %d %d", b0, r)
 	}
 }
+
+// A report due after today's close is one bar away: the input must read as it
+// did on every such day in the training history, not as "no report".
+func TestEarnSoonOnReportDay(t *testing.T) {
+	var dates []string
+	for d := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC); len(dates) < 300; d = d.AddDate(0, 0, 1) {
+		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
+			dates = append(dates, d.Format("2006-01-02"))
+		}
+	}
+	c, vol := make([]float64, 300), make([]float64, 300)
+	for i := range c {
+		c[i], vol[i] = 100, 0.01
+	}
+	in := &EarningsInput{CoveredFrom: dates[0], Events: []EarningsEvent{{Date: dates[250], Time: "after", Surprise: 40}}}
+	past, _, _, _ := EarningsColumns(dates, c, vol, in)
+	live, pead, _, _ := EarningsColumns(dates[:251], c[:251], vol[:251], in)
+	if past[250] != 1 || live[250] != 1 {
+		t.Errorf("earn_soon on the report day: history %v, live %v; want 1 and 1", past[250], live[250])
+	}
+	if pead[250] != 0 {
+		t.Errorf("surprise used before the price could react: %v", pead[250])
+	}
+}
+
+func dailySeries(n int, meta market.Meta) *market.Series {
+	s := &market.Series{Meta: meta}
+	d := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range n {
+		c := 100 + float64(i%17) + float64(i)/10
+		s.Bars = append(s.Bars, market.Bar{Date: d.Format("2006-01-02"), Open: c, High: c + 1, Low: c - 1, Close: c, Volume: 1000})
+		d = d.AddDate(0, 0, 1)
+	}
+	return s
+}
+
+// The cached UTC offset is whatever it was on download day. Two New York
+// series cached in different seasons must still line up on the same day.
+func TestNoLagWithinOneTimezone(t *testing.T) {
+	asset := dailySeries(400, market.Meta{Symbol: "A", Class: market.ClassEquity, Timezone: "America/New_York", GMTOffset: -14400})
+	bench := dailySeries(400, market.Meta{Symbol: "^GSPC", Class: market.ClassIndex, Timezone: "America/New_York", GMTOffset: -18000})
+	m := Build(Inputs{Asset: asset, Benchmark: bench})
+	if got, want := m.Raw["bench_close"][399], bench.Bars[399].Close; got != want {
+		t.Errorf("benchmark close %v is not the same day's %v", got, want)
+	}
+	// Tokyo closes before New York opens: still lagged.
+	asset.Meta.Timezone, asset.Meta.GMTOffset = "Asia/Tokyo", 32400
+	m = Build(Inputs{Asset: asset, Benchmark: bench})
+	if got, want := m.Raw["bench_close"][399], bench.Bars[398].Close; got != want {
+		t.Errorf("Tokyo row sees New York close %v, want the previous day's %v", got, want)
+	}
+}
+
+// Crypto trades every day, so its week, month and year are 7, 30 and 365 bars.
+func TestCryptoWindows(t *testing.T) {
+	s := dailySeries(500, market.Meta{Symbol: "X-USD", Class: market.ClassCrypto})
+	s.Bars[499-300].High = 1000 // 300 days ago
+	if got := Build(Inputs{Asset: s}).Raw["hi52"][499]; got != 1000 {
+		t.Errorf("52-week high = %v, missed the high of 300 days ago", got)
+	}
+	for class, want := range map[market.AssetClass][4]int{market.ClassCrypto: {7, 30, 90, 365}, market.ClassEquity: {5, 21, 63, 252}} {
+		s := dailySeries(500, market.Meta{Symbol: "X", Class: class})
+		m := Build(Inputs{Asset: s})
+		since := func(bars int) float64 { return math.Log(s.Bars[499].Close / s.Bars[499-bars].Close) }
+		expect := map[string]float64{"ret_5": since(want[0]), "ret_21": since(want[1]), "ret_63": since(want[2]), "mom_12_1": since(want[3]) - since(want[1])}
+		for key, w := range expect {
+			if v := m.All[key][499]; math.Abs(v-w) > 1e-12 {
+				t.Errorf("%s %s = %v, want %v", class, key, v, w)
+			}
+		}
+	}
+}
+
+// Rows of a full history and of one cut at that row must be identical, with
+// every kind of input present: this is what makes a replay honest.
+func TestTruncationInvariance(t *testing.T) {
+	full := dailySeries(900, market.Meta{Symbol: "X-USD", Class: market.ClassCrypto})
+	daily := map[string]float64{}
+	for i, b := range full.Bars {
+		daily[b.Date] = float64(i % 90)
+	}
+	macro := map[string]*market.Series{}
+	for i, sym := range []string{"^VIX", "^TNX", "DX-Y.NYB", "^VIX3M", "^SKEW", "^VVIX"} {
+		m := dailySeries(900, market.Meta{Symbol: sym, Class: market.ClassIndex})
+		for j := range m.Bars {
+			m.Bars[j].Close += math.Sin(float64(j*(i+2))) * 5
+		}
+		macro[sym] = m
+	}
+	in := Inputs{Asset: full, Benchmark: macro["^VIX"], Macro: macro, FearGreed: daily, Funding: daily,
+		Earnings: &EarningsInput{CoveredFrom: full.Bars[0].Date, Events: []EarningsEvent{{Date: full.Bars[600].Date, Time: "after", Surprise: 10}}}}
+	whole := Build(in)
+	for _, cut := range []int{600, 601, 750} {
+		short := *full
+		short.Bars = full.Bars[:cut+1]
+		in.Asset = &short
+		part := Build(in)
+		for key, col := range part.All {
+			a, b := col[cut], whole.All[key][cut]
+			if a != b && !(math.IsNaN(a) && math.IsNaN(b)) {
+				t.Errorf("%s at row %d: %v when cut there, %v with later data", key, cut, a, b)
+			}
+		}
+	}
+}

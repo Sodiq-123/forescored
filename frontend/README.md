@@ -1,32 +1,39 @@
-# React + TypeScript + Vite
+# Hindcast web app
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The browser side of Hindcast: React, TypeScript and Vite. It holds no market logic; everything comes from the
+Go server's `/api`. The [main README](../README.md) covers the whole project.
 
-Currently, two official plugins are available:
+## Run
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Start the server first (`make backend` in the main folder, port 8080), then:
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm install
+npm run dev      # http://localhost:5173, passes /api on to port 8080
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+`make dev` in the main folder starts both.
+
+## Build and check
+
+```sh
+npm run build    # type-checks, then writes dist/, which the Go server serves
+npm run lint     # oxlint
+npm test         # Vitest, once; "npx vitest" re-runs on every change
+```
+
+Tests sit next to the code they cover (`format.test.ts` beside `format.ts`). They need no server: replies are faked.
+
+## What is in `src`
+
+| File | What it does |
+| --- | --- |
+| `main.tsx`, `App.tsx` | Start-up; the menu, the routes and who may see them |
+| `api.ts` | Every server call and the types of the replies |
+| `auth.tsx`, `session.ts` | Who is signed in, and the hooks pages use to ask |
+| `pages/` | One file per page, plus the parts only those pages use |
+| `components.tsx`, `charts.tsx` | Shared pieces: search box, badges, panels, charts |
+| `learn.tsx` | Suggestions and reminders based on what the person does |
+| `format.ts` | Numbers, dates and names as text |
+| `hooks.ts`, `clipboard.ts` | Small shared helpers |
+| `theme.tsx`, `index.css` | Light and dark, accent colours, and all the styles |

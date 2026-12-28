@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/sodiq/financial-market/backend/internal/engine"
 )
 
 // LearnEvent is one thing a person did that the app may learn from: an asset
@@ -42,16 +44,20 @@ type LearnPrefs struct {
 // minutes (so refreshing a page doesn't count as another visit). It reports
 // whether a row was added.
 func (s *Store) AddEvent(ctx context.Context, uid int64, kind, subject string, at time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO user_events(user_id, kind, subject, at)
-		SELECT $1::bigint, $2::text, $3::text, $4::timestamptz WHERE NOT EXISTS (
-		  SELECT 1 FROM user_events WHERE user_id = $1 AND kind = $2 AND subject = $3
-		  AND at > $4::timestamptz - interval '30 minutes' AND at < $4::timestamptz + interval '30 minutes')`,
-		uid, kind, subject, at)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	var n int64
+	err := s.forUser(ctx, uid, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO user_events(user_id, kind, subject, at)
+			SELECT $1::bigint, $2::text, $3::text, $4::timestamptz WHERE NOT EXISTS (
+			  SELECT 1 FROM user_events WHERE user_id = $1 AND kind = $2 AND subject = $3
+			  AND at > $4::timestamptz - interval '30 minutes' AND at < $4::timestamptz + interval '30 minutes')`,
+			uid, kind, subject, at)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n > 0, err
 }
 
 // Events returns a person's events since a moment, oldest first.
@@ -225,4 +231,9 @@ func (s *Store) AssetName(ctx context.Context, symbol string) string {
 	var name sql.NullString
 	_ = s.db.QueryRowContext(ctx, `SELECT body->>'name' FROM reports WHERE symbol = $1 ORDER BY id DESC LIMIT 1`, symbol).Scan(&name)
 	return name.String
+}
+
+// ReportBefore is an asset's last analysis made at or before a moment.
+func (s *Store) ReportBefore(ctx context.Context, symbol string, at time.Time) (*engine.Report, error) {
+	return s.reportWhere(ctx, `symbol = $1 AND created_at <= $2 ORDER BY id DESC LIMIT 1`, strings.ToUpper(symbol), at)
 }

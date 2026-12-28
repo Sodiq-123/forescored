@@ -31,10 +31,7 @@ func (s *Service) OptionsImplied(ctx context.Context, symbol string, spot float6
 	if strings.ContainsAny(sym, "^=.") || IsCrypto(sym) || spot <= 0 {
 		return nil, ErrNotFound
 	}
-	if s.optC == nil {
-		s.optC = newPoliteClient(600 * time.Millisecond)
-	}
-	today := time.Now().UTC()
+	today := time.Now().In(newYork())
 	for _, ac := range []string{"stocks", "etf"} {
 		q := url.Values{"assetclass": {ac}, "limit": {"2000"}, "fromdate": {today.Format("2006-01-02")},
 			"todate": {today.AddDate(2, 0, 0).Format("2006-01-02")}, "money": {"at"}, "type": {"all"}, "callput": {"callput"}, "excode": {"oprac"}}
@@ -58,7 +55,20 @@ func (s *Service) OptionsImplied(ctx context.Context, symbol string, spot float6
 	return nil, ErrNotFound
 }
 
-func summariseChain(rows []map[string]any, spot float64, today time.Time) []Expiry {
+func newYork() *time.Location {
+	if loc, err := time.LoadLocation("America/New_York"); err == nil {
+		return loc
+	}
+	return time.FixedZone("EST", -5*3600)
+}
+
+func summariseChain(rows []map[string]any, spot float64, now time.Time) []Expiry {
+	// Options stop trading at the 16:00 New York close of the expiry date.
+	// Counting only to midnight would leave a next-day expiry a fraction of
+	// its real life and inflate its implied volatility several times over.
+	expiresAt := func(d time.Time) time.Time {
+		return time.Date(d.Year(), d.Month(), d.Day(), 16, 0, 0, 0, newYork())
+	}
 	num := func(v any) float64 {
 		s, _ := v.(string)
 		f, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64)
@@ -90,7 +100,7 @@ func summariseChain(rows []map[string]any, spot float64, today time.Time) []Expi
 			flush()
 			d, err := time.Parse("January 2, 2006", g)
 			cur, best = nil, math.Inf(1)
-			if err == nil && d.After(today) {
+			if err == nil && expiresAt(d).After(now) {
 				cur = &Expiry{Date: d.Format("2006-01-02")}
 			}
 			continue
@@ -113,7 +123,7 @@ func summariseChain(rows []map[string]any, spot float64, today time.Time) []Expi
 		e := &out[i]
 		e.ImpliedMove = e.Straddle / spot
 		d, _ := time.Parse("2006-01-02", e.Date)
-		if years := d.Sub(today).Hours() / (24 * 365); years > 0 {
+		if years := expiresAt(d).Sub(now).Hours() / (24 * 365); years > 0 {
 			e.ImpliedVol = e.ImpliedMove / (0.8 * math.Sqrt(years))
 		}
 	}

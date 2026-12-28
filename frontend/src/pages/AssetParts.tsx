@@ -1,31 +1,17 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { api, type Article, type HorizonForecast, type PlainAnswer, type Report } from '../api'
 import { PriceChart } from '../charts'
-import { BackLink, Panel } from '../components'
-import { ago, pct, price, spct } from '../format'
+import { BackLink, Change, Panel } from '../components'
+import { ago, fmtDate, money, pct, price, shortDate, shortName, spct } from '../format'
+import { useDismiss } from '../hooks'
 import { BusinessPanel, LevelsPanel } from './AssetExtras'
 import { AnalogsTab, BacktestTab, DriversTab, EarningsPanel, EvidencePanel, OptionsPanel, RiskTab, WhyTab } from './Asset'
+import { DEEPER, type DeeperTab } from './assetTabs'
+import type { useCitations } from './citations'
 
 const LABEL: Record<string, string> = { '1d': 'Day', '1w': 'Week', '1m': 'Month', '1y': 'Year' }
-const money = (x: number, cur: string) => (cur === 'USD' || !cur ? `$${price(x)}` : `${price(x)} ${cur}`)
-const shortDate = (d: string) => {
-  const t = new Date(d + 'T12:00:00Z')
-  if (Number.isNaN(t.getTime())) return d
-  return t.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(t.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
-}
-const shortName = (name: string, sym: string) => {
-  let n = name.trim()
-  for (const s of [' USD', ' Corporation', ' Corp.', ' Corp', ' Inc.', ' Inc', ' plc', ' PLC', ' Ltd.', ' Ltd', ' N.V.', ' S.A.', ' Holdings', ' Company']) if (n.endsWith(s)) n = n.slice(0, -s.length)
-  n = n.replace(/,$/, '').trim()
-  return !n || n.length > 24 ? sym : n
-}
-
-function Change({ x }: { x: number }) {
-  if (!x) return <span className="muted">0.0%</span>
-  return <span className={x > 0 ? 'up' : 'down'}>{x > 0 ? '▲' : '▼'} {Math.abs(x * 100).toFixed(1)}%</span>
-}
-
 // ---------- header ----------
 
 export function AssetHeader({ report, running, onRun, history, onPick, hasLLM }: {
@@ -42,11 +28,7 @@ export function AssetHeader({ report, running, onRun, history, onPick, hasLLM }:
   useEffect(() => {
     api.watchlist().then((w) => setWatching(w.some((x) => x.symbol === report.symbol))).catch(() => setWatching(false))
   }, [report.symbol])
-  useEffect(() => {
-    const close = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false)
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [])
+  useDismiss(box, () => setMenu(false))
   return (
     <div className="stack" style={{ gap: 10 }}>
       <BackLink fallback="/" />
@@ -73,7 +55,7 @@ export function AssetHeader({ report, running, onRun, history, onPick, hasLLM }:
           </p>
         </div>
         <div className="row" style={{ gap: 8 }}>
-          <button disabled={watching !== false} onClick={() => api.addWatch(report.symbol).then(() => setWatching(true))}>
+          <button disabled={watching !== false} onClick={() => api.addWatch(report.symbol).then(() => setWatching(true)).catch((e) => alert((e as Error).message))}>
             {watching ? '✓ On your watchlist' : '+ Watchlist'}
           </button>
           <Link className="btn" to={`/research/${encodeURIComponent(report.symbol)}`}>Research</Link>
@@ -115,7 +97,7 @@ export function EarningsBand({ report }: { report: Report }) {
   }
   if (e.next && e.next.barsAway <= 3) {
     const days = Math.round((Date.parse(e.next.date) - Date.parse(today)) / 86400000)
-    const when = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `on ${new Date(e.next.date + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'long' })}`
+    const when = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `on ${fmtDate(e.next.date, { weekday: 'long' })}`
     return (
       <section className="earn-band">
         <span className="tag">Earnings {when}</span>
@@ -317,31 +299,6 @@ export function WhyCard({ a }: { a?: PlainAnswer }) {
 
 // ---------- AI analyst, with numbered sources ----------
 
-const CITE = /\s*\[([0-9a-f]{8,12})\]/g
-
-/** Numbers the stories the analyst cites, in order of first mention. */
-export function useCitations(report: Report) {
-  return useMemo(() => {
-    const known = new Set((report.news.articles ?? []).map((a) => a.id))
-    const num = new Map<string, number>()
-    const texts = [...(report.bullCase ?? []), ...(report.bearCase ?? []), ...(report.catalysts ?? []), ...(report.risks ?? []), report.narrative ?? '']
-    for (const t of texts) for (const m of t.matchAll(CITE)) if (known.has(m[1]) && !num.has(m[1])) num.set(m[1], num.size + 1)
-    const render = (t: string): ReactNode[] => {
-      const out: ReactNode[] = []
-      let at = 0
-      for (const m of t.matchAll(CITE)) {
-        out.push(t.slice(at, m.index))
-        const n = num.get(m[1])
-        if (n) out.push(<a key={`${m.index}`} className="cite" href={`#news-${m[1]}`} title="Source below">{n}</a>)
-        at = (m.index ?? 0) + m[0].length
-      }
-      out.push(t.slice(at))
-      return out
-    }
-    return { num, render }
-  }, [report])
-}
-
 export function AnalystCard({ report, cites }: { report: Report; cites: ReturnType<typeof useCitations> }) {
   const [full, setFull] = useState(false)
   if (!report.usedLlm || (!report.bullCase?.length && !report.bearCase?.length)) return null
@@ -396,6 +353,17 @@ function impactChip(a: Article) {
 
 export function NewsList({ report, cites }: { report: Report; cites: ReturnType<typeof useCitations> }) {
   const [all, setAll] = useState(false)
+  // A numbered source can point at a story folded under "Show all".
+  useEffect(() => {
+    const reveal = () => {
+      const id = window.location.hash.slice(1)
+      if (!id.startsWith('news-') || document.getElementById(id)) return
+      flushSync(() => setAll(true))
+      document.getElementById(id)?.scrollIntoView()
+    }
+    window.addEventListener('hashchange', reveal)
+    return () => window.removeEventListener('hashchange', reveal)
+  }, [])
   const arts = useMemo(() => {
     const list = [...(report.news.articles ?? [])]
     return list.sort((a, b) => {
@@ -430,17 +398,6 @@ export function NewsList({ report, cites }: { report: Report; cites: ReturnType<
 }
 
 // ---------- go deeper ----------
-
-export const DEEPER = [
-  ['earn', 'Earnings'],
-  ['sim', 'Similar days'],
-  ['track', 'Track record'],
-  ['drivers', 'Drivers'],
-  ['plan', 'If you hold it'],
-  ['tech', 'Technical'],
-  ['reasoning', 'Full reasoning'],
-] as const
-export type DeeperTab = (typeof DEEPER)[number][0]
 
 export function Deeper({ report, h, a, tab, setTab }: { report: Report; h?: HorizonForecast; a?: PlainAnswer; tab: DeeperTab; setTab: (t: DeeperTab) => void }) {
   const tabs = DEEPER.filter(([k]) => k !== 'earn' || report.earnings?.covered)
@@ -494,7 +451,7 @@ function EarningsBars({ report }: { report: Report }) {
                 <div className="eb-axis" />
                 <div className={`eb-bar ${up ? 'pos' : 'neg'}`} style={{ height: `${(Math.abs(x.reaction) / max) * 50}%` }} />
               </div>
-              <span className="mono tiny faint">{new Date(x.date + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', year: '2-digit' })}</span>
+              <span className="mono tiny faint">{fmtDate(x.date, { month: 'short', year: '2-digit' })}</span>
             </div>
           )
         })}

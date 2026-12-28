@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,9 +37,13 @@ type Event struct {
 
 // Tables (earnings, earnings_days) are created by the store's schema.
 
+type getter interface {
+	Get(ctx context.Context, url string, headers map[string]string) ([]byte, error)
+}
+
 type Service struct {
 	db   *sql.DB
-	http *market.PoliteClient
+	http getter
 	log  *slog.Logger
 	from string // backfill start date
 
@@ -92,6 +95,9 @@ type nasdaqResp struct {
 	Data struct {
 		Rows []map[string]string `json:"rows"`
 	} `json:"data"`
+	Status struct {
+		Code int `json:"rCode"`
+	} `json:"status"`
 }
 
 func (s *Service) fetchDay(ctx context.Context, day string) ([]Event, error) {
@@ -102,6 +108,11 @@ func (s *Service) fetchDay(ctx context.Context, day string) ([]Event, error) {
 	var r nasdaqResp
 	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("nasdaq decode: %w", err)
+	}
+	// Nasdaq reports its own failures as HTTP 200 with a status inside. Taking
+	// one for a day without reports would erase the day and mark it done.
+	if c := r.Status.Code; c != 0 && c != 200 {
+		return nil, fmt.Errorf("nasdaq calendar %s: status %d", day, c)
 	}
 	upcoming := day >= time.Now().UTC().Format("2006-01-02")
 	var out []Event
@@ -195,11 +206,15 @@ func weekdays(from, to time.Time) []string {
 func (s *Service) RefreshUpcoming(ctx context.Context, ahead int) error {
 	now := time.Now().UTC()
 	days := weekdays(now.AddDate(0, 0, -7), now.AddDate(0, 0, ahead))
-	return s.fetchDays(ctx, days, 3)
+	return s.fetchDays(ctx, days, 3, func() {})
 }
 
-// Backfill fetches every not-yet-fetched weekday from today back to the
-// configured start date. Safe to call repeatedly; it resumes.
+// settledAfter is how long after a report date its results are complete. A day
+// last fetched before that (as an upcoming date, say) has gaps.
+const settledAfter = 3 * 24 * time.Hour
+
+// Backfill fetches every weekday from today back to the configured start date
+// that hasn't been fetched since its results came in. Safe to call repeatedly; it resumes.
 func (s *Service) Backfill(ctx context.Context) error {
 	s.mu.Lock()
 	if s.prog.Running {
@@ -218,31 +233,53 @@ func (s *Service) Backfill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	done := map[string]bool{}
-	rows, err := s.db.QueryContext(ctx, `SELECT date::text FROM earnings_days`)
+	fetched, err := s.fetchedDays(ctx)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var d string
-		_ = rows.Scan(&d)
-		done[d] = true
-	}
-	rows.Close()
+	now := time.Now().UTC()
 	var todo []string
-	all := weekdays(from, time.Now().UTC())
+	all := weekdays(from, now)
 	for _, d := range all {
-		if !done[d] {
+		at, ok := fetched[d]
+		day, _ := time.Parse("2006-01-02", d)
+		settled := day.Add(settledAfter)
+		// RefreshUpcoming looks after days that haven't settled yet.
+		if !ok || (at.Before(settled) && now.After(settled)) {
 			todo = append(todo, d)
 		}
 	}
 	s.mu.Lock()
-	s.prog.DaysTotal, s.prog.DaysDone = len(all), len(all)-len(todo)
+	s.prog.DaysTotal, s.prog.DaysDone, s.prog.LastError = len(all), len(all)-len(todo), ""
 	s.mu.Unlock()
-	return s.fetchDays(ctx, todo, 3)
+	return s.fetchDays(ctx, todo, 3, func() {
+		s.mu.Lock()
+		s.prog.DaysDone++
+		s.mu.Unlock()
+	})
 }
 
-func (s *Service) fetchDays(ctx context.Context, days []string, workers int) error {
+// fetchedDays returns when each stored day was last downloaded.
+func (s *Service) fetchedDays(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT date::text, fetched_at FROM earnings_days`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var d string
+		var at time.Time
+		if err := rows.Scan(&d, &at); err != nil {
+			return nil, err
+		}
+		out[d] = at
+	}
+	return out, rows.Err()
+}
+
+// fetchDays downloads and stores days, calling done after each success.
+func (s *Service) fetchDays(ctx context.Context, days []string, workers int, done func()) error {
 	ch := make(chan string)
 	var wg sync.WaitGroup
 	var firstErr error
@@ -267,9 +304,7 @@ func (s *Service) fetchDays(ctx context.Context, days []string, workers int) err
 					s.prog.LastError = fmt.Sprintf("%s: %v", day, err)
 					s.mu.Unlock()
 				} else {
-					s.mu.Lock()
-					s.prog.DaysDone++
-					s.mu.Unlock()
+					done()
 				}
 				errMu.Unlock()
 			}
@@ -299,23 +334,17 @@ func (s *Service) fetchDays(ctx context.Context, days []string, workers int) err
 // refreshProgress recomputes the unbroken coverage window: the earliest
 // date D such that every weekday from D to today has been fetched.
 func (s *Service) refreshProgress(ctx context.Context) {
-	done := map[string]bool{}
-	rows, err := s.db.QueryContext(ctx, `SELECT date::text FROM earnings_days`)
+	done, err := s.fetchedDays(ctx)
 	if err != nil {
-		return
+		s.log.Warn("earnings coverage not refreshed", "err", err)
+		return // a partial list would look like lost coverage
 	}
-	for rows.Next() {
-		var d string
-		_ = rows.Scan(&d)
-		done[d] = true
-	}
-	rows.Close()
 	covered := ""
 	from, _ := time.Parse("2006-01-02", s.from)
 	// Allow a few missing days (exchange holidays sometimes fail) inside the window.
 	misses := 0
 	for _, d := range weekdays(from, time.Now().UTC()) {
-		if done[d] {
+		if _, ok := done[d]; ok {
 			covered = d
 			continue
 		}
@@ -325,7 +354,10 @@ func (s *Service) refreshProgress(ctx context.Context) {
 		}
 	}
 	var n int
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM earnings`).Scan(&n)
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM earnings`).Scan(&n); err != nil {
+		s.log.Warn("count earnings", "err", err)
+		return
+	}
 	s.mu.Lock()
 	s.prog.CoveredFrom, s.prog.Events = covered, n
 	s.mu.Unlock()
@@ -342,7 +374,8 @@ func (s *Service) CoveredFrom() string {
 // -------------------------------------------------------------- queries
 
 // Events returns every known report for a Yahoo symbol, oldest first, and
-// whether the symbol is in Nasdaq's coverage at all.
+// whether the symbol is in Nasdaq's coverage at all. If they can't be read it
+// says "not covered": "covered, no reports" would be a false input to models.
 func (s *Service) Events(ctx context.Context, yahoo string) ([]Event, bool) {
 	sym, ok := NasdaqSymbol(yahoo)
 	if !ok {
@@ -350,7 +383,8 @@ func (s *Service) Events(ctx context.Context, yahoo string) ([]Event, bool) {
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT symbol, date::text, time, eps, forecast, surprise, fiscal FROM earnings WHERE symbol = $1 ORDER BY date`, sym)
 	if err != nil {
-		return nil, true
+		s.log.Warn("read earnings", "symbol", sym, "err", err)
+		return nil, false
 	}
 	defer rows.Close()
 	today := time.Now().UTC().Format("2006-01-02")
@@ -360,14 +394,18 @@ func (s *Service) Events(ctx context.Context, yahoo string) ([]Event, bool) {
 		var eps, fc, sp sql.NullFloat64
 		var fiscal sql.NullString
 		if err := rows.Scan(&e.Symbol, &e.Date, &e.Time, &eps, &fc, &sp, &fiscal); err != nil {
-			continue
+			s.log.Warn("read earnings", "symbol", sym, "err", err)
+			return nil, false
 		}
 		e.EPS, e.Forecast, e.SurprisePct = nf(eps), nf(fc), nf(sp)
 		e.Fiscal = fiscal.String
 		e.Upcoming = e.Date >= today && math.IsNaN(e.EPS)
 		out = append(out, e)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	if err := rows.Err(); err != nil {
+		s.log.Warn("read earnings", "symbol", sym, "err", err)
+		return nil, false
+	}
 	return out, true
 }
 

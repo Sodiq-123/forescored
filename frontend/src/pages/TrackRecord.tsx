@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useIsAdmin } from '../auth'
+import { useIsAdmin } from '../session'
 import { api, track, type Prediction, type TrackRecord as TR, type TrackStats } from '../api'
 import { CalibrationChart } from '../charts'
 import { Loading } from '../components'
-import { pct, spct, tone } from '../format'
-import { verdict } from './Dashboard'
+import { fmtDate as day, pct, spct, tone, verdict } from '../format'
 
 const H_LABEL: Record<string, string> = { '1d': 'Next day', '1w': 'Next week', '1m': 'Next month', '1y': 'Next year' }
 const ENOUGH = 30 // fewer scored forecasts than this tells you little
 const naive = (s: TrackStats) => Math.max(s.baseRate, 1 - s.baseRate)
 const guessWord = (s: TrackStats) => (s.baseRate >= 0.5 ? 'up' : 'down')
-const day = (d: string) => new Date(d.length === 10 ? d + 'T12:00:00Z' : d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 export default function TrackRecord() {
   const [rec, setRec] = useState<TR | null>(null)
@@ -26,25 +24,29 @@ export default function TrackRecord() {
 
   const resolve = async () => {
     setBusy(true)
+    setErr('')
     try {
       await api.resolve()
       await load()
+    } catch (e) {
+      setErr((e as Error).message)
     } finally {
       setBusy(false)
     }
   }
 
-  if (err) return <div className="callout bad">{err}</div>
+  if (err && !rec) return <div className="callout bad">{err}</div>
   if (!rec) return <Loading label="Loading track record…" />
   return (
     <div className="stack" style={{ gap: 20 }}>
       <header className="asset-head">
         <div style={{ maxWidth: 760 }}>
           <h1 style={{ fontSize: 36 }}>Track record</h1>
-          <p className="answer-more" style={{ marginTop: 8 }}>Every forecast is saved unchanged and scored when its date arrives. This is the real test: unlike a backtest, it can’t be tuned after the fact.</p>
+          <p className="answer-more" style={{ marginTop: 8 }}>Every forecast is saved unchanged and scored when its date arrives. This is the real test: unlike a backtest, it can’t be tuned after the fact. {rec.counted}</p>
         </div>
         {isAdmin && <button onClick={resolve} disabled={busy}>{busy ? 'Scoring…' : 'Score due forecasts now'}</button>}
       </header>
+      {err && <div className="callout bad">{err}</div>}
 
       {rec.total === 0 ? (
         <section className="panel answer">
@@ -190,10 +192,10 @@ function HitRow({ label, s, cls }: { label: string; s: TrackStats; cls?: string 
 function Preds({ title, preds, resolved, folded }: { title: string; preds: Prediction[]; resolved?: boolean; folded?: boolean }) {
   const [open, setOpen] = useState(!folded)
   const [all, setAll] = useState(false)
-  if (preds.length === 0) return null
+  const [today] = useState(() => new Date().toISOString().slice(0, 10))
   const shown = all ? preds : preds.slice(0, 12)
+  if (preds.length === 0) return null
   const next = folded ? preds.reduce((a, p) => (p.targetDate < a ? p.targetDate : a), preds[0].targetDate) : ''
-  const today = new Date().toISOString().slice(0, 10)
   const due = folded ? preds.filter((p) => p.targetDate < today).length : 0
   return (
     <section className="panel" style={{ overflow: 'hidden' }}>

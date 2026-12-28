@@ -325,7 +325,7 @@ func levelRule(st State) *Candidate {
 	return &Candidate{Kind: KindLevel, Subject: "advanced", Card: Card{
 		Say: saw, More: more,
 		Yes: "Show the numbers", No: "Not now",
-		Why: []string{first, rule, "It changes only the wording. Forecasts, tests and warnings stay the same."},
+		Why:  []string{first, rule, "It changes only the wording. Forecasts, tests and warnings stay the same."},
 		Done: "Explanations now include the numbers. Change it any time on About you.",
 		Undo: "Explanations are back to how they were.",
 	}}
@@ -509,7 +509,7 @@ func Notice(st State) []Noticed {
 			}
 		}
 		out = append(out, Noticed{"view", fmt.Sprintf("You look at the %s view most.", Views[best]),
-			fmt.Sprintf("%s on %d of your last %d watchlist picks", capital(Views[best]), count[best], len(picks))})
+			fmt.Sprintf("%s on %d of your last %d watchlist picks", capFirst(Views[best]), count[best], len(picks))})
 	}
 	if pages, deep := pageVisits(st); pages >= 4 {
 		t := "You rarely open the technical detail."
@@ -554,11 +554,4 @@ func Notice(st State) []Noticed {
 		out = append(out, Noticed{"visit", "Most visited: " + names + ".", "Last 30 days"})
 	}
 	return out
-}
-
-func capital(s string) string {
-	if s == "" {
-		return s
-	}
-	return string(s[0]-32) + s[1:]
 }

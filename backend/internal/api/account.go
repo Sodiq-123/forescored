@@ -1,410 +1,398 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/auth"
 	"github.com/sodiq/financial-market/backend/internal/engine"
+	"github.com/sodiq/financial-market/backend/internal/journal"
+	"github.com/sodiq/financial-market/backend/internal/learn"
 	"github.com/sodiq/financial-market/backend/internal/profile"
 	"github.com/sodiq/financial-market/backend/internal/store"
 )
 
-// ------------------------------------------------------------------- account
+type accountRequest struct {
+	Name     string `json:"name"`
+	Email    string `json:"email"` // empty keeps the current one
+	Password string `json:"password"`
+}
 
-func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
-	u := user(r)
-	var req struct{ Name, Email, Password string }
-	if !decode(w, r, &req) {
-		return
-	}
-	if req.Email == "" {
-		req.Email = u.Email
-	}
-	for _, err := range []error{checkEmail(req.Email), checkName(req.Name)} {
-		if err != nil {
-			writeErr(w, 400, err.Error())
-			return
+func (q accountRequest) Valid(context.Context) map[string]string {
+	problems := map[string]string{}
+	if q.Email != "" {
+		if err := checkEmail(q.Email); err != nil {
+			problems["email"] = err.Error()
 		}
 	}
-	// Changing the sign-in email needs the password, so a borrowed session
-	// can't take over the account.
-	if store.NormEmail(req.Email) != u.Email && !s.passwordOK(r, req.Password) {
-		writeErr(w, 403, "Enter your current password to change your email.")
-		return
+	if err := checkName(q.Name); err != nil {
+		problems["name"] = err.Error()
 	}
-	if err := s.Store.UpdateAccount(r.Context(), u.ID, req.Name, req.Email); err != nil {
+	return problems
+}
+
+func handleAccountUpdate(log *slog.Logger, st *store.Store, lim *limits) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := validBody[accountRequest](log, w, r)
+		if !ok {
+			return
+		}
+		u := user(r)
+		if req.Email == "" {
+			req.Email = u.Email
+		}
+		// Changing the sign-in email needs the password, so a borrowed session
+		// can't take over the account.
+		if store.NormEmail(req.Email) != u.Email &&
+			!confirmPassword(log, w, r, st, lim, req.Password, "Enter your current password to change your email.") {
+			return
+		}
+		err := st.UpdateAccount(r.Context(), u.ID, req.Name, req.Email)
 		if errors.Is(err, store.ErrEmailTaken) {
-			writeErr(w, 409, err.Error())
+			respondError(log, w, r, http.StatusConflict, err.Error())
 			return
 		}
-		writeErr(w, 500, err.Error())
-		return
-	}
-	nu, err := s.Store.User(r.Context(), u.ID)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	s.writeMe(w, r, nu)
-}
-
-func (s *Server) passwordOK(r *http.Request, pw string) bool {
-	if len(pw) > 4*auth.MaxPassword {
-		return false
-	}
-	h, err := s.Store.PasswordHash(r.Context(), uid(r))
-	return err == nil && auth.VerifyPassword(pw, h)
-}
-
-func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Current, New string }
-	if !decode(w, r, &req) {
-		return
-	}
-	key := "pw:" + strconv.FormatInt(uid(r), 10)
-	if b, wait := s.Accounts.loginEmail.Blocked(key); b {
-		tooMany(w, "Too many wrong passwords.", wait)
-		return
-	}
-	if !s.passwordOK(r, req.Current) {
-		s.Accounts.loginEmail.Add(key)
-		writeErr(w, 403, "Your current password isn't right.")
-		return
-	}
-	if err := auth.CheckPassword(req.New, user(r).Email); err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
-	hash, err := auth.HashPassword(req.New)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	// Every other device is signed out; this one stays signed in.
-	if err := s.Store.SetPassword(r.Context(), uid(r), hash, auth.HashToken(auth.SessionToken(r))); err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
-}
-
-func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
-	ss, err := s.Store.Sessions(r.Context(), uid(r), auth.HashToken(auth.SessionToken(r)))
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, ss)
-}
-
-func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err := s.Store.RevokeSession(r.Context(), uid(r), id, auth.HashToken(auth.SessionToken(r))); err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
-}
-
-// exportData is everything stored about the person, as one JSON download.
-func (s *Server) exportData(w http.ResponseWriter, r *http.Request) {
-	ctx, id := r.Context(), uid(r)
-	p, err := s.Store.Profile(ctx, id)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	wl, _ := s.Store.Watchlist(ctx, id)
-	toks, _ := s.Store.WatchTokens(ctx, id)
-	pos, _ := s.Store.Positions(ctx, id)
-	sess, _ := s.Store.Sessions(ctx, id, nil)
-	prefs, _ := s.Store.Prefs(ctx, id)
-	steps, _ := s.Store.Steps(ctx, id)
-	learned, _ := s.Learn.Overview(ctx, id)
-	events, _ := s.Store.Events(ctx, id, time.Time{})
-	rounds, _ := s.Learn.PracticeExport(ctx, id)
-	w.Header().Set("Content-Disposition", `attachment; filename="hindcast-my-data.json"`)
-	writeJSON(w, 200, map[string]any{
-		"exportedAt":  time.Now().UTC(),
-		"account":     user(r),
-		"profile":     p,
-		"whatItDoes":  p.Effects(),
-		"watchlist":   map[string]any{"assets": wl, "tokens": toks},
-		"journal":     map[string]any{"settings": s.Journal.Settings(ctx, id), "positions": pos},
-		"sessions":    sess,
-		"look":        prefs,
-		"suggestions": steps,
-		"learned":     map[string]any{"overview": learned, "events": events, "practice": rounds},
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		updated, err := st.User(r.Context(), u.ID)
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		respondMe(log, w, r, st, updated)
 	})
 }
 
-func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Password string }
-	if !decode(w, r, &req) {
-		return
+// confirmPassword checks the signed-in person's password before a sensitive
+// change, replying with wrong and returning false when it doesn't match.
+// Guesses are limited, so a borrowed session can't be used to find it.
+func confirmPassword(log *slog.Logger, w http.ResponseWriter, r *http.Request, st *store.Store, lim *limits, pw, wrong string) bool {
+	key := fmt.Sprint(uid(r))
+	if ok, wait := lim.password.Allow(key); !ok { // counted first; see handleLogin
+		tooMany(log, w, r, "Too many wrong passwords.", wait)
+		return false
 	}
-	if !s.passwordOK(r, req.Password) {
-		writeErr(w, 403, "Your password isn't right.")
-		return
+	hash, err := st.PasswordHash(r.Context(), uid(r))
+	if err != nil {
+		serverError(log, w, r, err)
+		return false
 	}
-	if err := s.Store.DeleteUser(r.Context(), uid(r)); err != nil {
-		if errors.Is(err, store.ErrLastAdmin) {
-			writeErr(w, 409, err.Error())
+	if len(pw) > 4*auth.MaxPassword || !auth.VerifyPassword(pw, hash) {
+		respondError(log, w, r, http.StatusForbidden, wrong)
+		return false
+	}
+	lim.password.Reset(key)
+	return true
+}
+
+func handlePasswordChange(log *slog.Logger, st *store.Store, lim *limits) http.Handler {
+	type request struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := body[request](log, w, r)
+		if !ok || !confirmPassword(log, w, r, st, lim, req.Current, "Your current password isn't right.") {
 			return
 		}
-		writeErr(w, 500, err.Error())
-		return
+		if err := auth.CheckPassword(req.New, user(r).Email); err != nil {
+			respondError(log, w, r, http.StatusBadRequest, err.Error())
+			return
+		}
+		hash, err := auth.HashPassword(req.New)
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		// Every other device is signed out; this one stays signed in.
+		if err := st.SetPassword(r.Context(), uid(r), hash, auth.HashToken(auth.SessionToken(r))); err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		respondOK(log, w, r)
+	})
+}
+
+func handlePrefsSave(log *slog.Logger, st *store.Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := body[store.Prefs](log, w, r)
+		if !ok {
+			return
+		}
+		if !slices.Contains(store.Themes, p.Theme) || !slices.Contains(store.Accents, p.Accent) {
+			respondError(log, w, r, http.StatusBadRequest, "Pick a theme (auto, light or dark) and one of the listed accent colours.")
+			return
+		}
+		if err := st.SavePrefs(r.Context(), uid(r), p); err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		respond(log, w, r, http.StatusOK, p)
+	})
+}
+
+func handleSessions(log *slog.Logger, st *store.Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ss, err := st.Sessions(r.Context(), uid(r), auth.HashToken(auth.SessionToken(r)))
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		respond(log, w, r, http.StatusOK, ss)
+	})
+}
+
+func handleSessionRevoke(log *slog.Logger, st *store.Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(log, w, r)
+		if !ok {
+			return
+		}
+		if err := st.RevokeSession(r.Context(), uid(r), id, auth.HashToken(auth.SessionToken(r))); err != nil {
+			storeError(log, w, r, err)
+			return
+		}
+		respondOK(log, w, r)
+	})
+}
+
+// handleAccountExport sends everything stored about the person as one JSON
+// download. If any part can't be read it fails, so an export is never
+// missing something without saying so.
+func handleAccountExport(log *slog.Logger, st *store.Store, jr *journal.Service, lrn *learn.Service) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out, err := accountExport(r.Context(), st, jr, lrn, user(r))
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="hindcast-my-data.json"`)
+		respond(log, w, r, http.StatusOK, out)
+	})
+}
+
+func accountExport(ctx context.Context, st *store.Store, jr *journal.Service, lrn *learn.Service, u *auth.User) (map[string]any, error) {
+	p, err := st.Profile(ctx, u.ID)
+	if err != nil {
+		return nil, fmt.Errorf("export profile: %w", err)
 	}
-	auth.ClearSessionCookie(w, s.Accounts.SecureCookie)
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	assets, err := st.Watchlist(ctx, u.ID)
+	if err != nil {
+		return nil, fmt.Errorf("export watchlist: %w", err)
+	}
+	tokens, err := st.WatchTokens(ctx, u.ID)
+	if err != nil {
+		return nil, fmt.Errorf("export tokens: %w", err)
+	}
+	positions, err := st.Positions(ctx, u.ID)
+	if err != nil {
+		return nil, fmt.Errorf("export journal: %w", err)
+	}
+	settings, err := jr.Settings(ctx, u.ID)
+	if err != nil {
+		return nil, fmt.Errorf("export journal settings: %w", err)
+	}
+	sessions, err := st.Sessions(ctx, u.ID, nil)
+	if err != nil {
+		return nil, fmt.Errorf("export sessions: %w", err)
+	}
+	prefs, err := st.Prefs(ctx, u.ID)
+	if err != nil {
+		return nil, fmt.Errorf("export look: %w", err)
+	}
+	steps, err := st.Steps(ctx, u.ID)
+	if err != nil {
+		return nil, fmt.Errorf("export suggestions: %w", err)
+	}
+	learned, err := learnedExport(ctx, st, lrn, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"exportedAt":  time.Now().UTC(),
+		"account":     u,
+		"profile":     p,
+		"whatItDoes":  p.Effects(),
+		"watchlist":   map[string]any{"assets": assets, "tokens": tokens},
+		"journal":     map[string]any{"settings": settings, "positions": positions},
+		"sessions":    sessions,
+		"look":        prefs,
+		"suggestions": steps,
+		"learned":     learned,
+	}, nil
+}
+
+func handleAccountDelete(log *slog.Logger, cfg Config, st *store.Store, lim *limits) http.Handler {
+	type request struct {
+		Password string `json:"password"`
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := body[request](log, w, r)
+		if !ok || !confirmPassword(log, w, r, st, lim, req.Password, "Your password isn't right.") {
+			return
+		}
+		err := st.DeleteUser(r.Context(), uid(r))
+		if errors.Is(err, store.ErrLastAdmin) {
+			respondError(log, w, r, http.StatusConflict, err.Error())
+			return
+		}
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		auth.ClearSessionCookie(w, cfg.SecureCookie)
+		respondOK(log, w, r)
+	})
 }
 
 // ------------------------------------------------------------------- profile
 
-func (s *Server) quiz(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, profile.Questions)
+func handleQuiz(log *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond(log, w, r, http.StatusOK, profile.Questions)
+	})
 }
 
-func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) {
-	p, err := s.Store.Profile(r.Context(), uid(r))
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]any{"profile": p, "settings": p.Settings(), "effects": p.Effects()})
+func handleProfile(log *slog.Logger, st *store.Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := st.Profile(r.Context(), uid(r))
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		respond(log, w, r, http.StatusOK, map[string]any{"profile": p, "settings": p.Settings(), "effects": p.Effects()})
+	})
 }
 
-// saveProfile stores the answers. Quiz answers, when sent, are graded here
-// and the right answers returned with explanations. Finishing (or skipping)
-// setup with an empty watchlist fills it with a starter list.
-func (s *Server) saveProfile(w http.ResponseWriter, r *http.Request) {
-	ctx, id := r.Context(), uid(r)
-	var req struct {
+// handleProfileSave stores the answers. Quiz answers, when sent, are graded
+// here and the right answers returned with explanations. Finishing (or
+// skipping) setup with an empty watchlist fills it with a starter list.
+func handleProfileSave(log *slog.Logger, cfg Config, st *store.Store, eng *engine.Engine, background Background) http.Handler {
+	type request struct {
 		profile.Profile
 		QuizAnswers map[string]int `json:"quizAnswers"`
 	}
-	if !decode(w, r, &req) {
-		return
-	}
-	old, err := s.Store.Profile(ctx, id)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	p := req.Profile
-	p.Quiz = old.Quiz
-	if req.QuizAnswers != nil {
-		if p.Quiz, err = profile.Grade(req.QuizAnswers); err != nil {
-			writeErr(w, 400, err.Error())
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, id := r.Context(), uid(r)
+		req, ok := body[request](log, w, r)
+		if !ok {
 			return
 		}
-	}
-	if p.Status == "" {
-		p.Status = old.Status
-	}
-	if err := p.Validate(); err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
-	if err := s.Store.SaveProfile(ctx, id, &p); err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	out := map[string]any{"profile": p, "settings": p.Settings(), "effects": p.Effects()}
-	if req.QuizAnswers != nil {
-		out["correct"] = profile.Correct()
-	}
-	if p.Status != "" && old.Status == "" {
-		wl, _ := s.Store.Watchlist(ctx, id)
-		toks, _ := s.Store.WatchTokens(ctx, id)
-		if len(wl) == 0 && len(toks) == 0 {
-			var added []string
-			for _, sym := range p.StarterWatchlist(s.Accounts.DefaultWatch) {
-				if s.Store.AddWatch(ctx, id, sym) == nil {
-					added = append(added, sym)
-				}
+		old, err := st.Profile(ctx, id)
+		if err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		p := req.Profile
+		p.Quiz = old.Quiz
+		if req.QuizAnswers != nil {
+			if p.Quiz, err = profile.Grade(req.QuizAnswers); err != nil {
+				respondError(log, w, r, http.StatusBadRequest, err.Error())
+				return
 			}
-			out["starter"] = added
-			s.analyseMissing(added)
+		}
+		if p.Status == "" {
+			p.Status = old.Status
+		}
+		if err := p.Validate(); err != nil {
+			respondError(log, w, r, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := st.SaveProfile(ctx, id, &p); err != nil {
+			serverError(log, w, r, err)
+			return
+		}
+		out := map[string]any{"profile": p, "settings": p.Settings(), "effects": p.Effects()}
+		if req.QuizAnswers != nil {
+			out["correct"] = profile.Correct()
+		}
+		if p.Status != "" && old.Status == "" {
+			added, err := fillWatchlist(ctx, st, id, p.StarterWatchlist(cfg.DefaultWatch))
+			if err != nil {
+				serverError(log, w, r, err)
+				return
+			}
+			if len(added) > 0 {
+				out["starter"] = added
+				background(func(ctx context.Context) { analyseMissing(ctx, log, st, eng, added) })
+			}
+		}
+		respond(log, w, r, http.StatusOK, out)
+	})
+}
+
+// fillWatchlist adds the symbols if the person's watchlist is empty, and
+// returns the ones it added.
+func fillWatchlist(ctx context.Context, st *store.Store, uid int64, starter []string) ([]string, error) {
+	assets, err := st.Watchlist(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := st.WatchTokens(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	if len(assets) > 0 || len(tokens) > 0 {
+		return nil, nil
+	}
+	for _, sym := range starter {
+		if err := st.AddWatch(ctx, uid, sym); err != nil {
+			return nil, err
 		}
 	}
-	writeJSON(w, 200, out)
+	return starter, nil
 }
 
 // analyseMissing runs a first analysis (without the AI analyst, so it costs
 // nothing) for symbols nobody has analysed yet; the scheduled run adds the
 // AI news reading later.
-func (s *Server) analyseMissing(syms []string) {
-	if s.Engine == nil {
+func analyseMissing(ctx context.Context, log *slog.Logger, st *store.Store, eng *engine.Engine, syms []string) {
+	if eng == nil {
 		return
 	}
-	go func() {
-		for _, sym := range syms {
-			if _, err := s.Store.LatestReport(s.BaseCtx, sym); !errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			rep, err := s.Engine.Analyze(s.BaseCtx, sym, engine.Options{})
-			if err != nil {
-				s.Log.Warn("starter analysis", "symbol", sym, "err", err)
-				continue
-			}
-			if err := s.Store.SaveReport(s.BaseCtx, rep); err != nil {
-				s.Log.Warn("save starter report", "symbol", sym, "err", err)
-			}
-		}
-	}()
-}
-
-// --------------------------------------------------------------------- admin
-
-func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
-	us, err := s.Store.Users(r.Context())
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, us)
-}
-
-func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	var req struct {
-		Role     *string `json:"role"`
-		Disabled *bool   `json:"disabled"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	var err error
-	switch {
-	case req.Role != nil:
-		if *req.Role != auth.RoleAdmin && *req.Role != auth.RoleMember {
-			writeErr(w, 400, "role must be admin or member")
+	for _, sym := range syms {
+		if ctx.Err() != nil {
 			return
 		}
-		err = s.Store.SetRole(r.Context(), id, *req.Role)
-	case req.Disabled != nil:
-		err = s.Store.SetDisabled(r.Context(), id, *req.Disabled)
-	default:
-		writeErr(w, 400, "nothing to change")
-		return
-	}
-	s.adminResult(w, err)
-}
-
-func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if id == uid(r) {
-		writeErr(w, 400, "delete your own account from the About you page")
-		return
-	}
-	s.adminResult(w, s.Store.DeleteUser(r.Context(), id))
-}
-
-func (s *Server) adminResult(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, store.ErrLastAdmin):
-		writeErr(w, 409, err.Error())
-	case err != nil:
-		writeStoreErr(w, err)
-	default:
-		writeJSON(w, 200, map[string]bool{"ok": true})
+		if _, err := st.LatestReport(ctx, sym); !errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		rep, err := eng.Analyze(ctx, sym, engine.Options{})
+		if err != nil {
+			log.Warn("starter analysis", "symbol", sym, "err", err)
+			continue
+		}
+		if err := st.SaveReport(ctx, rep); err != nil {
+			log.Warn("save starter report", "symbol", sym, "err", err)
+		}
 	}
 }
 
-// adminResetLink makes a one-day reset link to pass on by hand (for servers
-// without email).
-func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if _, err := s.Store.User(r.Context(), id); err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	link, err := s.resetLink(r.Context(), id, 24*time.Hour)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]string{"link": link})
-}
+// ---------------------------------------------------------------- allowances
 
-func (s *Server) adminInvites(w http.ResponseWriter, r *http.Request) {
-	inv, err := s.Store.Invites(r.Context())
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, inv)
-}
+// What a member can use up. Admins have no limits.
+const (
+	aiReport       = "ai_report" // per day
+	researchReport = "research"  // per calendar month
+)
 
-// adminCreateInvite returns the code once; only its hash is stored.
-func (s *Server) adminCreateInvite(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Note    string `json:"note"`
-		MaxUses int    `json:"maxUses"`
-		Days    int    `json:"days"`
-		Role    string `json:"role"`
+// allowance reports how much of an allowance is used; limit is -1 for none.
+func allowance(ctx context.Context, cfg Config, st *store.Store, u *auth.User, kind string) (used, limit int, err error) {
+	if u.Admin() {
+		return 0, -1, nil
 	}
-	if !decode(w, r, &req) {
-		return
+	now := time.Now().UTC()
+	since, limit := now.Add(-24*time.Hour), cfg.MemberAIRuns
+	if kind == researchReport {
+		since, limit = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), cfg.MemberResearch
 	}
-	if req.Role == "" {
-		req.Role = auth.RoleMember
-	}
-	switch {
-	case req.MaxUses < 1 || req.MaxUses > 1000:
-		writeErr(w, 400, "uses must be between 1 and 1000")
-		return
-	case req.Days < 1 || req.Days > 90:
-		writeErr(w, 400, "the invite must last between 1 and 90 days")
-		return
-	case req.Role != auth.RoleMember && req.Role != auth.RoleAdmin:
-		writeErr(w, 400, "role must be admin or member")
-		return
-	case len(strings.TrimSpace(req.Note)) > 200:
-		writeErr(w, 400, "keep the note under 200 characters")
-		return
-	}
-	code, hash, err := auth.NewToken()
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	id, err := s.Store.CreateInvite(r.Context(), hash, req.Note, req.Role, req.MaxUses, time.Now().AddDate(0, 0, req.Days), uid(r))
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]any{"id": id, "code": code, "link": s.Accounts.AppURL + "/signup?invite=" + code})
-}
-
-func (s *Server) adminRevokeInvite(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	s.adminResult(w, s.Store.RevokeInvite(r.Context(), id))
-}
-
-// ----------------------------------------------------------------- allowances
-
-// startOfMonth is the first instant of the current calendar month (UTC).
-func startOfMonth() time.Time {
-	n := time.Now().UTC()
-	return time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, time.UTC)
-}
-
-// allowance reports how much of a member's allowance is used (admins have
-// none: limit -1).
-func (s *Server) allowance(r *http.Request, kind string) (used, limit int) {
-	if user(r).Admin() {
-		return 0, -1
-	}
-	since, limit := time.Now().Add(-24*time.Hour), s.Accounts.MemberAIRuns
-	if kind == "research" {
-		since, limit = startOfMonth(), s.Accounts.MemberResearch
-	}
-	used, _ = s.Store.ActionsSince(r.Context(), uid(r), kind, since)
-	return used, limit
+	used, err = st.ActionsSince(ctx, u.ID, kind, since)
+	return used, limit, err
 }

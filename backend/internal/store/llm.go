@@ -73,12 +73,12 @@ func (s *Store) UsageSummary(ctx context.Context) (UsageSummary, error) {
 	var u UsageSummary
 	t := now()
 	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost_usd),0) FROM llm_usage WHERE at >= $1`, day).Scan(&u.TodayUSD)
-	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost_usd),0) FROM llm_usage WHERE at >= $1`, t.Add(-7*24*time.Hour)).Scan(&u.Last7USD)
 	var batch int
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost_usd),0), COUNT(*), COUNT(*) FILTER (WHERE batch),
-		COALESCE(AVG(input+cache_write+cache_read),0), COALESCE(AVG(output),0) FROM llm_usage WHERE at >= $1`, t.Add(-30*24*time.Hour)).
-		Scan(&u.Last30USD, &u.Calls30, &batch, &u.AvgInput, &u.AvgOutput)
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost_usd) FILTER (WHERE at >= $1),0), COALESCE(SUM(cost_usd) FILTER (WHERE at >= $2),0),
+		COALESCE(SUM(cost_usd),0), COUNT(*), COUNT(*) FILTER (WHERE batch),
+		COALESCE(AVG(input+cache_write+cache_read),0), COALESCE(AVG(output),0) FROM llm_usage WHERE at >= $3`,
+		day, t.Add(-7*24*time.Hour), t.Add(-30*24*time.Hour)).
+		Scan(&u.TodayUSD, &u.Last7USD, &u.Last30USD, &u.Calls30, &batch, &u.AvgInput, &u.AvgOutput)
 	if u.Calls30 > 0 {
 		u.BatchShare30 = float64(batch) / float64(u.Calls30)
 		u.AvgPerCallUSD = u.Last30USD / float64(u.Calls30)

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, type RankModel, type ScanItem, type ScanProgress, type ScanResult, type StrategyResults } from '../api'
+import { api, ApiError, type RankModel, type ScanItem, type ScanProgress, type ScanResult, type StrategyResults } from '../api'
 import { Loading } from '../components'
-import { pct, spct, tone } from '../format'
-import { useIsAdmin } from '../auth'
-import { H_AHEAD, ModelStatus, RankingCard, TestedGrid, UNIVERSE_ADJ, UNIVERSE_LABELS, UNIVERSE_ORDER, useRankModels } from './Rankings'
+import { pct, spct, tone, verdict } from '../format'
+import { useIsAdmin } from '../session'
+import { ModelStatus, RankingCard, TestedGrid } from './Rankings'
+import { byUniverse, H_AHEAD, UNIVERSE_ADJ, UNIVERSE_LABELS } from './universes'
 import Strategies from './Strategies'
-import { verdict } from './Dashboard'
 
 const SCAN_UNIVERSES: Record<string, string> = {
   us_large_caps: 'US large caps',
@@ -20,14 +20,21 @@ const joinOr = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, 
 const joinAnd = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
 
 export default function Scanner() {
-  const models = useRankModels()
+  const [models, setModels] = useState<RankModel[] | null>(null)
+  const [err, setErr] = useState('')
+  const [showStatus, setShowStatus] = useState(false)
   const [params] = useSearchParams()
   const [pick, setPick] = useState<RankModel | null>(null)
   const [scan, setScan] = useState<ScanResult | null | undefined>(undefined)
-  const [strat, setStrat] = useState<StrategyResults | null>(null)
+  const [strat, setStrat] = useState<StrategyResults | null | undefined>(undefined)
   useEffect(() => {
-    api.latestScan().then(setScan).catch(() => setScan(null))
-    api.strategies().then(setStrat).catch(() => {})
+    const failed = (e: Error) => setErr(e.message)
+    api.rankings().then((m) => setModels(m ?? [])).catch(failed)
+    api.latestScan().then(setScan).catch((e) => {
+      setScan(null)
+      if (!(e instanceof ApiError && e.status === 404)) failed(e as Error) // 404: no scan has run yet
+    })
+    api.strategies().then(setStrat).catch((e) => { setStrat(null); failed(e as Error) })
   }, [])
 
   // The ranking to show: a deep link, else the first tested one, else stocks a month ahead.
@@ -50,8 +57,9 @@ export default function Scanner() {
         <p className="answer-more" style={{ marginTop: 8 }}>Where the models see an edge today, and where they don’t. Only a tested edge is worth acting on.</p>
       </header>
 
+      {err && <div className="callout bad">{err}</div>}
       {!models ? (
-        <Loading label="Loading rankings…" />
+        !err && <Loading label="Loading rankings…" />
       ) : (
         <section className="panel answer">
           <div className="opp-top">
@@ -74,18 +82,18 @@ export default function Scanner() {
 
       <div className="grid-2-even">
         <ScanCard scan={scan} onScan={setScan} />
-        <Strategies data={strat} />
+        <Strategies data={strat} onData={setStrat} />
       </div>
 
-      <details className="panel pad-card">
+      <details className="panel pad-card" onToggle={(e) => setShowStatus(e.currentTarget.open)}>
         <summary className="small muted" style={{ cursor: 'pointer' }}>Models and data: training, earnings history, cross-asset direction models</summary>
-        <div style={{ marginTop: 14 }}><ModelStatus /></div>
+        <div style={{ marginTop: 14 }}>{showStatus && <ModelStatus />}</div>
       </details>
     </div>
   )
 }
 
-function ShortAnswer({ models, scan, strat }: { models: RankModel[]; scan: ScanResult | null | undefined; strat: StrategyResults | null }) {
+function ShortAnswer({ models, scan, strat }: { models: RankModel[]; scan: ScanResult | null | undefined; strat: StrategyResults | null | undefined }) {
   const tested = new Map<string, string[]>()
   for (const m of models) {
     if (m.validation?.status !== 'validated') continue
@@ -101,7 +109,7 @@ function ShortAnswer({ models, scan, strat }: { models: RankModel[]; scan: ScanR
   if (fibOK) edges.push('the 0.618 Fibonacci level')
 
   const notProven: string[] = []
-  const weakUnis = [...new Set(models.map((m) => m.universe))].filter((u) => !tested.has(u)).sort((a, b) => (UNIVERSE_ORDER.indexOf(a) + 1 || 99) - (UNIVERSE_ORDER.indexOf(b) + 1 || 99)).map((u) => UNIVERSE_ADJ[u] ?? (UNIVERSE_LABELS[u] ?? u).toLowerCase())
+  const weakUnis = [...new Set(models.map((m) => m.universe))].filter((u) => !tested.has(u)).sort(byUniverse).map((u) => UNIVERSE_ADJ[u] ?? (UNIVERSE_LABELS[u] ?? u).toLowerCase())
   if (weakUnis.length) notProven.push(`the ${joinAnd(weakUnis)} rankings`)
   if (scan && buys + avoid === 0) notProven.push('the direction scan')
   if (strat?.results && !valueOK && !fibOK) notProven.push('both strategy tests')
@@ -189,17 +197,28 @@ function NewScan({ onDone }: { onDone: (s: ScanResult | null) => void }) {
   }, [])
   useEffect(() => {
     if (!prog?.running) return
+    let finished = false // two overlapping checks must not both load the result
     const id = setInterval(async () => {
-      const p = await api.scanProgress()
-      setProg(p)
-      if (!p.running) api.latestScan().then(onDone).catch(() => {})
+      try {
+        const p = await api.scanProgress()
+        if (finished) return
+        finished = !p.running
+        setProg(p)
+        setErr('')
+        if (finished) onDone(await api.latestScan())
+      } catch (e) {
+        setErr((e as Error).message) // while it runs, the next check tries again
+      }
     }, 2000)
-    return () => clearInterval(id)
+    return () => {
+      finished = true
+      clearInterval(id)
+    }
   }, [prog?.running, onDone])
+  const syms = extra.split(/[\s,]+/).filter(Boolean)
   const start = async () => {
     setErr('')
     try {
-      const syms = extra.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
       setProg(await api.startScan(chosen, syms, horizon))
     } catch (e) {
       setErr((e as Error).message)
@@ -216,16 +235,16 @@ function NewScan({ onDone }: { onDone: (s: ScanResult | null) => void }) {
           </label>
         ))}
       </div>
-      <input placeholder="Extra symbols (comma separated)" value={extra} onChange={(e) => setExtra(e.target.value)} />
+      <input aria-label="Extra symbols (comma separated)" placeholder="Extra symbols (comma separated)" value={extra} onChange={(e) => setExtra(e.target.value)} />
       <div className="row" style={{ flexWrap: 'wrap' }}>
-        <select value={horizon} onChange={(e) => setHorizon(e.target.value)}>
+        <select aria-label="Which forecast to rank by" value={horizon} onChange={(e) => setHorizon(e.target.value)}>
           <option value="1d">Rank by next-day forecast</option>
           <option value="1w">Rank by next-week forecast</option>
           <option value="1m">Rank by next-month forecast</option>
           <option value="1y">Rank by next-year forecast</option>
         </select>
-        <button className="primary" disabled={prog?.running || (chosen.length === 0 && !extra.trim())} onClick={start}>
-          {prog?.running ? 'Scanning…' : `Scan ${total + extra.split(',').filter((s) => s.trim()).length} instruments`}
+        <button className="primary" disabled={prog?.running || (chosen.length === 0 && syms.length === 0)} onClick={start}>
+          {prog?.running ? 'Scanning…' : `Scan ${total + syms.length} instruments`}
         </button>
       </div>
       {prog?.running && (

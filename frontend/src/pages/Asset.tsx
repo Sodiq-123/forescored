@@ -1,18 +1,26 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { useMe } from '../auth'
+import { useMe } from '../session'
 import { api, ApiError, track, type HorizonForecast, type Report, type Status } from '../api'
 import { CalibrationChart, EquityChart } from '../charts'
-import { AnalystCard, AssetHeader, ConeChart, DEEPER, Deeper, EarningsBand, HorizonRows, NewsList, ShortAnswer, WhyCard, useCitations, type DeeperTab } from './AssetParts'
+import { AnalystCard, AssetHeader, ConeChart, Deeper, EarningsBand, HorizonRows, NewsList, ShortAnswer, WhyCard } from './AssetParts'
+import { DEEPER, type DeeperTab } from './assetTabs'
+import { useCitations } from './citations'
 import { DriverList, Loading, Panel, ProbBar, SignalBadge, Stat, StatusBadge } from '../components'
-import { ago, pct, pp, price, spct, tone } from '../format'
+import { fmtDate, pct, pp, pressable, price, spct, tone } from '../format'
+import { useLatest } from '../hooks'
 
 const OLD_TABS: Record<string, DeeperTab> = { Why: 'reasoning', Drivers: 'drivers', Analogs: 'sim', Backtest: 'track', 'Risk plan': 'plan' }
 const EMPTY = { news: { articles: [] }, bullCase: [], bearCase: [], catalysts: [], risks: [], narrative: '' } as unknown as Report
 
+/** Each asset gets its own page state, so an analysis still running for the
+ * last one can't land on this one. */
 export default function Asset({ status }: { status: Status | null }) {
-  const { symbol = '' } = useParams()
-  const sym = symbol.toUpperCase()
+  const sym = (useParams().symbol ?? '').toUpperCase()
+  return <AssetPage key={sym} sym={sym} status={status} />
+}
+
+function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
   const [report, setReport] = useState<Report | null>(null)
   const [running, setRunning] = useState(false)
   const [err, setErr] = useState('')
@@ -34,6 +42,10 @@ export default function Asset({ status }: { status: Status | null }) {
     if (report && window.location.hash.length > 1) document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ behavior: 'smooth' })
   }, [report])
 
+  const loadHistory = useCallback(() => {
+    api.reportHistory(sym).then((h) => setHistory(h ?? [])).catch(() => {}) // only the list of earlier analyses is missing
+  }, [sym])
+  const latest = useLatest()
   const run = useCallback(
     async (llm: boolean, force: boolean) => {
       setRunning(true)
@@ -41,21 +53,19 @@ export default function Asset({ status }: { status: Status | null }) {
       try {
         const r = await api.runReport(sym, llm, force)
         setReport(r)
-        api.reportHistory(sym).then((h) => setHistory(h ?? []))
+        loadHistory()
       } catch (e) {
         setErr((e as Error).message)
       } finally {
         setRunning(false)
       }
     },
-    [sym],
+    [sym, loadHistory],
   )
 
   useEffect(() => track('visit', sym), [sym])
 
   useEffect(() => {
-    setReport(null)
-    setErr('')
     api
       .latestReport(sym)
       .then(setReport)
@@ -63,8 +73,12 @@ export default function Asset({ status }: { status: Status | null }) {
         if (e instanceof ApiError && e.status === 404) run(true, false)
         else setErr((e as Error).message)
       })
-    api.reportHistory(sym).then((h) => setHistory(h ?? [])).catch(() => {})
-  }, [sym, run])
+    loadHistory()
+  }, [sym, run, loadHistory])
+  const pick = (id: number) => {
+    setErr('')
+    latest(api.reportById(id), setReport, (e) => setErr(e.message))
+  }
 
   const h = useMemo(() => report?.horizons.find((x) => x.key === sel), [report, sel])
   const plainFor = useMemo(() => report?.plain?.find((x) => x.key === sel), [report, sel])
@@ -85,7 +99,7 @@ export default function Asset({ status }: { status: Status | null }) {
 
   return (
     <>
-      <AssetHeader report={report} running={running} onRun={run} history={history} onPick={(id) => api.reportById(id).then(setReport)} hasLLM={!!status?.llm} />
+      <AssetHeader report={report} running={running} onRun={run} history={history} onPick={pick} hasLLM={!!status?.llm} />
       {err && <div className="callout bad">{err}</div>}
       {report.warnings && report.warnings.length > 0 && (
         <div className="callout warn">
@@ -97,7 +111,7 @@ export default function Asset({ status }: { status: Status | null }) {
       <ShortAnswer report={report} h={h} a={plainFor} sel={sel} setSel={setSel} />
       <section className="panel chart-card">
         <div style={{ minWidth: 0 }}>
-          <h2>Price{h?.available ? `, and where it could be by ${new Date(h.targetDate + 'T12:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}</h2>
+          <h2>Price{h?.available ? `, and where it could be by ${fmtDate(h.targetDate)}` : ''}</h2>
           <p className="small muted" style={{ margin: '4px 0 14px' }}>{h?.available ? 'The shaded cone is where 8 in 10 similar past cases ended up. The dashed line is the middle one.' : 'No forecast for this horizon.'}</p>
           <ConeChart report={report} h={h} />
         </div>
@@ -123,7 +137,7 @@ export function HorizonCard({ h, selected, onClick, currency }: { h: HorizonFore
     )
   }
   return (
-    <div className={`hcard ${selected ? 'selected' : ''}`} onClick={onClick}>
+    <div className={`hcard ${selected ? 'selected' : ''}`} aria-pressed={selected} {...pressable(onClick)}>
       <div className="row between">
         <h3>{h.label}{h.earningsInside && <span className="badge hold" style={{ marginLeft: 8 }} title={h.earningsNote}>earnings</span>}</h3>
         <SignalBadge signal={h.signal} />
@@ -196,7 +210,7 @@ export function WhyTab({ h }: { h: HorizonForecast; report?: Report }) {
           <dt>Historical-analog model</dt><dd>{pct(h.pAnalogs)}</dd>
           {h.pCross != null && <><dt>Cross-asset model</dt><dd>{pct(h.pCross)}</dd></>}
           <dt>Equal-weight blend</dt><dd>{pct(h.pRaw)}</dd>
-          <dt>After calibration</dt><dd>{pct(h.pModel)}</dd>
+          <dt title={h.calibrationNote}>{h.calibrationNote ? 'Not calibrated: too little evidence' : 'After calibration'}</dt><dd>{pct(h.pModel)}</dd>
           <dt>News overlay</dt><dd className={tone(h.newsShift)}>{pp(h.newsShift)}</dd>
           <dt><strong>Final</strong></dt><dd><strong>{pct(h.pUp)}</strong></dd>
         </dl>
@@ -342,17 +356,32 @@ export function BacktestTab({ h }: { h: HorizonForecast; report?: Report }) {
   )
 }
 
+// levelHint describes a stop or target: how far it is from the price and which
+// forecast percentile it sits at. A level of 0 means the forecast range has no
+// sensible one, so there is nothing to describe.
+function levelHint(level: number, h: HorizonForecast, report: Report) {
+  if (level <= 0) return undefined
+  const at = Object.entries(h.priceTargets).find(([, t]) => Math.abs(t / level - 1) < 1e-6)
+  const change = spct(level / report.price - 1)
+  return at ? `${change} (${Number(at[0].slice(1))}th percentile outcome)` : change
+}
+
 export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
+  const { stopLoss, takeProfit, rewardRisk, onePctSize } = h.risk
+  const plan = new URLSearchParams({ symbol: report.symbol })
+  if (stopLoss > 0) plan.set('stop', stopLoss.toPrecision(6))
+  if (takeProfit > 0) plan.set('target', takeProfit.toPrecision(6))
+  plan.set('signal', `${h.label}: ${h.signal}`)
   return (
     <div className="stack">
       <div className="grid grid-4">
         <Stat label="Entry (last price)" value={price(report.price)} hint={report.currency} />
-        <Stat label="Stop loss" value={price(h.risk.stopLoss)} tone="down" hint={`${spct(h.risk.stopLoss / report.price - 1)} (10th percentile outcome)`} />
-        <Stat label="Take profit" value={price(h.risk.takeProfit)} tone="up" hint={`${spct(h.risk.takeProfit / report.price - 1)} (75th percentile outcome)`} />
-        <Stat label="Reward : risk" value={h.risk.rewardRisk.toFixed(2)} />
+        <Stat label="Stop loss" value={stopLoss > 0 ? price(stopLoss) : '—'} tone={stopLoss > 0 ? 'down' : ''} hint={levelHint(stopLoss, h, report)} />
+        <Stat label="Take profit" value={takeProfit > 0 ? price(takeProfit) : '—'} tone={takeProfit > 0 ? 'up' : ''} hint={levelHint(takeProfit, h, report)} />
+        <Stat label="Reward : risk" value={rewardRisk > 0 ? rewardRisk.toFixed(2) : '—'} />
       </div>
       <div className="grid grid-3">
-        <Stat label="Size that risks 1% of your account" value={pct(Math.min(h.risk.onePctSize, 0.2))} hint={h.risk.onePctSize > 0.2 ? `${pct(h.risk.onePctSize)} by the stop alone, capped at a 20% max position` : 'if the stop is hit you lose 1% of the account'} />
+        <Stat label="Size that risks 1% of your account" value={onePctSize > 0 ? pct(Math.min(onePctSize, 0.2)) : '—'} hint={onePctSize <= 0 ? undefined : onePctSize > 0.2 ? `${pct(onePctSize)} by the stop alone, capped at a 20% max position` : 'if the stop is hit you lose 1% of the account'} />
         <Stat label="Suggested position size" value={pct(h.risk.suggestedSize)} hint="of trading capital (quarter-Kelly, capped at 20%)" />
         <Stat label="Full Kelly (reference only)" value={pct(h.risk.kellyFraction)} hint="never trade full Kelly: estimates are noisy" />
       </div>
@@ -366,7 +395,7 @@ export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
         </div>
       )}
       {h.vol && <p className="small muted">{h.vol.note}</p>}
-      <div className="row"><Link className="btn" to={`/journal?symbol=${encodeURIComponent(report.symbol)}&stop=${h.risk.stopLoss.toPrecision(6)}&target=${h.risk.takeProfit.toPrecision(6)}&signal=${encodeURIComponent(`${h.label}: ${h.signal}`)}`}>Record a paper trade with this plan →</Link></div>
+      <div className="row"><Link className="btn" to={`/journal?${plan}`}>Record a paper trade with this plan →</Link></div>
       <table>
         <thead><tr><th>Outcome percentile</th>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <th key={k} className="r">{k.replace('p', '')}th</th>)}</tr></thead>
         <tbody>
@@ -375,51 +404,6 @@ export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
         </tbody>
       </table>
     </div>
-  )
-}
-
-export function NewsPanel({ report, sel }: { report: Report; sel: string }) {
-  const [scope, setScope] = useState<'all' | 'asset' | 'market'>('all')
-  const arts = (report.news.articles ?? []).filter((a) => scope === 'all' || a.scope === scope)
-  const sorted = [...arts].sort((a, b) => Math.abs(b.direction) * b.relevance - Math.abs(a.direction) * a.relevance)
-  const agg = report.news.aggregates[sel]
-  return (
-    <Panel
-      title="News & why it matters"
-      sub={`${report.news.articles?.length ?? 0} headlines · scored by ${report.news.scoredBy === 'llm' ? report.llmModel : report.news.scoredBy === 'lexicon' ? 'finance lexicon' : 'n/a'}${agg ? ` · net ${sel} effect ${pp(agg.probShift)}` : ''}`}
-      actions={
-        <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
-          <option value="all">All</option>
-          <option value="asset">This asset</option>
-          <option value="market">Market & macro</option>
-        </select>
-      }
-    >
-      {report.news.error && <div className="callout warn small" style={{ marginBottom: 10 }}>{report.news.error}</div>}
-      <div style={{ maxHeight: 640, overflowY: 'auto' }}>
-        {sorted.length === 0 && <div className="empty">No recent headlines found.</div>}
-        {sorted.map((a) => (
-          <div key={a.id} className="article">
-            <div className={`dir ${a.direction > 0.1 ? 'up' : a.direction < -0.1 ? 'down' : 'muted'}`} style={{ background: a.direction > 0.1 ? 'var(--up-bg)' : a.direction < -0.1 ? 'var(--down-bg)' : 'var(--none-bg)' }} title="Expected price impact (-1 to +1)">
-              {a.direction >= 0 ? '+' : ''}{a.direction.toFixed(2)}
-            </div>
-            <div>
-              <a className="title" href={a.url} target="_blank" rel="noreferrer">{a.title}</a>
-              <div className="meta">
-                {a.source || 'unknown source'} · {ago(a.published)} · {a.scope === 'asset' ? 'asset-specific' : 'market-wide'} · relevance {pct(a.relevance, 0)} · {a.impact} impact{a.horizon ? ` · ${a.horizon}` : ''}
-              </div>
-              {a.reasoning ? (
-                <div className="reason">{a.reasoning}</div>
-              ) : a.scoredBy === 'llm' ? (
-                <div className="reason faint">Judged not relevant enough to this asset to explain.</div>
-              ) : a.lexHits && a.lexHits.length > 0 ? (
-                <div className="reason">Lexicon cues: {a.lexHits.join(', ')}</div>
-              ) : null}
-            </div>
-          </div>
-        ))}
-      </div>
-    </Panel>
   )
 }
 

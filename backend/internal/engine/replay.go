@@ -125,6 +125,7 @@ func (e *Engine) ReplayMany(ctx context.Context, symbol string, dates []string) 
 		callRet                                float64
 	}{}
 	var order []string
+	seen := map[string]bool{} // a weekend and the Friday before it are one replay
 	for _, d := range dates {
 		if ctx.Err() != nil {
 			break
@@ -134,6 +135,10 @@ func (e *Engine) ReplayMany(ctx context.Context, symbol string, dates []string) 
 			out.Failed = append(out.Failed, d)
 			continue
 		}
+		if seen[rep.AsOf] {
+			continue
+		}
+		seen[rep.AsOf] = true
 		for _, h := range rep.Horizons {
 			o, ok := rep.Replay.Outcomes[h.Key]
 			if !ok {

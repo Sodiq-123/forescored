@@ -23,13 +23,56 @@ const (
 	shuffles  = 2000
 )
 
-// Sample is one trade as the model sees it.
+// Sample is one trade as the model sees it. Practice rounds are picked so that
+// rising and falling months come up equally often, so each counts by how
+// common its kind of month really is. Otherwise practice would pull every win
+// rate towards a coin toss, and look like a setup that wins more or less.
 type Sample struct {
 	At       time.Time
 	Practice bool
-	Win      bool // made money after fees
+	Weight   float64 // 0 means 1, as for every paper trade
+	Win      bool    // made money after fees
 	Answers  map[string]bool
 }
+
+// result is how a trade turned out and how much it counts.
+type result struct {
+	win    bool
+	weight float64
+}
+
+func results(ss []Sample) []result {
+	out := make([]result, len(ss))
+	for i, s := range ss {
+		out[i] = result{s.Win, s.Weight}
+		if s.Weight <= 0 {
+			out[i].weight = 1
+		}
+	}
+	return out
+}
+
+// side is the trades that gave one answer to a question.
+type side struct {
+	n, wins       int
+	sum, won, sq2 float64 // total weight, weight of the winners, sum of squared weights
+}
+
+func (d *side) add(r result) {
+	d.n++
+	d.sum += r.weight
+	d.sq2 += r.weight * r.weight
+	if r.win {
+		d.wins++
+		d.won += r.weight
+	}
+}
+
+// rate is the weighted share that made money.
+func (d side) rate() float64 { return d.won / d.sum }
+
+// size is how many equally weighted trades would be as informative.
+func (d side) size() float64 { return d.sum * d.sum / d.sq2 }
 
 // Finding is the question that splits a person's trades most.
 type Finding struct {
@@ -73,39 +116,41 @@ type Read struct {
 }
 
 type split struct {
-	key                string
-	in, inW, out, outW int
-	gap                float64 // share winning with the setup − without
-	ok                 bool
+	key     string
+	in, out side
+	gap     float64 // share winning with the setup − without
+	ok      bool
+}
+
+// ask splits trades by their answer to one question.
+func ask(key string, ss []Sample, rs []result) split {
+	sp := split{key: key}
+	for i, s := range ss {
+		v, known := s.Answers[key]
+		switch {
+		case !known:
+		case v:
+			sp.in.add(rs[i])
+		default:
+			sp.out.add(rs[i])
+		}
+	}
+	if sp.in.n > 0 && sp.out.n > 0 {
+		sp.gap = sp.in.rate() - sp.out.rate()
+	}
+	return sp
 }
 
 // best finds the question with the biggest gap between trades with and
-// without the setup (ties: the earlier question in Conds).
-func best(ss []Sample, wins []bool) split {
+// without the setup (ties: the earlier question in Conds). It isn't ok when
+// no question separates them at all.
+func best(ss []Sample, rs []result) split {
 	var top split
 	for _, c := range Conds {
-		sp := split{key: c.Key}
-		for i, s := range ss {
-			v, known := s.Answers[c.Key]
-			if !known {
-				continue
-			}
-			if v {
-				sp.in++
-				if wins[i] {
-					sp.inW++
-				}
-			} else {
-				sp.out++
-				if wins[i] {
-					sp.outW++
-				}
-			}
-		}
-		if sp.in < MinSide || sp.out < MinSide {
+		sp := ask(c.Key, ss, rs)
+		if sp.in.n < MinSide || sp.out.n < MinSide || sp.gap == 0 {
 			continue
 		}
-		sp.gap = float64(sp.inW)/float64(sp.in) - float64(sp.outW)/float64(sp.out)
 		sp.ok = true
 		if !top.ok || math.Abs(sp.gap) > math.Abs(top.gap)+1e-12 {
 			top = sp
@@ -118,51 +163,46 @@ func best(ss []Sample, wins []bool) split {
 // best gap is at least as big as the real one.
 func luck(ss []Sample, gap float64) float64 {
 	rng := rand.New(rand.NewSource(1))
-	wins := make([]bool, len(ss))
-	for i, s := range ss {
-		wins[i] = s.Win
-	}
+	rs := results(ss) // a result keeps its weight: the two are related
 	hits := 0
 	for r := 0; r < shuffles; r++ {
-		rng.Shuffle(len(wins), func(i, j int) { wins[i], wins[j] = wins[j], wins[i] })
-		if b := best(ss, wins); b.ok && math.Abs(b.gap) >= math.Abs(gap)-1e-12 {
+		rng.Shuffle(len(rs), func(i, j int) { rs[i], rs[j] = rs[j], rs[i] })
+		if b := best(ss, rs); b.ok && math.Abs(b.gap) >= math.Abs(gap)-1e-12 {
 			hits++
 		}
 	}
 	return float64(hits+1) / float64(shuffles+1)
 }
 
-// wilson is the 90% range for a share of k out of n.
-func wilson(k, n int) (float64, float64) {
-	if n == 0 {
-		return 0, 1
-	}
-	z, p, fn := 1.645, float64(k)/float64(n), float64(n)
+// wilson is the 90% range for a share p seen in n trades.
+func wilson(p, fn float64) (float64, float64) {
+	z := 1.645
 	d := 1 + z*z/fn
 	c := (p + z*z/(2*fn)) / d
 	h := z * math.Sqrt(p*(1-p)/fn+z*z/(4*fn*fn)) / d
 	return math.Max(0, c-h), math.Min(1, c+h)
 }
 
-func winsOf(ss []Sample) []bool {
-	w := make([]bool, len(ss))
-	for i, s := range ss {
-		w[i] = s.Win
-	}
-	return w
-}
-
 func finding(sp split, ss []Sample) *Finding {
 	c := condByKey(sp.key)
-	f := &Finding{Key: sp.key, Worse: sp.gap < 0, In: sp.in, InWins: sp.inW, Out: sp.out, OutWins: sp.outW,
-		Rate: float64(sp.inW) / float64(sp.in), Other: float64(sp.outW) / float64(sp.out)}
-	f.Lo, f.Hi = wilson(sp.inW, sp.in)
-	verb := "tend to make money"
-	if f.Worse {
+	f := &Finding{Key: sp.key, Worse: sp.gap < 0, In: sp.in.n, InWins: sp.in.wins, Out: sp.out.n, OutWins: sp.out.wins,
+		Rate: sp.in.rate(), Other: sp.out.rate()}
+	f.Lo, f.Hi = wilson(f.Rate, sp.in.size())
+	// The gap is against the person's other trades, so "tend to" needs the
+	// share itself to be on that side of a half too.
+	var verb string
+	switch {
+	case f.Worse && f.Rate < 0.5:
 		verb = "tend to lose"
+	case f.Worse:
+		verb = "make money less often than your others"
+	case f.Rate > 0.5:
+		verb = "tend to make money"
+	default:
+		verb = "make money more often than your others"
 	}
 	f.Title = fmt.Sprintf("%s %s.", c.Subject, verb)
-	f.Detail = fmt.Sprintf("%s: %d of %d made money. Otherwise, %d of %d did.", capFirst(c.Short), sp.inW, sp.in, sp.outW, sp.out)
+	f.Detail = fmt.Sprintf("%s: %d of %d made money. Otherwise, %d of %d did.", capFirst(c.Short), f.InWins, f.In, f.OutWins, f.Out)
 	f.Luck = luck(ss, sp.gap)
 	return f
 }
@@ -192,8 +232,13 @@ func Model(ss []Sample) Read {
 	ss = append([]Sample(nil), ss...)
 	sort.SliceStable(ss, func(i, j int) bool { return ss[i].At.Before(ss[j].At) })
 	r.Stage = "early"
-	sp := best(ss, winsOf(ss))
+	cut := len(ss) * 2 / 3
+	sp := best(ss, results(ss))
 	if !sp.ok {
+		if len(ss) >= FullTrades {
+			r.Stage = "full"
+			r.Test = &FullTest{Earlier: cut, Later: len(ss) - cut, Text: "Not passed: none of the questions split your winning trades from your losing ones."}
+		}
 		return r
 	}
 	r.Finding = finding(sp, ss)
@@ -202,33 +247,13 @@ func Model(ss []Sample) Read {
 		return r
 	}
 	r.Stage = "full"
-	cut := len(ss) * 2 / 3
 	early, later := ss[:cut], ss[cut:]
 	t := &FullTest{Earlier: len(early), Later: len(later)}
 	r.Test = t
-	pick := best(early, winsOf(early))
+	pick := best(early, results(early))
 	if pick.ok {
-		var in, inW, out, outW int
-		for _, s := range later {
-			v, known := s.Answers[pick.key]
-			switch {
-			case !known:
-			case v:
-				in++
-				if s.Win {
-					inW++
-				}
-			default:
-				out++
-				if s.Win {
-					outW++
-				}
-			}
-		}
-		if in > 0 && out > 0 {
-			g := float64(inW)/float64(in) - float64(outW)/float64(out)
-			t.HeldUp = g != 0 && (g < 0) == (pick.gap < 0)
-		}
+		after := ask(pick.key, later, results(later))
+		t.HeldUp = after.gap != 0 && (after.gap < 0) == (pick.gap < 0)
 	}
 	t.Passed = t.HeldUp && pick.key == sp.key && r.Finding.Luck < PassLuck
 	switch {

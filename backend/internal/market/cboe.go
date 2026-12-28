@@ -58,13 +58,9 @@ func (c *CBOE) Fetch(ctx context.Context, symbol string) (*Series, error) {
 	if len(bars) == 0 {
 		return nil, ErrNotFound
 	}
-	offset := -4 * 3600
-	if loc, err := time.LoadLocation("America/Chicago"); err == nil {
-		_, offset = time.Now().In(loc).Zone()
-	}
 	return &Series{
 		Meta: Meta{Symbol: strings.ToUpper(symbol), Name: "CBOE " + file, Currency: "USD", Exchange: "CBOE", Class: ClassIndex,
-			Timezone: "America/Chicago", GMTOffset: offset, Price: bars[len(bars)-1].Close, PriceTime: time.Now(), Provider: "cboe"},
+			Timezone: "America/Chicago", GMTOffset: zoneOffset("America/Chicago", -6*3600), Price: bars[len(bars)-1].Close, PriceTime: time.Now(), Provider: "cboe"},
 		Bars: bars, FetchedAt: time.Now(),
 	}, nil
 }

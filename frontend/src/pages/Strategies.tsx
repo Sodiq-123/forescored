@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { useIsAdmin } from '../auth'
+import { useIsAdmin } from '../session'
 import { api, type StrategyResults } from '../api'
 import { EquityChart } from '../charts'
-import { Stat } from '../components'
+import { Loading, Stat } from '../components'
 import { ago, pct, spct, tone } from '../format'
 
 // [mark, class, label] for each test outcome.
@@ -15,12 +15,10 @@ const STATUS: Record<string, [string, string, string]> = {
   not_special: ['○', 'faint', 'Not special'],
   worse: ['▼', 'down', '0.618 is worse'],
 }
-export const strategyStatus = (s?: string) => STATUS[s ?? ''] ?? STATUS.no_edge
+const strategyStatus = (s?: string) => STATUS[s ?? ''] ?? STATUS.no_edge
 
 /** Two popular approaches, tested across the S&P 500: a summary line each, the evidence on demand. */
-export default function Strategies({ data }: { data?: StrategyResults | null }) {
-  const [own, setOwn] = useState<StrategyResults | null>(null)
-  const d = data ?? own
+export default function Strategies({ data: d, onData }: { data: StrategyResults | null | undefined; onData: (d: StrategyResults) => void }) {
   const ref = useRef<HTMLElement>(null)
   const isAdmin = useIsAdmin()
   const { hash } = useLocation()
@@ -28,10 +26,7 @@ export default function Strategies({ data }: { data?: StrategyResults | null }) 
   useEffect(() => {
     if (d && hash === '#strategies') ref.current?.scrollIntoView({ block: 'start' })
   }, [d, hash])
-  const load = useCallback(() => api.strategies().then(setOwn).catch(() => {}), [])
-  useEffect(() => {
-    if (data === undefined) load()
-  }, [load, data])
+  const load = useCallback(() => api.strategies().then(onData).catch(() => {}), [onData]) // while running, the next check tries again
   const running = d?.progress.running
   useEffect(() => {
     if (!running) return
@@ -58,7 +53,8 @@ export default function Strategies({ data }: { data?: StrategyResults | null }) 
         )}
       </div>
       {d?.progress.lastError && <div className="panel-body"><div className="callout bad">Last run failed: {d.progress.lastError}</div></div>}
-      {!r && !running && <div className="empty">Not run yet. The first run downloads about 500 companies’ SEC filings.</div>}
+      {d === undefined && <Loading label="Loading strategy tests…" />}
+      {d && !r && !running && <div className="empty">Not run yet. The first run downloads about 500 companies’ SEC filings.</div>}
 
       {v && (
         <div className="st-row">

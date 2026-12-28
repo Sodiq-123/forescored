@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +34,9 @@ func TestBootstrapClaimsExistingData(t *testing.T) {
 	}
 	if err := st.SetSetting(ctx, "journal", map[string]float64{"account": 5000}); err != nil {
 		t.Fatal(err)
+	}
+	if all, _ := st.AllWatched(ctx); len(all) != 1 {
+		t.Errorf("a watchlist from before accounts isn't analysed: %v", all)
 	}
 	admin, err := st.CreateAccount(ctx, Signup{Email: " Owner@Example.com ", Name: "Owner", PasswordHash: "x", Bootstrap: true})
 	if err != nil {
@@ -107,12 +112,18 @@ func TestSessionsAndPasswords(t *testing.T) {
 	_, h1, _ := auth.NewToken()
 	_, h2, _ := auth.NewToken()
 	for _, h := range [][]byte{h1, h2} {
-		if err := st.CreateSession(ctx, h, u, "test", "127.0.0.1"); err != nil {
+		if err := st.CreateSession(ctx, h, u, "x", "test", "127.0.0.1"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, err := st.SessionUser(ctx, h1); err != nil || got.ID != u {
-		t.Fatalf("session: %+v %v", got, err)
+	if got, extended, err := st.SessionUser(ctx, h1); err != nil || got.ID != u || extended {
+		t.Fatalf("session: %+v %v %v", got, extended, err)
+	}
+	if _, err := st.db.Exec(`UPDATE sessions SET last_seen_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, extended, err := st.SessionUser(ctx, h1); err != nil || !extended {
+		t.Errorf("session in use not extended: %v %v", extended, err)
 	}
 	ss, _ := st.Sessions(ctx, u, h1)
 	if len(ss) != 2 || !(ss[0].Current || ss[1].Current) {
@@ -122,10 +133,10 @@ func TestSessionsAndPasswords(t *testing.T) {
 	if err := st.SetPassword(ctx, u, "y", h1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SessionUser(ctx, h2); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.SessionUser(ctx, h2); !errors.Is(err, ErrNotFound) {
 		t.Errorf("other session survived a password change: %v", err)
 	}
-	if _, err := st.SessionUser(ctx, h1); err != nil {
+	if _, _, err := st.SessionUser(ctx, h1); err != nil {
 		t.Errorf("current session ended: %v", err)
 	}
 	// Reset links work once.
@@ -142,18 +153,64 @@ func TestSessionsAndPasswords(t *testing.T) {
 	if h, _ := st.PasswordHash(ctx, u); h != "z" {
 		t.Errorf("password after reset: %q", h)
 	}
-	if _, err := st.SessionUser(ctx, h1); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.SessionUser(ctx, h1); !errors.Is(err, ErrNotFound) {
 		t.Error("a reset must sign out every session")
 	}
 	// Disabled accounts can't use their sessions.
 	_, h3, _ := auth.NewToken()
-	_ = st.CreateSession(ctx, h3, u, "", "")
+	if err := st.CreateSession(ctx, h3, u, "x", "", ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("signed in with a password that was just replaced: %v", err)
+	}
+	if err := st.CreateSession(ctx, h3, u, "z", "", ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SetDisabled(ctx, u, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SessionUser(ctx, h3); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.SessionUser(ctx, h3); !errors.Is(err, ErrNotFound) {
 		t.Error("disabled user still signed in")
 	}
+}
+
+func TestDisabledAccountsAreNotAnalysed(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	const shared, private = "So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	on, off := testUser(t, st, "on@example.com"), testUser(t, st, "off@example.com")
+	for uid, syms := range map[int64][]string{on: {"AAPL"}, off: {"AAPL", "NVDA"}} {
+		for _, sym := range syms {
+			if err := st.AddWatch(ctx, uid, sym); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for uid, addrs := range map[int64][]string{on: {shared}, off: {shared, private}} {
+		for _, a := range addrs {
+			if err := st.AddWatchToken(ctx, uid, a, "solana"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(when string, want int) {
+		t.Helper()
+		syms, err := st.AllWatched(ctx)
+		if err != nil || len(syms) != want {
+			t.Errorf("%s: assets %v %v, want %d", when, syms, err, want)
+		}
+		toks, err := st.AllWatchTokens(ctx)
+		if err != nil || len(toks) != want {
+			t.Errorf("%s: tokens %v %v, want %d", when, toks, err, want)
+		}
+	}
+	check("both active", 2)
+	if err := st.SetDisabled(ctx, off, true); err != nil {
+		t.Fatal(err)
+	}
+	check("one switched off", 1)
+	if err := st.SetDisabled(ctx, off, false); err != nil {
+		t.Fatal(err)
+	}
+	check("switched back on", 2)
 }
 
 func TestDataIsPrivate(t *testing.T) {
@@ -235,5 +292,164 @@ func TestProfileAndUsage(t *testing.T) {
 	_ = st.CountAction(ctx, u, "research")
 	if n, _ := st.ActionsSince(ctx, u, "research", time.Now().Add(-time.Hour)); n != 2 {
 		t.Errorf("usage: %d", n)
+	}
+}
+
+// succeeded returns how many errors are nil, failing on any that isn't want.
+func succeeded(t *testing.T, errs []error, want error) int {
+	t.Helper()
+	n := 0
+	for _, err := range errs {
+		if err == nil {
+			n++
+		} else if !errors.Is(err, want) {
+			t.Errorf("got %v, want %v", err, want)
+		}
+	}
+	return n
+}
+
+func TestSingleUseUnderConcurrency(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	errs := together(10, func(i int) error {
+		_, err := st.CreateAccount(ctx, Signup{Email: fmt.Sprintf("admin%d@example.com", i), PasswordHash: "x", Bootstrap: true})
+		return err
+	})
+	if n := succeeded(t, errs, ErrBootstrapUsed); n != 1 {
+		t.Fatalf("%d first accounts", n)
+	}
+	admin, err := st.OwnerID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, invite, _ := auth.NewToken()
+	if _, err := st.CreateInvite(ctx, invite, "", auth.RoleMember, 3, time.Now().Add(time.Hour), admin); err != nil {
+		t.Fatal(err)
+	}
+	errs = together(10, func(i int) error {
+		_, err := st.CreateAccount(ctx, Signup{Email: fmt.Sprintf("m%d@example.com", i), PasswordHash: "x", InviteHash: invite})
+		return err
+	})
+	if n := succeeded(t, errs, ErrInviteInvalid); n != 3 {
+		t.Errorf("an invite for 3 made %d accounts", n)
+	}
+	_, reset, _ := auth.NewToken()
+	if err := st.CreateReset(ctx, reset, admin, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	won := make([]bool, 10)
+	errs = together(10, func(i int) error {
+		_, err := st.UseReset(ctx, reset, fmt.Sprint("pw", i))
+		won[i] = err == nil
+		return err
+	})
+	if n := succeeded(t, errs, ErrResetInvalid); n != 1 {
+		t.Fatalf("a reset link worked %d times", n)
+	}
+	h, _ := st.PasswordHash(ctx, admin)
+	for i, w := range won {
+		if w && h != fmt.Sprint("pw", i) {
+			t.Errorf("reset %d succeeded but the password is %q", i, h)
+		}
+	}
+}
+
+func TestLastAdminUnderConcurrency(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	var ids []int64
+	for i := range 6 {
+		id := testUser(t, st, fmt.Sprintf("a%d@example.com", i))
+		if err := st.SetRole(ctx, id, auth.RoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	errs := together(6, func(i int) error {
+		switch i % 3 {
+		case 0:
+			return st.SetRole(ctx, ids[i], auth.RoleMember)
+		case 1:
+			return st.SetDisabled(ctx, ids[i], true)
+		}
+		return st.DeleteUser(ctx, ids[i])
+	})
+	if n := succeeded(t, errs, ErrLastAdmin); n != 5 {
+		t.Errorf("%d of 6 admins removed, want 5", n)
+	}
+	if _, err := st.OwnerID(ctx); err != nil {
+		t.Errorf("no admin left: %v", err)
+	}
+}
+
+func TestFailedResetKeepsTheLink(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	u := testUser(t, st, "a@example.com")
+	_, reset, _ := auth.NewToken()
+	if err := st.CreateReset(ctx, reset, u, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UseReset(ctx, reset, "\x00"); err == nil { // Postgres refuses NUL in text
+		t.Fatal("expected the password update to fail")
+	}
+	if _, err := st.UseReset(ctx, reset, "new"); err != nil {
+		t.Errorf("the link was used up by a reset that changed nothing: %v", err)
+	}
+}
+
+func TestEmailChangeCancelsResetLinks(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	u := testUser(t, st, "old@example.com")
+	_, reset, _ := auth.NewToken()
+	if err := st.CreateReset(ctx, reset, u, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateAccount(ctx, u, "New name", "old@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.db.QueryRow(`SELECT count(*) FROM password_resets`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("a name change should keep the link: %d %v", n, err)
+	}
+	if err := st.UpdateAccount(ctx, u, "New name", "new@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UseReset(ctx, reset, "z"); !errors.Is(err, ErrResetInvalid) {
+		t.Errorf("a link sent to the old address still works: %v", err)
+	}
+}
+
+func TestSessionAcceptsAnyUserAgent(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	u := testUser(t, st, "a@example.com")
+	for name, ua := range map[string]string{
+		"cut inside a character": strings.Repeat("x", 299) + "é",
+		"not UTF-8":              "Browser \xe9",
+	} {
+		_, h, _ := auth.NewToken()
+		if err := st.CreateSession(ctx, h, u, "x", ua, "127.0.0.1"); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestDeleteUserRemovesJournalSettings(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	u := testUser(t, st, "a@example.com")
+	key := JournalSettingsKey(u)
+	if err := st.SetSetting(ctx, key, map[string]float64{"account": 5000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]float64
+	if ok, err := st.Setting(ctx, key, &v); ok || err != nil {
+		t.Errorf("journal settings outlived their account: %v %v", v, err)
 	}
 }

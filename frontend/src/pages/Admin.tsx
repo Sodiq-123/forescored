@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { auth, type Invite, type UserRow } from '../api'
-import { useMe } from '../auth'
+import { useMe } from '../session'
+import { copyText } from '../clipboard'
 import { Loading, Panel } from '../components'
 import { ago } from '../format'
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false)
   return (
-    <button className="small" onClick={() => navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) })}>
+    <button className="small" onClick={() => copyText(text).then((ok) => { if (!ok) return; setDone(true); setTimeout(() => setDone(false), 1500) })}>
       {done ? 'Copied' : 'Copy'}
     </button>
   )
@@ -34,6 +35,7 @@ function Invites({ onError }: { onError: (e: string) => void }) {
   const [uses, setUses] = useState(20)
   const [days, setDays] = useState(14)
   const [role, setRole] = useState('member')
+  const [now] = useState(() => Date.now())
   const [made, setMade] = useState<{ link: string; code: string } | null>(null)
   const load = useCallback(() => auth.invites().then(setList).catch((e) => onError((e as Error).message)), [onError])
   useEffect(() => {
@@ -42,6 +44,7 @@ function Invites({ onError }: { onError: (e: string) => void }) {
 
   const create = async (e: FormEvent) => {
     e.preventDefault()
+    onError('')
     try {
       setMade(await auth.createInvite({ note, maxUses: uses, days, role }))
       setNote('')
@@ -74,7 +77,7 @@ function Invites({ onError }: { onError: (e: string) => void }) {
               <thead><tr><th>For</th><th>Role</th><th className="r">Used</th><th>Expires</th><th>Made by</th><th /></tr></thead>
               <tbody>
                 {list.map((i) => {
-                  const dead = i.revoked || i.uses >= i.maxUses || new Date(i.expiresAt) < new Date()
+                  const dead = i.revoked || i.uses >= i.maxUses || Date.parse(i.expiresAt) < now
                   return (
                     <tr key={i.id} className={dead ? 'faint' : ''}>
                       <td>{i.note || <span className="faint">no note</span>}</td>
@@ -82,7 +85,7 @@ function Invites({ onError }: { onError: (e: string) => void }) {
                       <td className="num r">{i.uses} / {i.maxUses}</td>
                       <td className="small">{i.revoked ? 'revoked' : new Date(i.expiresAt).toLocaleDateString()}</td>
                       <td className="small muted">{i.createdBy}</td>
-                      <td className="r">{!dead && <button className="small danger ghost" onClick={() => auth.revokeInvite(i.id).then(load)}>Revoke</button>}</td>
+                      <td className="r">{!dead && <button className="small danger ghost" onClick={() => auth.revokeInvite(i.id).then(load).catch((e) => onError((e as Error).message))}>Revoke</button>}</td>
                     </tr>
                   )
                 })}
@@ -103,7 +106,7 @@ function Users({ onError }: { onError: (e: string) => void }) {
   useEffect(() => {
     load()
   }, [load])
-  const act = (p: Promise<unknown>) => p.then(load).catch((e) => onError((e as Error).message))
+  const act = (p: Promise<unknown>) => p.then(() => onError('')).then(load).catch((e) => onError((e as Error).message))
 
   return (
     <Panel title="People" sub={list ? `${list.length} account${list.length === 1 ? '' : 's'}` : ''} pad={false}>

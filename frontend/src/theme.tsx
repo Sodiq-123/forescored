@@ -12,17 +12,15 @@ export const ACCENTS: Record<AccentName, { label: string; hex: string }> = {
   graphite: { label: 'Graphite', hex: '#4B5563' },
 }
 
-export const DEFAULT_PREFS: Prefs = { theme: 'auto', accent: 'teal' }
+const DEFAULT_PREFS: Prefs = { theme: 'auto', accent: 'teal' }
 const KEY = 'look' // localStorage: { theme, hex }, read by index.html before first paint
 const dark = () => window.matchMedia('(prefers-color-scheme: dark)')
 
-let current: Prefs = DEFAULT_PREFS
 let version = 0
 const listeners = new Set<() => void>()
 
 /** Applies a look to the page and remembers it on this device. */
 export function applyLook(p: Prefs) {
-  current = p
   const resolved = p.theme === 'auto' ? (dark().matches ? 'dark' : 'light') : p.theme
   const hex = (ACCENTS[p.accent] ?? ACCENTS.teal).hex
   const root = document.documentElement
@@ -62,8 +60,6 @@ export function useLookVersion() {
     () => version,
   )
 }
-
-export const currentLook = () => current
 
 let probe: HTMLSpanElement | null = null
 let ctx: CanvasRenderingContext2D | null = null

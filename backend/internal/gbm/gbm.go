@@ -43,7 +43,13 @@ type Node struct {
 }
 
 type Tree struct {
-	Nodes []Node `json:"n"`
+	Nodes []Node      `json:"n"`
+	gain  []splitGain // set while fitting only
+}
+
+type splitGain struct {
+	feature int
+	gain    float64
 }
 
 func (t *Tree) eval(x []float64) float64 {
@@ -221,7 +227,7 @@ func Fit(X [][]float64, y []float64, valX [][]float64, valY []float64, p Params)
 				leaf()
 				continue
 			}
-			m.Importance[bestF] += bestGain
+			tree.gain = append(tree.gain, splitGain{bestF, bestGain})
 			var left, right []int
 			for _, i := range w.rows {
 				if int(bins[i*d+bestF]) <= bestB {
@@ -253,9 +259,14 @@ func Fit(X [][]float64, y []float64, valX [][]float64, valY []float64, p Params)
 	if valF != nil {
 		m.Trees = m.Trees[:bestTrees]
 	}
+	// Only trees that survived early stopping count towards importance.
 	total := 0.0
-	for _, v := range m.Importance {
-		total += v
+	for i := range m.Trees {
+		for _, s := range m.Trees[i].gain {
+			m.Importance[s.feature] += s.gain
+			total += s.gain
+		}
+		m.Trees[i].gain = nil
 	}
 	if total > 0 {
 		for j := range m.Importance {

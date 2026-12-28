@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -33,5 +34,11 @@ func TestResearchSubjectsSummariseLatest(t *testing.T) {
 	}
 	if tok := subs[1]; tok.Identity != "Not the listed ZEC" || tok.Kind != "token" {
 		t.Errorf("token summary wrong: %+v", tok)
+	}
+}
+
+func TestMissingResearchReport(t *testing.T) {
+	if _, err := OpenTest(t).ResearchReport(context.Background(), 1); !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v, want ErrNotFound", err)
 	}
 }

@@ -1,26 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useIsAdmin } from '../auth'
+import { useIsAdmin } from '../session'
 import { api, type DirSummary, type EarningsProgress, type LLMUsage, type RankDriver, type RankItem, type RankModel, type TrainingProgress } from '../api'
 import { EquityChart } from '../charts'
 import { Stat } from '../components'
-import { ago, pct, price, spct, tone } from '../format'
+import { ago, fmtDate, pct, price, spct, tone } from '../format'
+import { byUniverse, H_AHEAD, UNIVERSE_ITEMS, UNIVERSE_LABELS } from './universes'
 
-export const UNIVERSE_LABELS: Record<string, string> = {
-  stocks: 'Stocks',
-  etfs: 'ETFs and sectors',
-  crypto: 'Crypto',
-  meme: 'Meme coins',
-  commodities: 'Commodities',
-}
-export const UNIVERSE_ORDER = ['stocks', 'etfs', 'crypto', 'meme', 'commodities']
-export const UNIVERSE_ADJ: Record<string, string> = { stocks: 'stock', etfs: 'fund', crypto: 'crypto', meme: 'meme-coin', commodities: 'commodity' }
-const byUniverse = (a: string, b: string) => (UNIVERSE_ORDER.indexOf(a) + 1 || 99) - (UNIVERSE_ORDER.indexOf(b) + 1 || 99)
-export const UNIVERSE_ITEMS: Record<string, string> = { stocks: 'stocks', etfs: 'funds', crypto: 'coins', meme: 'meme coins', commodities: 'commodities' }
-export const H_SHORT: Record<string, string> = { '1d': 'Day', '1w': 'Week', '1m': 'Month', '1y': 'Year' }
-export const H_AHEAD: Record<string, string> = { '1d': 'a day', '1w': 'a week', '1m': 'a month', '1y': 'a year' }
+const H_SHORT: Record<string, string> = { '1d': 'Day', '1w': 'Week', '1m': 'Month', '1y': 'Year' }
 const H_NEXT: Record<string, string> = { '1d': 'next day', '1w': 'next week', '1m': 'next month', '1y': 'next year' }
-export const MARK: Record<string, [string, string, string]> = {
+const MARK: Record<string, [string, string, string]> = {
   validated: ['✓', 'up', 'Tested edge'],
   weak: ['◐', 'hold', 'Weak evidence'],
   no_edge: ['○', 'faint', 'Not proven'],
@@ -49,32 +38,25 @@ function reasons(ds: RankDriver[] | null) {
   })
 }
 
-export function useRankModels() {
-  const [models, setModels] = useState<RankModel[] | null>(null)
-  useEffect(() => {
-    api.rankings().then((m) => setModels(m ?? [])).catch(() => setModels([]))
-  }, [])
-  return models
-}
-
 /** Every universe × horizon that has a ranking model, with how well it tested. */
 export function TestedGrid({ models, sel, onPick }: { models: RankModel[]; sel?: RankModel; onPick: (m: RankModel) => void }) {
   const unis = [...new Set(models.map((m) => m.universe))].sort(byUniverse)
   const hs = ['1d', '1w', '1m', '1y'].filter((h) => models.some((m) => m.horizon === h))
   return (
-    <div className="tgrid" style={{ gridTemplateColumns: `minmax(90px, 150px) repeat(${hs.length}, minmax(44px, 1fr))` }} role="grid" aria-label="Rankings tested so far">
+    <div className="tgrid" style={{ gridTemplateColumns: `minmax(90px, 150px) repeat(${hs.length}, minmax(44px, 1fr))` }} role="group" aria-label="Rankings tested so far">
       <span />
       {hs.map((h) => <span key={h} className="tag faint tgrid-h">{H_SHORT[h]}</span>)}
       {unis.map((u) => (
-        <div key={u} className="tgrid-row" role="row">
+        <div key={u} className="tgrid-row">
           <span className="tgrid-u">{UNIVERSE_LABELS[u] ?? u}</span>
           {hs.map((h) => {
             const m = models.find((x) => x.universe === u && x.horizon === h)
             if (!m?.validation) return <span key={h} className="faint tgrid-x">—</span>
             const [mk, cls, label] = MARK[m.validation.status] ?? MARK.no_edge
             const on = sel === m
+            const name = `${UNIVERSE_LABELS[u] ?? u}, ${H_NEXT[h]}: ${label}`
             return (
-              <button key={h} className={`tgrid-c ${cls} ${on ? 'on' : ''}`} aria-pressed={on} title={`${UNIVERSE_LABELS[u] ?? u}, ${H_NEXT[h]}: ${label}`} onClick={() => onPick(m)}>
+              <button key={h} className={`tgrid-c ${cls} ${on ? 'on' : ''}`} aria-pressed={on} title={name} aria-label={name} onClick={() => onPick(m)}>
                 {mk}
               </button>
             )
@@ -97,7 +79,7 @@ export function RankingCard({ m }: { m: RankModel }) {
   const ahead = H_AHEAD[m.horizon] ?? m.horizon
   const per = { '1d': 'a day', '1w': 'a week', '1m': 'a month', '1y': 'a year' }[m.horizon] ?? 'a period'
   const summary = v.status === 'validated'
-    ? `In testing since ${new Date(v.testFrom).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}, the top fifth beat the group by ${pct(v.topExcess, 2)} ${per}; a basket of them grew ${pct(v.strategy.cagr, 0)} a year against ${spct(v.strategy.benchCagr, 1)} for all ${items}, after costs.`
+    ? `In testing since ${fmtDate(v.testFrom, { month: 'long', year: 'numeric' })}, the top fifth beat the group by ${pct(v.topExcess, 2)} ${per}; a basket of them grew ${pct(v.strategy.cagr, 0)} a year against ${spct(v.strategy.benchCagr, 1)} for all ${items}, after costs.`
     : v.status === 'weak'
       ? `There are signs of skill in testing, but not enough to rely on: the top fifth beat the group by ${pct(v.topExcess, 2)} ${per}. Shown for interest.`
       : `In testing, its top picks did not beat the rest. Today’s order is shown for interest only; don’t pick from it.`
@@ -109,9 +91,9 @@ export function RankingCard({ m }: { m: RankModel }) {
           <h2>{UNIVERSE_LABELS[m.universe] ?? m.universe}, {H_NEXT[m.horizon] ?? m.horizon}</h2>
           <p className="sub">Which of {live.length} {items} are most likely to beat the middle one over {ahead}. {summary}</p>
         </div>
-        <span className="small faint nowrap">Prices {new Date(m.asOf).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · trained {ago(m.trainedAt)}</span>
+        <span className="small faint nowrap">Prices {fmtDate(m.asOf)} · trained {ago(m.trainedAt)}</span>
       </div>
-      <div className="rk-row rk-head tag faint"><span>#</span><span>{items[0].toUpperCase() + items.slice(1, -1)}</span><span>Chance it beats the middle</span><span className="hide-phone">Main reasons</span></div>
+      <div className="rk-row rk-head tag faint"><span>#</span><span>{items[0].toUpperCase() + items.slice(1).replace(/ies$/, 'y').replace(/s$/, '')}</span><span>Chance it beats the middle</span><span className="hide-phone">Main reasons</span></div>
       {shown.map((it) => <RankRow key={it.symbol} it={it} />)}
       <div className="rk-foot">
         {live.length > 8 && <button className="linkish" onClick={() => setAll(!all)}>{all ? 'Show the top 8' : `Show all ${live.length}`}</button>}
@@ -215,6 +197,7 @@ export function ModelStatus() {
   const [earn, setEarn] = useState<EarningsProgress | null>(null)
   const [usage, setUsage] = useState<LLMUsage | null>(null)
   const isAdmin = useIsAdmin()
+  const failed = (e: Error) => alert(e.message)
   useEffect(() => {
     const load = () => {
       if (isAdmin) api.llmUsage().then(setUsage).catch(() => {})
@@ -233,7 +216,7 @@ export function ModelStatus() {
     <div className="stack">
       {isAdmin && (
         <div className="row">
-          <button disabled={train?.running} onClick={() => api.trainModels().then(setTrain)}>{train?.running ? <><span className="spinner" /> Training…</> : 'Train models now'}</button>
+          <button disabled={train?.running} onClick={() => api.trainModels().then(setTrain).catch(failed)}>{train?.running ? <><span className="spinner" /> Training…</> : 'Train models now'}</button>
           <span className="small faint">Cross-asset models retrain daily on the schedule.</span>
         </div>
       )}
@@ -256,7 +239,7 @@ export function ModelStatus() {
           {earn.coveredFrom ? `, complete from ${earn.coveredFrom}` : ''}
           {earn.running ? ` · downloading ${earn.daysDone.toLocaleString()} / ${earn.daysTotal.toLocaleString()} days…` : ''}
           {isAdmin && !earn.running && earn.daysTotal > 0 && earn.daysDone < earn.daysTotal && (
-            <button className="small ghost" style={{ marginLeft: 8 }} onClick={() => api.backfillEarnings().then(setEarn)}>Resume download</button>
+            <button className="small ghost" style={{ marginLeft: 8 }} onClick={() => api.backfillEarnings().then(setEarn).catch(failed)}>Resume download</button>
           )}
         </p>
       )}

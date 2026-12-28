@@ -2,11 +2,14 @@ package learn
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -188,7 +191,7 @@ func TestPracticeFlow(t *testing.T) {
 		t.Fatalf("want round 1 of set 1 with every day analysed, got set %d current %+v views %d", ps.Set, ps.Current, views)
 	}
 	cur := ps.Current
-	if cur.Symbol != "" || cur.Day != "" || cur.Entry != 0 || len(cur.After) != 0 || cur.Name != "" {
+	if cur.Symbol != "" || cur.Day != "" || cur.Entry != 0 || len(cur.After) != 0 || cur.Name != "" || cur.Hold != 0 {
 		t.Fatalf("the name, date and outcome must stay hidden before deciding: %+v", cur)
 	}
 	if len(cur.Before) != beforeBars || cur.Before[len(cur.Before)-1] != 1 || cur.App == nil || cur.Working {
@@ -285,5 +288,294 @@ func TestCapFirst(t *testing.T) {
 		if got := capFirst(in); got != want {
 			t.Errorf("capFirst(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func practiceService(t *testing.T) (*Service, int64) {
+	t.Helper()
+	st := store.OpenTest(t)
+	u, err := st.CreateAccount(context.Background(), store.Signup{Email: "p@example.com", PasswordHash: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Service{Store: st, Seed: 5, Sync: true, Bars: func(_ context.Context, sym string) (*market.Series, error) {
+		return &market.Series{Meta: market.Meta{Symbol: sym}, Bars: walk(1600, int64(len(sym)))}, nil
+	}}, u.ID
+}
+
+func TestStartPracticeTwiceAtOnce(t *testing.T) {
+	svc, uid := practiceService(t)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := svc.StartPractice(ctx, uid); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	rows, err := svc.Store.PracticeRounds(ctx, uid)
+	if err != nil || len(rows) != RoundsPerSet {
+		t.Fatalf("want one set of %d rounds, got %d (%v)", RoundsPerSet, len(rows), err)
+	}
+	// The same seed picks the same days.
+	days := func(rows []store.PracticeRound) (out []string) {
+		for _, r := range rows {
+			out = append(out, r.Symbol+r.Day)
+		}
+		return out
+	}
+	if err := svc.ClearPractice(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartPractice(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := svc.Store.PracticeRounds(ctx, uid)
+	if !slices.Equal(days(rows), days(again)) {
+		t.Errorf("a fixed seed gave different days: %v then %v", days(rows), days(again))
+	}
+}
+
+func TestDecideRoundTwiceAtOnce(t *testing.T) {
+	svc, uid := practiceService(t)
+	ctx := context.Background()
+	ps, err := svc.StartPractice(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = svc.DecideRound(ctx, uid, ps.Current.ID, "buy", 0.08, 0.15)
+		}()
+	}
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		if err == nil {
+			ok++
+		} else if !errors.Is(err, ErrPractice) {
+			t.Error(err)
+		}
+	}
+	if ok != 1 {
+		t.Errorf("%d of 4 simultaneous decisions were accepted, want 1", ok)
+	}
+}
+
+func TestModelTitlesMatchTheNumbers(t *testing.T) {
+	mk := func(n int, win func(i int) bool) []Sample {
+		var ss []Sample
+		for i := range n {
+			ss = append(ss, sample(i, win(i), map[string]bool{"bigup": i%2 == 0}))
+		}
+		return ss
+	}
+	// Every trade lost: nothing separates them, and none "tend to make money".
+	if r := Model(mk(12, func(int) bool { return false })); r.Finding != nil || r.Clear {
+		t.Errorf("all losses: %+v", r.Finding)
+	}
+	if r := Model(mk(40, func(int) bool { return false })); r.Stage != "full" || r.Test == nil || r.Test.Passed {
+		t.Errorf("40 losses should show a full test that didn't pass: %+v", r)
+	}
+	// 14 of 20 against 20 of 20: worse than the rest, but not losing.
+	r := Model(mk(40, func(i int) bool { return i%2 == 1 || i%20 >= 6 }))
+	if r.Finding == nil || !r.Finding.Worse || r.Finding.Rate != 0.7 || strings.Contains(r.Finding.Title, "tend to lose") {
+		t.Errorf("70%% winners described as losing: %+v", r.Finding)
+	}
+}
+
+// Two servers on one database don't share the in-process lock.
+func TestStartPracticeOnTwoServers(t *testing.T) {
+	a, uid := practiceService(t)
+	b := &Service{Store: a.Store, Seed: 99, Sync: true, Bars: a.Bars}
+	var wg sync.WaitGroup
+	got := make([]*PracticeState, 2)
+	for i, svc := range []*Service{a, b} {
+		wg.Go(func() {
+			var err error
+			if got[i], err = svc.StartPractice(context.Background(), uid); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if rows, _ := a.Store.PracticeRounds(context.Background(), uid); len(rows) != RoundsPerSet {
+		t.Fatalf("want one set of rounds, got %d", len(rows))
+	}
+	if got[0] == nil || got[1] == nil || got[0].Current.ID != got[1].Current.ID {
+		t.Fatal("both should show the same round")
+	}
+}
+
+// drift is walk with a steady daily rise or fall added.
+func drift(n int, seed int64, perDay float64) []market.Bar {
+	bars := walk(n, seed)
+	for i := range bars {
+		k := math.Exp(perDay * float64(i))
+		b := &bars[i]
+		b.Open, b.High, b.Low, b.Close = b.Open*k, b.High*k, b.Low*k, b.Close*k
+	}
+	return bars
+}
+
+func TestPracticeDrawsFromStoredHistories(t *testing.T) {
+	st := store.OpenTest(t)
+	ctx := context.Background()
+	u, err := st.CreateAccount(ctx, store.Signup{Email: "stored@example.com", PasswordHash: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(sym string, class market.AssetClass, bars []market.Bar) {
+		last, _ := time.Parse(time.DateOnly, bars[len(bars)-1].Date)
+		ser := &market.Series{Meta: market.Meta{Symbol: sym, Name: sym + " Inc", Class: class, Currency: "USD"}, Bars: bars, FetchedAt: last.AddDate(0, 0, 1)}
+		if err := st.PriceCache().Put(sym, ser); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 30 {
+		put(fmt.Sprintf("UP%d", i), market.ClassEquity, drift(1600, int64(i+1), 0))
+	}
+	for i := range 5 {
+		put(fmt.Sprintf("DOWN%d", i), market.ClassEquity, drift(1600, int64(i+50), -0.008))
+	}
+	put("^VIX", market.ClassIndex, walk(1600, 90))
+	put("SHORT", market.ClassEquity, walk(500, 91))
+	svc := &Service{Store: st, Sync: true, Bars: func(_ context.Context, sym string) (*market.Series, error) {
+		return nil, fmt.Errorf("%s: stored histories should be enough", sym)
+	}, PastView: func(context.Context, string, string) (AppSaid, error) {
+		return AppSaidFrom(true, "BUY", "weak", 0.56123, 0.54321), nil
+	}}
+	hs, err := svc.pickHistories(ctx, u.ID, rand.New(rand.NewSource(1)))
+	if err != nil || len(hs) != RoundsPerSet {
+		t.Fatalf("%d histories (%v)", len(hs), err)
+	}
+	total := 0.0
+	for _, h := range hs {
+		total += h.weight
+		// 5 of the 35 fell heavily, but they get 3 of the 10 places.
+		if want := (5.0 / 35) / (3.0 / 10); strings.HasPrefix(h.sym, "DOWN") && math.Abs(h.weight-want) > 1e-9 {
+			t.Errorf("%s counts %.3f, want %.3f", h.sym, h.weight, want)
+		}
+	}
+	if math.Abs(total-RoundsPerSet) > 1e-9 {
+		t.Errorf("weights add up to %.3f, want %d", total, RoundsPerSet)
+	}
+	rose, fellSets := 0, 0
+	const sets = 12
+	for seed := range int64(sets) {
+		svc.Seed = seed + 1
+		ps, err := svc.StartPractice(ctx, u.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Nothing in the reply may say which asset or day it is.
+		raw, _ := json.Marshal(ps)
+		rows, _ := st.PracticeRounds(ctx, u.ID)
+		hard := 0
+		for _, r := range rows {
+			b, _ := decode(r)
+			for _, secret := range []string{r.Symbol, r.Day, b.Name, "0.56123", "hold", "hint", "entry", "crypto", "after", "weight"} {
+				if strings.Contains(string(raw), secret) {
+					t.Fatalf("the reply gives away %q: %s", secret, raw)
+				}
+			}
+			if strings.HasPrefix(r.Symbol, "DOWN") {
+				hard++
+			} else if !strings.HasPrefix(r.Symbol, "UP") {
+				t.Fatalf("%s can't be bought or is too short", r.Symbol)
+			}
+			if b.After[len(b.After)-1].Close > b.Entry {
+				rose++
+			}
+		}
+		if hard > 0 {
+			fellSets++
+		}
+		if len(rows) != RoundsPerSet {
+			t.Fatalf("%d rounds", len(rows))
+		}
+		if err := svc.ClearPractice(ctx, u.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fellSets != sets {
+		t.Errorf("%d of %d sets had a stock that fell heavily", fellSets, sets)
+	}
+	if n := sets * RoundsPerSet; rose < n*35/100 || rose > n*65/100 {
+		t.Errorf("%d of %d months rose, want about half", rose, n)
+	}
+}
+
+func TestTradable(t *testing.T) {
+	if !tradable(walk(160, 1)) {
+		t.Error("an ordinary history was refused")
+	}
+	jump, still := walk(160, 1), walk(160, 1)
+	jump[80].Close *= 10
+	for i := 1; i < 60; i++ {
+		still[i].Close = still[0].Close
+	}
+	if tradable(jump) || tradable(still) {
+		t.Error("a tenfold day or two months without a price change isn't real trading")
+	}
+}
+
+// Someone who buys whatever comes up has no skill, so their practice must
+// read as the asset's own rate, although half their months were made to fall.
+func TestBalancedPracticeKeepsTheBaseRate(t *testing.T) {
+	ser := &market.Series{Meta: market.Meta{Symbol: "UP", Class: market.ClassEquity}, Bars: drift(4000, 4, 0.0015)}
+	const stop, target, fee = 0.08, 0.15, 0.001
+	wins := func(entry float64, after []market.Bar) bool {
+		_, _, exit := Outcome(entry, after, stop, target)
+		return PnL(entry, exit, fee) > 0
+	}
+	// The truth: buying on every day a round could use.
+	n, won := 0, 0
+	for i := minHistory; i < len(ser.Bars)-23; i++ {
+		n++
+		if wins(ser.Bars[i].Close, ser.Bars[i+1:i+22]) {
+			won++
+		}
+	}
+	truth := float64(won) / float64(n)
+
+	rng := rand.New(rand.NewSource(8))
+	var ss []Sample
+	raw := 0
+	const each = 1000
+	for i := range each {
+		b, _, ok := prepRound(rng, "UP", ser, fee, rng.Intn(2) == 0)
+		if !ok {
+			t.Fatal("no usable day")
+		}
+		s := sample(2*i, wins(b.Entry, b.After), map[string]bool{"stock": true})
+		s.Practice, s.Weight = true, b.Weight
+		if s.Win {
+			raw++
+		}
+		// A paper trade on a plain random day of the same asset.
+		k := minHistory + rng.Intn(len(ser.Bars)-23-minHistory)
+		ss = append(ss, s, sample(2*i+1, wins(ser.Bars[k].Close, ser.Bars[k+1:k+22]), map[string]bool{"stock": false}))
+	}
+	if r := float64(raw) / each; truth-r < 0.08 {
+		t.Fatalf("the test needs balancing to matter: %.3f unweighted, %.3f in truth", r, truth)
+	}
+	r := Model(ss)
+	if r.Finding == nil {
+		t.Fatalf("no finding: %+v", r)
+	}
+	if math.Abs(r.Finding.Rate-truth) > 0.04 || r.Finding.Lo > truth || r.Finding.Hi < truth {
+		t.Errorf("practice reads as %.3f (%.3f to %.3f), the asset's own rate is %.3f", r.Finding.Rate, r.Finding.Lo, r.Finding.Hi, truth)
+	}
+	if r.Test.Passed || r.Finding.Luck < PassLuck {
+		t.Errorf("practice and paper trades on one asset looked different: %+v", r.Finding)
 	}
 }

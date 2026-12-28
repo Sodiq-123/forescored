@@ -84,8 +84,9 @@ func (p *politeClient) wait(ctx context.Context, host string) error {
 }
 
 func (p *politeClient) get(ctx context.Context, url string, headers map[string]string) ([]byte, error) {
+	const attempts = 4
 	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return nil, err
@@ -99,6 +100,7 @@ func (p *politeClient) get(ctx context.Context, url string, headers map[string]s
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
+		retryAfter := 0
 		resp, err := p.http.Do(req)
 		if err != nil {
 			lastErr = err
@@ -114,10 +116,7 @@ func (p *politeClient) get(ctx context.Context, url string, headers map[string]s
 				return nil, ErrNotFound
 			case resp.StatusCode == http.StatusTooManyRequests:
 				lastErr = ErrRateLimited
-				if ra, _ := strconv.Atoi(resp.Header.Get("Retry-After")); ra > 0 && ra < 60 {
-					sleepCtx(ctx, time.Duration(ra)*time.Second)
-					continue
-				}
+				retryAfter, _ = strconv.Atoi(resp.Header.Get("Retry-After"))
 			case resp.StatusCode >= 500:
 				lastErr = fmt.Errorf("provider error %d", resp.StatusCode)
 			default:
@@ -127,7 +126,13 @@ func (p *politeClient) get(ctx context.Context, url string, headers map[string]s
 		// Retry on a fresh connection: a wedged keep-alive connection would
 		// otherwise fail every retry the same way.
 		p.http.CloseIdleConnections()
+		if attempt == attempts-1 {
+			break // nothing left to wait for
+		}
 		backoff := time.Duration(1<<attempt)*time.Second + time.Duration(rand.IntN(700))*time.Millisecond
+		if retryAfter > 0 && retryAfter < 60 {
+			backoff = time.Duration(retryAfter) * time.Second
+		}
 		if err := sleepCtx(ctx, backoff); err != nil {
 			return nil, err
 		}

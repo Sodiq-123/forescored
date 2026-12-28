@@ -37,6 +37,7 @@ const (
 
 // Matrix is the aligned feature set for one asset.
 type Matrix struct {
+	Class    market.AssetClass
 	Dates    []string
 	Close    []float64
 	Defs     []Def
@@ -84,6 +85,25 @@ type column struct {
 	optional bool
 }
 
+// windows are calendar periods in bars.
+type windows struct{ week, month, quarter, halfYear, year int }
+
+func windowsFor(class market.AssetClass) windows {
+	var w windows
+	for _, h := range market.HorizonsFor(class) {
+		switch h.Key {
+		case "1w":
+			w.week = h.Bars
+		case "1m":
+			w.month = h.Bars
+		case "1y":
+			w.year = h.Bars
+		}
+	}
+	w.quarter, w.halfYear = 3*w.month, 6*w.month
+	return w
+}
+
 // Build computes the feature matrix.
 func Build(in Inputs) *Matrix {
 	a := in.Asset
@@ -98,6 +118,10 @@ func Build(in Inputs) *Matrix {
 		}
 	}
 	bpy := market.BarsPerYear(a.Meta.Class)
+	// A week, month and year are 5, 21 and 252 bars for markets that close at
+	// weekends, and 7, 30 and 365 for crypto, as in the forecast horizons. The
+	// input keys (ret_21, …) are named after the first set.
+	w := windowsFor(a.Meta.Class)
 
 	lr := ind.LogReturns(c)
 	sma20, sma50, sma200 := ind.SMA(c, 20), ind.SMA(c, 50), ind.SMA(c, 200)
@@ -107,10 +131,10 @@ func Build(in Inputs) *Matrix {
 	atr := ind.ATR(h, l, c, 14)
 	adx, pdi, mdi := ind.ADX(h, l, c, 14)
 	stoch := ind.StochK(h, l, c, 14)
-	vol21, vol63, vol126 := ind.RollingStd(lr, 21), ind.RollingStd(lr, 63), ind.RollingStd(lr, 126)
-	hi52, lo52 := ind.RollingMax(h, 252), ind.RollingMin(l, 252)
+	vol21, vol63, vol126 := ind.RollingStd(lr, w.month), ind.RollingStd(lr, 63), ind.RollingStd(lr, w.halfYear)
+	hi52, lo52 := ind.RollingMax(h, w.year), ind.RollingMin(l, w.year)
 
-	r1, r5, r21, r63, r252 := ind.LogReturnN(c, 1), ind.LogReturnN(c, 5), ind.LogReturnN(c, 21), ind.LogReturnN(c, 63), ind.LogReturnN(c, 252)
+	r1, r5, r21, r63, r252 := ind.LogReturnN(c, 1), ind.LogReturnN(c, w.week), ind.LogReturnN(c, w.month), ind.LogReturnN(c, w.quarter), ind.LogReturnN(c, w.year)
 
 	f := func(fn func(i int) float64) []float64 {
 		out := make([]float64, n)
@@ -183,10 +207,11 @@ func Build(in Inputs) *Matrix {
 			}
 			return math.NaN()
 		})
+		volZ := ind.ZScore(lv, 20)
 		obv := ind.OBV(c, v)
 		volSum20 := ind.SMA(v, 20)
 		cols = append(cols,
-			column{Def{"volume_z", "Volume vs normal (z-score)", GroupVolume}, ind.ZScore(lv, 20), true},
+			column{Def{"volume_z", "Volume vs normal (z-score)", GroupVolume}, volZ, true},
 			column{Def{"obv_flow", "On-balance volume flow (20)", GroupVolume}, f(func(i int) float64 {
 				if i < 20 || !(volSum20[i] > 0) {
 					return math.NaN()
@@ -196,14 +221,15 @@ func Build(in Inputs) *Matrix {
 		)
 		raw["volume"] = v
 		raw["volume_avg20"] = volSum20
-		raw["volume_z"] = ind.ZScore(lv, 20)
+		raw["volume_z"] = volZ
 	}
 
+	now := time.Now()
 	lagFor := func(ext *market.Series) int {
 		if a.Meta.Class == market.ClassCrypto {
 			return 0 // crypto daily bars close at 24:00 UTC, after every major market
 		}
-		if a.Meta.GMTOffset > ext.Meta.GMTOffset {
+		if utcOffset(a.Meta, now) > utcOffset(ext.Meta, now) {
 			return 1 // asset market closes earlier in UTC than the external one
 		}
 		return 0
@@ -211,7 +237,7 @@ func Build(in Inputs) *Matrix {
 
 	if b := in.Benchmark; b != nil && len(b.Bars) > 0 && b.Meta.Symbol != a.Meta.Symbol {
 		bc := Align(dates, b, lagFor(b))
-		br21, br63 := ind.LogReturnN(bc, 21), ind.LogReturnN(bc, 63)
+		br21, br63 := ind.LogReturnN(bc, w.month), ind.LogReturnN(bc, w.quarter)
 		bsma200 := ind.SMA(bc, 200)
 		cols = append(cols,
 			column{Def{"bench_ret_21", "Benchmark 1-month return (" + b.Meta.Symbol + ")", GroupMarket}, br21, true},
@@ -227,24 +253,24 @@ func Build(in Inputs) *Matrix {
 		vx := Align(dates, s, lagFor(s))
 		lvx := f(func(i int) float64 { return math.Log(vx[i]) })
 		cols = append(cols,
-			column{Def{"vix_z", "VIX fear gauge vs its 1-year norm", GroupMacro}, ind.ZScore(lvx, 252), true},
-			column{Def{"vix_chg_5", "VIX 1-week change", GroupMacro}, ind.LogReturnN(vx, 5), true},
+			column{Def{"vix_z", "VIX fear gauge vs its 1-year norm", GroupMacro}, ind.ZScore(lvx, w.year), true},
+			column{Def{"vix_chg_5", "VIX 1-week change", GroupMacro}, ind.LogReturnN(vx, w.week), true},
 		)
 		raw["vix"] = vx
 	}
 	if s := in.Macro["^TNX"]; s != nil && len(s.Bars) > 0 {
 		tn := Align(dates, s, lagFor(s))
 		cols = append(cols, column{Def{"tnx_chg_21", "US 10-year yield 1-month change (pts)", GroupMacro}, f(func(i int) float64 {
-			if i < 21 {
+			if i < w.month {
 				return math.NaN()
 			}
-			return tn[i] - tn[i-21]
+			return tn[i] - tn[i-w.month]
 		}), true})
 		raw["tnx"] = tn
 	}
 	if s := in.Macro["DX-Y.NYB"]; s != nil && len(s.Bars) > 0 {
 		dx := Align(dates, s, lagFor(s))
-		cols = append(cols, column{Def{"dxy_chg_21", "US dollar index 1-month change", GroupMacro}, ind.LogReturnN(dx, 21), true})
+		cols = append(cols, column{Def{"dxy_chg_21", "US dollar index 1-month change", GroupMacro}, ind.LogReturnN(dx, w.month), true})
 		raw["dxy"] = dx
 	}
 	// Options-market indices (CBOE). Term structure: VIX above its 3-month
@@ -262,13 +288,13 @@ func Build(in Inputs) *Matrix {
 	}
 	if s := in.Macro["^SKEW"]; s != nil && len(s.Bars) > 0 {
 		sk := Align(dates, s, lagFor(s))
-		cols = append(cols, column{Def{"skew_z", "SKEW index (demand for crash protection) vs 1-year norm", GroupMacro}, ind.ZScore(sk, 252), true})
+		cols = append(cols, column{Def{"skew_z", "SKEW index (demand for crash protection) vs 1-year norm", GroupMacro}, ind.ZScore(sk, w.year), true})
 		raw["skew"] = sk
 	}
 	if s := in.Macro["^VVIX"]; s != nil && len(s.Bars) > 0 {
 		vv := Align(dates, s, lagFor(s))
 		lvv := f(func(i int) float64 { return math.Log(vv[i]) })
-		cols = append(cols, column{Def{"vvix_z", "VVIX (volatility of volatility) vs 1-year norm", GroupMacro}, ind.ZScore(lvv, 252), true})
+		cols = append(cols, column{Def{"vvix_z", "VVIX (volatility of volatility) vs 1-year norm", GroupMacro}, ind.ZScore(lvv, w.year), true})
 		raw["vvix"] = vv
 	}
 	if len(in.Funding) > 0 {
@@ -328,7 +354,7 @@ func Build(in Inputs) *Matrix {
 			start = fv
 		}
 	}
-	m := &Matrix{Dates: dates, Close: c, Raw: raw}
+	m := &Matrix{Class: a.Meta.Class, Dates: dates, Close: c, Raw: raw}
 	var kept []column
 	for _, col := range cols {
 		if !col.optional {
@@ -386,6 +412,20 @@ func Build(in Inputs) *Matrix {
 	return m
 }
 
+// utcOffset is a market's offset from UTC, in seconds, at one given moment.
+// Meta.GMTOffset is a snapshot from whenever the history was first downloaded,
+// so two New York series cached on either side of a clock change disagree by an
+// hour; comparing those would lag one of them a day for no reason.
+func utcOffset(m market.Meta, at time.Time) int {
+	if m.Timezone != "" {
+		if loc, err := time.LoadLocation(m.Timezone); err == nil {
+			_, off := at.In(loc).Zone()
+			return off
+		}
+	}
+	return m.GMTOffset
+}
+
 // ReactionBars locates an earnings event in a daily series: b0 is the last
 // bar before the news could be priced, r the first bar that reflects it.
 // Pre-market reports move the report day; after-hours ones the next day;
@@ -408,7 +448,7 @@ func ReactionBars(dates []string, ev EarningsEvent) (b0, r int, ok bool) {
 	return b0, r, b0 >= 0 && r < n && r > b0
 }
 
-// EarningsColumns builds the three earnings inputs.
+// EarningsColumns builds the four earnings inputs.
 //   - earn_soon: rises from 0 to 1 over the 21 bars before a report (the
 //     "earnings announcement premium"). Uses the scheduled date, which is
 //     public weeks ahead; historically it is the actual date, a slight
@@ -435,13 +475,14 @@ func EarningsColumns(dates []string, c, volDaily []float64, e *EarningsInput) (s
 			evs = append(evs, ev{r: r, b0: b0, inData: true, surp: x.Surprise})
 			continue
 		}
-		if n > 0 && x.Date > dates[n-1] {
-			// Future report: estimate its bar index by counting weekdays.
-			k := tradingDaysBetween(dates[n-1], x.Date)
+		if r >= n && n > 0 {
+			// The price hasn't reacted yet: a future report, or one due after
+			// the close of the last bar. Estimate its bar by counting weekdays.
+			k := WeekdaysBetween(dates[n-1], x.Date)
 			if x.Time != "pre" {
 				k++
 			}
-			evs = append(evs, ev{r: n - 1 + k, b0: -1, surp: math.NaN()})
+			evs = append(evs, ev{r: n - 1 + max(1, k), b0: -1, surp: math.NaN()})
 		}
 	}
 	sort.Slice(evs, func(i, j int) bool { return evs[i].r < evs[j].r })
@@ -504,7 +545,9 @@ func addDays(d string, n int) string {
 	return t.AddDate(0, 0, n).Format("2006-01-02")
 }
 
-func tradingDaysBetween(from, to string) int {
+// WeekdaysBetween counts the weekdays after from, up to and including to
+// (YYYY-MM-DD). It doesn't know exchange holidays.
+func WeekdaysBetween(from, to string) int {
 	a, err1 := time.Parse("2006-01-02", from)
 	b, err2 := time.Parse("2006-01-02", to)
 	if err1 != nil || err2 != nil {

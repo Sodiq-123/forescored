@@ -123,7 +123,9 @@ func TestDetailRule(t *testing.T) {
 }
 
 func TestLevelRule(t *testing.T) {
-	base := func() State { return State{Now: now, Watch: map[string]time.Time{}, Horizon: "1d", Detail: "simple", Level: "beginner"} }
+	base := func() State {
+		return State{Now: now, Watch: map[string]time.Time{}, Horizon: "1d", Detail: "simple", Level: "beginner"}
+	}
 	pageDays := func(st *State, n int) {
 		for i := range n {
 			st.Events = append(st.Events, Event{"page", "track-record", now.Add(-time.Duration(i+1) * 26 * time.Hour)})
@@ -270,6 +272,24 @@ func TestPatternsNeedEvidence(t *testing.T) {
 	h = HabitsFrom(ts)
 	if h.Patterns[0].Found || h.Patterns[1].Found {
 		t.Fatalf("named a pattern from noise: %+v", h.Patterns)
+	}
+}
+
+// The words must describe what was tested (the average return per trade):
+// one big position can make the totals point the other way.
+func TestTestedPatternDescribesWhatWasTested(t *testing.T) {
+	var ts []Trade
+	for i := range 10 {
+		tested, untested := 10.0, -5.0
+		if i == 0 {
+			tested, untested = -900, 900
+		}
+		ts = append(ts, Trade{Kind: "asset", Symbol: "SPY", PnL: tested, PnLPct: 0.02, Edge: "tested"},
+			Trade{Kind: "asset", Symbol: "QQQ", PnL: untested, PnLPct: -0.03, Edge: "untested"})
+	}
+	want := "Your 10 trades on signals without a tested edge lost 3.0% on average. Your 10 on tested signals made 2.0%."
+	if p := HabitsFrom(ts).Patterns[0]; !p.Found || p.Text != want {
+		t.Errorf("got %+v", p)
 	}
 }
 

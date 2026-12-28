@@ -1,6 +1,7 @@
 package pooled
 
 import (
+	"context"
 	"errors"
 	"math"
 	"runtime"
@@ -171,10 +172,9 @@ func buildCrossSection(date string, assets []*Asset, keys []string, needLabel in
 	ord := make([]int, n)
 	for j, k := range keys {
 		m := 0
-		c := assets[0].Raw[k]
 		for i, ai := range cs.assets {
 			v := math.NaN()
-			if c = assets[ai].Raw[k]; c != nil {
+			if c := assets[ai].Raw[k]; c != nil {
 				v = c[cs.ts[i]]
 			}
 			col[i] = v
@@ -220,8 +220,19 @@ func buildCrossSection(date string, assets []*Asset, keys []string, needLabel in
 	return cs
 }
 
+// rankStride is the sampling interval in bars: about five samples per horizon,
+// and a divisor of it, so that every (bars/stride)-th sample is exactly one
+// horizon apart and rebalances never overlap.
+func rankStride(bars int) int {
+	s := max(1, bars/5)
+	for bars%s != 0 {
+		s--
+	}
+	return s
+}
+
 // TrainRank fits and validates a ranking model for one universe.
-func TrainRank(universe string, h market.Horizon, assets []*Asset, cfg DirConfig) (*RankModel, error) {
+func TrainRank(ctx context.Context, universe string, h market.Horizon, assets []*Asset, cfg DirConfig) (*RankModel, error) {
 	keys := RankKeys
 	windowStart := addYears(time.Now().UTC().Format("2006-01-02"), -cfg.Years)
 	computeBetas(assets)
@@ -238,10 +249,13 @@ func TrainRank(universe string, h market.Horizon, assets []*Asset, cfg DirConfig
 		allDates = append(allDates, d)
 	}
 	sort.Strings(allDates)
-	stride := max(1, h.Bars/5)
+	stride := rankStride(h.Bars)
 
 	var rows []row
 	for di := 0; di < len(allDates); di += stride {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		cs := buildCrossSection(allDates[di], assets, keys, h.Bars, false)
 		if cs == nil {
 			continue
@@ -306,8 +320,11 @@ func TrainRank(universe string, h market.Horizon, assets []*Asset, cfg DirConfig
 	var ferr error
 	var mu sync.Mutex
 	for _, b := range blocks {
-		wg.Add(1)
 		sem <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
 		go func(from, to string) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -332,10 +349,14 @@ func TrainRank(universe string, h market.Horizon, assets []*Asset, cfg DirConfig
 		}(b[0], b[1])
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if ferr != nil {
 		return nil, ferr
 	}
-	step := max(1, h.Bars/stride)
+	step := h.Bars / stride
+	barsPerYear := market.BarsPerYear(assets[0].Class) // a universe holds one kind of market
 	comps := map[string]ComponentStat{
 		"blend":    icStats(rows, pred, step),
 		"logistic": icStats(rows, predLR, step),
@@ -347,9 +368,9 @@ func TrainRank(universe string, h market.Horizon, assets []*Asset, cfg DirConfig
 	// always describes the model that is actually deployed.
 	useGBM := comps["gbm"].MeanIC >= comps["logistic"].MeanIC
 	if useGBM {
-		m.Validation = evaluateRank(rows, pred, h, stride, blocks, cfg.RankCost)
+		m.Validation = evaluateRank(rows, pred, h, stride, blocks, cfg.RankCost, barsPerYear)
 	} else {
-		m.Validation = evaluateRank(rows, predLR, h, stride, blocks, cfg.RankCost)
+		m.Validation = evaluateRank(rows, predLR, h, stride, blocks, cfg.RankCost, barsPerYear)
 	}
 	m.Validation.Components = comps
 	m.Deployed = "logistic"
@@ -370,7 +391,7 @@ func TrainRank(universe string, h market.Horizon, assets []*Asset, cfg DirConfig
 
 // evaluateRank turns out-of-sample forecasts into cross-sectional metrics
 // and a long-only top-quintile strategy versus the equal-weight universe.
-func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, blocks [][2]string, cost float64) RankValidation {
+func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, blocks [][2]string, cost, barsPerYear float64) RankValidation {
 	if cost <= 0 {
 		cost = 0.001
 	}
@@ -396,8 +417,18 @@ func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, bloc
 	}
 	// Periods are non-overlapping: dates are already sampled every `stride`
 	// bars, so take every (h/stride)-th one.
-	step := max(1, h.Bars/stride)
-	v.Metrics = model.ComputeMetricsN(p, y, base, len(dates)/step)
+	step := h.Bars / stride
+	index := make(map[string]int, len(dates))
+	for i, d := range dates {
+		index[d] = i
+	}
+	day := make([]int, 0, len(p))
+	for i := range rows {
+		if !math.IsNaN(pred[i]) {
+			day = append(day, index[rows[i].date])
+		}
+	}
+	v.Metrics = model.ComputeMetricsN(p, y, base, day, step, len(dates)/step)
 	hit := 0.0
 	for i := range p {
 		if (p[i] > 0.5) == (y[i] == 1) {
@@ -531,18 +562,14 @@ func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, bloc
 	if sIC > 0 {
 		v.ICTStat = mIC / sIC * math.Sqrt(float64(len(ics)))
 	}
-	barsPerYear := 252.0
-	if h.Bars == 7 || h.Bars == 30 || h.Bars == 365 {
-		barsPerYear = 365
-	}
 	years := float64(len(srets)*h.Bars) / barsPerYear
 	if years > 0 {
 		v.Strategy.CAGR = math.Pow(math.Max(eq, 1e-9), 1/years) - 1
 		v.Strategy.BenchCAGR = math.Pow(math.Max(bench, 1e-9), 1/years) - 1
 	}
 	ppy := barsPerYear / float64(h.Bars)
-	v.Strategy.Sharpe, v.Strategy.BenchSharpe = sharpe(srets, ppy), sharpe(brets, ppy)
-	v.Strategy.Equity, v.Strategy.Bench, v.Strategy.Dates = thin(v.Strategy.Equity, v.Strategy.Bench, v.Strategy.Dates, 300)
+	v.Strategy.Sharpe, v.Strategy.BenchSharpe = model.Sharpe(srets, ppy), model.Sharpe(brets, ppy)
+	v.Strategy.Equity, v.Strategy.Bench, v.Strategy.Dates = model.Thin(v.Strategy.Equity, v.Strategy.Bench, v.Strategy.Dates, 300)
 
 	switch {
 	case v.ICTStat >= 2 && v.TopExcess > 0 && v.TopAlpha > 0 && v.Strategy.CAGR > v.Strategy.BenchCAGR && v.Periods >= 20:
@@ -673,38 +700,6 @@ func spearman(a, b []float64) float64 {
 	return num / math.Sqrt(da*db)
 }
 
-func sharpe(r []float64, ppy float64) float64 {
-	if len(r) < 2 {
-		return 0
-	}
-	m, v := 0.0, 0.0
-	for _, x := range r {
-		m += x
-	}
-	m /= float64(len(r))
-	for _, x := range r {
-		v += (x - m) * (x - m)
-	}
-	sd := math.Sqrt(v / float64(len(r)-1))
-	if sd == 0 {
-		return 0
-	}
-	return m / sd * math.Sqrt(ppy)
-}
-
-func thin(a, b []float64, d []string, n int) ([]float64, []float64, []string) {
-	if len(a) <= n {
-		return a, b, d
-	}
-	step := float64(len(a)-1) / float64(n-1)
-	oa, ob, od := make([]float64, n), make([]float64, n), make([]string, n)
-	for i := 0; i < n; i++ {
-		k := int(math.Round(float64(i) * step))
-		oa[i], ob[i], od[i] = a[k], b[k], d[k]
-	}
-	return oa, ob, od
-}
-
 func addDaysStr(d string, n int) string {
 	t, err := time.Parse("2006-01-02", d)
 	if err != nil {
@@ -738,7 +733,7 @@ func labelFor(k string) string {
 	return k
 }
 
-// computeBetas sets each asset's trailing 252-bar beta to the equal-weight
+// computeBetas sets each asset's trailing one-year beta to the equal-weight
 // universe (members only), clipped to [0, 3]. Fewer than 120 shared days
 // means beta 1.
 func computeBetas(assets []*Asset) {
@@ -755,8 +750,9 @@ func computeBetas(assets []*Asset) {
 			}
 		}
 	}
-	const win, minObs = 252, 120
+	const minObs = 120
 	for _, a := range assets {
+		win := int(market.BarsPerYear(a.Class))
 		n := len(a.Dates)
 		a.beta = make([]float64, n)
 		r := a.Raw["ret_1"]

@@ -11,3 +11,5 @@ CREATE TABLE IF NOT EXISTS token_reports (
   body       JSONB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS token_reports_addr ON token_reports(address, id DESC);
+-- Lookups ignore the case of the address.
+CREATE INDEX IF NOT EXISTS token_reports_lower_addr ON token_reports(lower(address), id DESC);

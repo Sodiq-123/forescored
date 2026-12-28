@@ -178,7 +178,7 @@ func briefing(in Input, asOf *time.Time) []Line {
 	}
 
 	var sig []string
-	tone := "muted"
+	buys, sells := 0, 0
 	for _, a := range in.Assets {
 		if a.Report == nil {
 			continue
@@ -187,12 +187,19 @@ func briefing(in Input, asOf *time.Time) []Line {
 			if h.Available && h.Status == "validated" && (strings.Contains(h.Signal, "BUY") || strings.Contains(h.Signal, "SELL")) {
 				sig = append(sig, fmt.Sprintf("%s: a tested %s signal for %s", display(a), strings.ToLower(h.Signal), horizonPhrase(h.Key)))
 				if strings.Contains(h.Signal, "BUY") {
-					tone = "up"
+					buys++
 				} else {
-					tone = "down"
+					sells++
 				}
 			}
 		}
+	}
+	tone := "muted" // also when buy and sell signals are mixed
+	switch {
+	case buys > 0 && sells == 0:
+		tone = "up"
+	case sells > 0 && buys == 0:
+		tone = "down"
 	}
 	switch {
 	case len(sig) > 0:
@@ -241,9 +248,14 @@ func moves(assets []Asset) (Line, bool) {
 	}
 	sort.SliceStable(all, func(i, j int) bool { return math.Abs(all[i].chg) > math.Abs(all[j].chg) })
 	var named []string
+	more := 0 // moved 1% or more but not named
 	for _, m := range all {
-		if math.Abs(m.chg) < 0.01 || len(named) == 2 {
+		if math.Abs(m.chg) < 0.01 {
 			break
+		}
+		if len(named) == 2 {
+			more++
+			continue
 		}
 		verb := "rose"
 		if m.chg < 0 {
@@ -256,6 +268,8 @@ func moves(assets []Asset) (Line, bool) {
 		return Line{Tag: "MOVES", Tone: "muted", Text: "Nothing on your list moved more than 1% on its last trading day."}, true
 	case len(named) == len(all):
 		return Line{Tag: "MOVES", Tone: "muted", Text: strings.Join(named, ", ") + " on the last trading day."}, true
+	case more > 0:
+		return Line{Tag: "MOVES", Tone: "muted", Text: fmt.Sprintf("%s on the last trading day. %d more moved 1%% or more.", strings.Join(named, ", "), more)}, true
 	}
 	return Line{Tag: "MOVES", Tone: "muted", Text: strings.Join(named, ", ") + " on the last trading day. Everything else moved less than 1%."}, true
 }
@@ -324,14 +338,14 @@ func candidates(in Input) []Step {
 	for _, b := range in.Tokens {
 		if lvl, _ := riskLevel(b.Verdict); lvl >= 4 && b.Change24h <= -0.10 {
 			add(Step{ID: "token-drop:" + b.Address + ":" + day, Title: fmt.Sprintf("Look at %s's warning signs before doing anything.", b.Symbol),
-				Body:   fmt.Sprintf("It fell %s in a day and rates very high risk. Sharp drops in coins like this often keep going; the safety check shows why.", pct(-b.Change24h)),
+				Body:   fmt.Sprintf("It fell %s in a day and rates very high risk. A lower price doesn't make it safer; the safety check lists its warning signs.", pct(-b.Change24h)),
 				Action: "Open the safety check", Link: "/token/" + b.Address})
 		}
 	}
 
 	for _, p := range in.Open {
 		if !p.HasStop {
-			add(Step{ID: fmt.Sprintf("stop:%d", p.ID), Title: fmt.Sprintf("Add a stop to your %s trade.", p.Symbol),
+			add(Step{ID: fmt.Sprintf("stop:%d", p.ID), Title: fmt.Sprintf("Add a stop to your %s trade.", tradeName(in, p.Symbol)),
 				Body:   "A stop is the price where you'd sell to limit a loss. Choosing it calmly now is easier than in the middle of a drop.",
 				Action: "Open my journal", Link: "/journal"})
 		}
@@ -463,10 +477,29 @@ func display(a Asset) string {
 	return plain.Short(a.Report.Name, a.Symbol)
 }
 
+// tradeName names an open trade: the asset's or token's name when it's on the
+// watchlist, otherwise its symbol (a token's is its long address, shortened).
+func tradeName(in Input, symbol string) string {
+	for _, a := range in.Assets {
+		if a.Symbol == symbol {
+			return display(a)
+		}
+	}
+	for _, b := range in.Tokens {
+		if b.Address == symbol && b.Symbol != "" {
+			return b.Symbol
+		}
+	}
+	if token.LooksLikeAddress(symbol) {
+		return symbol[:6] + "…"
+	}
+	return symbol
+}
+
 func horizonPhrase(k string) string {
 	switch k {
 	case "1d":
-		return "tomorrow"
+		return "the next trading day"
 	case "1w":
 		return "the next week"
 	case "1m":

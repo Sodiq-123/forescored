@@ -12,13 +12,18 @@ import (
 )
 
 const (
-	eps       = 1e-10
-	minTrain  = 3 * 252 // bars of fitted rows before the first test point
-	testBars  = 5 * 252 // walk-forward test window (most recent years)
-	refitStep = 63      // refit quarterly inside the test window
+	eps        = 1e-10
+	trainYears = 3 // fitted rows before the first test point
+	testYears  = 5 // walk-forward test window (most recent years)
 )
 
-var windows = [3]int{5, 22, 66}
+// windowsFor gives the bars in a week, a month and a quarter.
+func windowsFor(barsPerYear int) [3]int {
+	if barsPerYear > 300 { // trades every day (crypto)
+		return [3]int{7, 30, 90}
+	}
+	return [3]int{5, 22, 66}
+}
 
 // Eval is the walk-forward record of the HAR forecast against the naive one.
 type Eval struct {
@@ -48,10 +53,11 @@ type series struct {
 	r2   []float64 // cumulative sum of squared log returns: r2[i] = Σ r_k², k ≤ i
 	logp []float64
 	n    int
+	win  [3]int // HAR windows, in bars
 }
 
-func newSeries(closes []float64) *series {
-	s := &series{n: len(closes), r2: make([]float64, len(closes)), logp: make([]float64, len(closes))}
+func newSeries(closes []float64, win [3]int) *series {
+	s := &series{n: len(closes), win: win, r2: make([]float64, len(closes)), logp: make([]float64, len(closes))}
 	for i, c := range closes {
 		s.logp[i] = math.Log(c)
 		if i > 0 {
@@ -69,7 +75,7 @@ func newSeries(closes []float64) *series {
 func (s *series) rv(a, b int) float64 { return (s.r2[b] - s.r2[a]) / float64(b-a) }
 
 func (s *series) x(t int) [4]float64 {
-	return [4]float64{1, math.Log(s.rv(t-windows[0], t) + eps), math.Log(s.rv(t-windows[1], t) + eps), math.Log(s.rv(t-windows[2], t) + eps)}
+	return [4]float64{1, math.Log(s.rv(t-s.win[0], t) + eps), math.Log(s.rv(t-s.win[1], t) + eps), math.Log(s.rv(t-s.win[2], t) + eps)}
 }
 
 // naive is the engine's previous scaling: 63-bar historical variance.
@@ -130,10 +136,11 @@ func logDot(b, x [4]float64) float64 {
 
 // Model fits the HAR forecast for an h-bar horizon on a daily close series,
 // scores it walk-forward and returns today's forecast. It returns nil when the
-// history is too short to fit.
-func Model(closes []float64, dates []string, h int) *Forecast {
-	s := newSeries(closes)
-	first := windows[2] + 1
+// history is too short to fit. barsPerYear is 252, or 365 for crypto.
+func Model(closes []float64, dates []string, h, barsPerYear int) *Forecast {
+	s := newSeries(closes, windowsFor(barsPerYear))
+	first := s.win[2] + 1
+	minTrain, testBars, refitStep := trainYears*barsPerYear, testYears*barsPerYear, barsPerYear/4
 	last := s.n - 1
 	if h < 1 || last-h-first < minTrain {
 		return nil

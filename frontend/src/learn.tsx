@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Learned, type ModelRead, type ReminderSet, type Suggestion } from './api'
-import { useAuth } from './auth'
+import { useAuth } from './session'
 import { Loading } from './components'
+import { fmtDate } from './format'
 
 const money = (x: number) => `${x < 0 ? '−' : ''}$${Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '')
+const day = (iso?: string) => (iso ? fmtDate(iso) : '')
 
 // ------------------------------------------------------------- Today
 
@@ -73,10 +74,12 @@ export function SuggestionCard() {
 
 // ------------------------------------------------------------- Journal
 
-/** "Worth a look" facts from your own record, shown while planning a trade. */
+/** "Worth a look" facts from your own record, shown while planning a trade.
+ * Give it key={symbol}: an answer for one symbol must not carry over to the next. */
 export function WorthALook({ symbol, amount, entry, stop, fee }: { symbol: string; amount?: number; entry?: number; stop?: number; fee: number }) {
   const [set, setSet] = useState<ReminderSet | null>(null)
   const [done, setDone] = useState('')
+  const [err, setErr] = useState('')
   const [why, setWhy] = useState(false)
   useEffect(() => {
     if (!symbol) return
@@ -95,8 +98,14 @@ export function WorthALook({ symbol, amount, entry, stop, fee }: { symbol: strin
     const gapped = amount - qty * stop * (1 - set.gapPct) * (1 - fee)
     return ` On this trade, the same gap would turn the planned ${money(planned)} loss into about ${money(gapped)}.`
   }
-  const answer = (a: 'noted' | 'muted') => {
-    api.answerReminder(set.class, a, set.items[0].title).catch(() => {})
+  const answer = async (a: 'noted' | 'muted') => {
+    setErr('')
+    try {
+      await api.answerReminder(set.class, a, set.items[0].title)
+    } catch (e) {
+      setErr((e as Error).message)
+      return
+    }
     setDone(a === 'noted' ? 'Noted.' : `Reminders are off for ${set.classLabel} trades. Turn them back on under About you → What it’s learned.`)
   }
   return (
@@ -113,6 +122,7 @@ export function WorthALook({ symbol, amount, entry, stop, fee }: { symbol: strin
         <button className="small" onClick={() => answer('muted')}>Not on {set.classLabel} trades</button>
         <button className="linkish small" onClick={() => setWhy(!why)} aria-expanded={why}>{why ? 'Hide why' : 'Why this?'}</button>
       </div>
+      {err && <p className="small down">{err}</p>}
       {why && (
         <ul className="sug-why">
           <li>These are counts from your own closed trades, not predictions.</li>
@@ -143,6 +153,7 @@ export function LearnedSection() {
   const { refresh } = useAuth()
   const [d, setD] = useState<Learned | null>(null)
   const [err, setErr] = useState('')
+  const [now] = useState(() => Date.now())
   const load = useCallback(() => api.learned().then(setD).catch((e) => setErr((e as Error).message)), [])
   useEffect(() => {
     load()
@@ -195,7 +206,7 @@ export function LearnedSection() {
                 <span className={`small ${s.answer === 'yes' ? 'up' : 'muted'}`}>{answerText(s)}</span>
                 <span className="learn-act">
                   {s.answer === 'yes' && s.kind !== 'reminder' && <button className="linkish small" onClick={() => act(() => api.answerSuggestion(s.id, 'undo'), s.kind === 'horizon' || s.kind === 'detail' || s.kind === 'level')}>Undo</button>}
-                  {s.answer === 'no' && s.snoozeUntil && new Date(s.snoozeUntil) > new Date() && <button className="linkish small" onClick={() => act(() => api.answerSuggestion(s.id, 'again'))}>Ask again</button>}
+                  {s.answer === 'no' && s.snoozeUntil && Date.parse(s.snoozeUntil) > now && <button className="linkish small" onClick={() => act(() => api.answerSuggestion(s.id, 'again'))}>Ask again</button>}
                 </span>
               </div>
             ))}
@@ -339,6 +350,9 @@ function ModelCard({ m, onClear }: { m: ModelRead; onClear: () => void }) {
             <p className="small faint" style={{ margin: '12px 0 0', lineHeight: 1.55 }}>An early read is a hint, not a finding. From {m.full} trades ({m.full - m.trades} more) it runs the full test: it picks the question on your earlier trades, checks it on later ones it hasn’t seen, and must pass the luck check. It earns ✓ only if it passes.</p>
           )}
         </>
+      )}
+      {m.practice > 0 && f && (
+        <p className="small faint" style={{ margin: '12px 0 0', lineHeight: 1.55 }}>Practice buys are weighted by how often such months really happen, so the percentages can differ a little from the plain counts.</p>
       )}
       {m.practice > 0 && (
         <div className="row" style={{ gap: 10, marginTop: 12, flexWrap: 'wrap' }}>

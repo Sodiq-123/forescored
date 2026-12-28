@@ -94,7 +94,7 @@ func (t *Trainer) Age() time.Duration {
 	return time.Since(oldest)
 }
 
-// Dir returns the direction model for an asset class and horizon key.
+// DirFor returns the direction model for an asset class and horizon key.
 func (t *Trainer) DirFor(class market.AssetClass, horizon string) *DirModel {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -178,7 +178,7 @@ func (t *Trainer) DirSummaries() []DirSummary {
 }
 
 // Train loads every universe asset and retrains all pooled models.
-func (t *Trainer) Train(ctx context.Context) error {
+func (t *Trainer) Train(ctx context.Context) (err error) {
 	t.mu.Lock()
 	if t.prog.Running {
 		t.mu.Unlock()
@@ -186,7 +186,14 @@ func (t *Trainer) Train(ctx context.Context) error {
 	}
 	t.prog = Progress{Running: true, Stage: "loading assets", LastRun: t.prog.LastRun}
 	t.mu.Unlock()
-	defer t.setProg(func(p *Progress) { p.Running = false; p.Stage = ""; p.LastRun = time.Now() })
+	defer func() {
+		t.setProg(func(p *Progress) {
+			p.Running, p.Stage, p.LastRun = false, "", time.Now()
+			if err != nil {
+				p.LastError = err.Error()
+			}
+		})
+	}()
 
 	// Load every symbol once.
 	seen := map[string]bool{}
@@ -237,7 +244,12 @@ func (t *Trainer) Train(ctx context.Context) error {
 			if directional[s] {
 				assets[s] = FromMatrix(s, ser.Meta.Name, class, mat)
 			}
-			if ivs := members.intervalsFor(s, mat.Dates[0]); len(ivs) > 0 && class == market.ClassEquity {
+			ivs := members.intervalsFor(s, mat.Dates[0])
+			if WrongCompany(mat.Dates, mat.Close, func(d string) bool { return d >= compactFrom && members.MemberOn(s, d) }) {
+				t.Log.Warn("pooled: prices belong to another company that took over the ticker", "symbol", s)
+				ivs = nil
+			}
+			if len(ivs) > 0 && class == market.ClassEquity {
 				a := FromMatrixCompact(s, ser.Meta.Name, class, mat, compactFrom)
 				a.Member = ivs
 				stocks = append(stocks, a)
@@ -260,7 +272,10 @@ func (t *Trainer) Train(ctx context.Context) error {
 				continue // see skipYearly
 			}
 			t.setProg(func(p *Progress) { p.Stage = fmt.Sprintf("direction model: %s %s", pool, h.Key) })
-			m, err := TrainDir(pool, h, list, t.Config)
+			m, err := TrainDir(ctx, pool, h, list, t.Config)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err != nil {
 				t.Log.Warn("pooled: direction train failed", "pool", pool, "h", h.Key, "err", err)
 				continue
@@ -298,7 +313,10 @@ func (t *Trainer) Train(ctx context.Context) error {
 				continue // see skipYearly
 			}
 			t.setProg(func(p *Progress) { p.Stage = fmt.Sprintf("ranking model: %s %s", uni, h.Key) })
-			m, err := TrainRank(uni, h, list, t.Config)
+			m, err := TrainRank(ctx, uni, h, list, t.Config)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err != nil {
 				t.Log.Warn("pooled: rank train failed", "universe", uni, "h", h.Key, "err", err)
 				continue
@@ -320,9 +338,7 @@ func (t *Trainer) Train(ctx context.Context) error {
 		t.Log.Warn("pooled: meme ranking", "err", err)
 	}
 	if len(newDir) == 0 && len(newRank) == 0 {
-		err := fmt.Errorf("no pooled model could be trained (%d assets loaded, %d failed)", len(assets), len(failed))
-		t.setProg(func(p *Progress) { p.LastError = err.Error() })
-		return err
+		return fmt.Errorf("no pooled model could be trained (%d assets loaded, %d failed)", len(assets), len(failed))
 	}
 	return nil
 }
@@ -377,7 +393,10 @@ func (t *Trainer) trainMeme(ctx context.Context) error {
 			continue
 		}
 		t.setProg(func(p *Progress) { p.Stage = "ranking model: meme " + h.Key })
-		m, err := TrainRank("meme", h, list, cfg)
+		m, err := TrainRank(ctx, "meme", h, list, cfg)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			t.Log.Warn("meme ranking: train failed", "h", h.Key, "err", err)
 			continue
@@ -424,14 +443,22 @@ func (t *Trainer) load() {
 	}
 	for _, b := range bodies["dir"] {
 		var m DirModel
-		if json.Unmarshal(b, &m) == nil {
-			t.dir[m.Pool+"/"+m.Horizon] = &m
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Log.Warn("pooled: skip unreadable direction model", "err", err)
+			continue
 		}
+		if m.Pool == PoolCrypto && m.Windows != cryptoWindows {
+			t.Log.Warn("pooled: skip crypto direction model trained on inputs of a different length; retrain to get it back", "h", m.Horizon)
+			continue
+		}
+		t.dir[m.Pool+"/"+m.Horizon] = &m
 	}
 	for _, b := range bodies["rank"] {
 		var m RankModel
-		if json.Unmarshal(b, &m) == nil {
-			t.rank[m.Universe+"/"+m.Horizon] = &m
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Log.Warn("pooled: skip unreadable ranking model", "err", err)
+			continue
 		}
+		t.rank[m.Universe+"/"+m.Horizon] = &m
 	}
 }

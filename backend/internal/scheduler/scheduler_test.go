@@ -68,3 +68,17 @@ func TestNextSlot(t *testing.T) {
 		}
 	}
 }
+
+// Clocks go forward over 01:30 in London on 29 March 2026. The next day's run
+// must be back at 01:30, not an hour late.
+func TestNextSlotAcrossClockChange(t *testing.T) {
+	tz, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Skip(err)
+	}
+	s := &Scheduler{Times: []string{"01:30"}, TZ: tz}
+	from := time.Date(2026, 3, 29, 12, 0, 0, 0, tz)
+	if got, want := s.next(from), time.Date(2026, 3, 30, 1, 30, 0, 0, tz); !got.Equal(want) {
+		t.Errorf("next(%v) = %v, want %v", from, got, want)
+	}
+}

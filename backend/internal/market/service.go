@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +37,7 @@ type Service struct {
 	fngAt    time.Time
 	fngC     *politeClient
 	fundC    *politeClient
+	hyperC   *http.Client
 	optC     *politeClient
 
 	coolMu   sync.Mutex
@@ -55,9 +58,6 @@ func (s *Service) coolingDown(p string) bool {
 func (s *Service) markRateLimited(p string) {
 	s.coolMu.Lock()
 	defer s.coolMu.Unlock()
-	if s.cooldown == nil {
-		s.cooldown = map[string]time.Time{}
-	}
 	s.cooldown[p] = time.Now().Add(providerCooldown)
 }
 
@@ -69,12 +69,28 @@ func NewService(cache Cache, maxAge time.Duration, twelveDataKey, coinGeckoKey s
 		ps = append(ps, NewTwelveData(twelveDataKey))
 	}
 	ps = append(ps, NewNasdaqPrices(), NewCoinGecko(coinGeckoKey))
-	return &Service{providers: ps, yahoo: y, cache: cache, maxAge: maxAge, log: log, fngC: newPoliteClient(time.Second)}
+	s := NewServiceWithProviders(cache, maxAge, log, ps...)
+	s.yahoo = y
+	return s
 }
 
 // NewServiceWithProviders is used by tests and offline runs.
 func NewServiceWithProviders(cache Cache, maxAge time.Duration, log *slog.Logger, ps ...Provider) *Service {
-	return &Service{providers: ps, cache: cache, maxAge: maxAge, log: log, fngC: newPoliteClient(time.Second)}
+	return &Service{
+		providers: ps, cache: cache, maxAge: maxAge, log: log, cooldown: map[string]time.Time{},
+		fngC:   newPoliteClient(time.Second),
+		fundC:  newPoliteClient(2100 * time.Millisecond),
+		hyperC: &http.Client{Timeout: 30 * time.Second},
+		optC:   newPoliteClient(600 * time.Millisecond),
+	}
+}
+
+// put caches a series. A failed write only costs a repeat download, so it is
+// logged rather than returned.
+func (s *Service) put(key string, ser *Series) {
+	if err := s.cache.Put(key, ser); err != nil {
+		s.log.Warn("price cache write failed", "symbol", key, "err", err)
+	}
 }
 
 // Series returns daily history. force=true bypasses the freshness check.
@@ -95,10 +111,14 @@ func (s *Service) Series(ctx context.Context, symbol string, force bool) (*Serie
 	if fresh && !force {
 		return cached, nil
 	}
+	if cached != nil && cached.Meta.Ended != "" && time.Since(cached.FetchedAt) < endedRecheck {
+		return cached, nil // even when forced: there is nothing newer to get
+	}
 	if ser, ok := s.topUp(ctx, symbol, cached); ok {
 		return ser, nil
 	}
 	var errs []string
+	stub := false // the full-history provider no longer has the history
 	for _, p := range s.providers {
 		if s.coolingDown(p.Name()) {
 			errs = append(errs, p.Name()+": cooling down after rate limit")
@@ -115,16 +135,32 @@ func (s *Service) Series(ctx context.Context, symbol string, force bool) (*Serie
 		}
 		if err == nil && len(ser.Bars) > 0 {
 			// Prefer a longer cached history over a short fallback history
-			// (e.g. CoinGecko's 365 days) by splicing the fresh tail on.
-			if cached != nil && len(cached.Bars) > len(ser.Bars) && cached.Meta.Provider != ser.Meta.Provider {
+			// (e.g. CoinGecko's 365 days) by splicing the fresh tail on. Only
+			// a full download from the cache's own full-history provider
+			// replaces it outright.
+			_, full := p.(RecentFetcher)
+			if cached != nil && cached.Bars[0].Date < ser.Bars[0].Date && !(full && cached.Meta.Provider == ser.Meta.Provider) {
 				ser = splice(cached, ser)
 			}
-			_ = s.cache.Put(symbol, ser)
-			return ser, nil
+			if cached == nil || !muchShorter(ser, cached) {
+				s.put(symbol, ser)
+				return ser, nil
+			}
+			stub = stub || full
+			err = fmt.Errorf("only %d bars, against %d stored", len(ser.Bars), len(cached.Bars))
 		}
 		errs = append(errs, fmt.Sprintf("%s: %v", p.Name(), err))
 		if ctx.Err() != nil {
 			break
+		}
+	}
+	if cached != nil && stub {
+		if last := cached.Last().Date; last < time.Now().AddDate(0, 0, -endedAfter).Format(time.DateOnly) {
+			ended := *cached
+			ended.Meta.Ended, ended.FetchedAt = last, time.Now()
+			s.put(symbol, &ended)
+			s.log.Info("series has ended; keeping its stored history", "symbol", symbol, "last", last, "errors", errs)
+			return &ended, nil
 		}
 	}
 	if cached != nil {
@@ -133,6 +169,20 @@ func (s *Service) Series(ctx context.Context, symbol string, force bool) (*Serie
 	}
 	return nil, fmt.Errorf("no provider could serve %s (%s)", symbol, strings.Join(errs, "; "))
 }
+
+const (
+	// endedAfter is how many days without a new bar make a series ended rather
+	// than caught in a provider's bad day.
+	endedAfter = 10
+	// endedRecheck is how long an ended series is served without asking again.
+	endedRecheck = 30 * 24 * time.Hour
+)
+
+// muchShorter reports whether a download has lost most of the stored history.
+// Yahoo answers with a single bar once a company is acquired or delisted, and
+// with the newcomer's few weeks when its ticker is reused. Storing that wiped
+// out KVUE's history, so such a download never replaces the stored series.
+func muchShorter(fresh, stored *Series) bool { return 2*len(fresh.Bars) < len(stored.Bars) }
 
 // RecentFetcher is implemented by providers that can return just the latest
 // bars.
@@ -197,9 +247,12 @@ func (s *Service) topUp(ctx context.Context, symbol string, cached *Series) (*Se
 			out.Bars = append(out.Bars, b)
 		}
 	}
-	out.Meta.Price, out.Meta.PriceTime = recent.Meta.Price, recent.Meta.PriceTime
+	// Everything but the name: the UTC offset in particular changes with
+	// daylight saving, and features use it to order market closes.
+	out.Meta = recent.Meta
+	out.Meta.Name = firstNonEmpty(cached.Meta.Name, recent.Meta.Name)
 	out.FetchedAt = time.Now()
-	_ = s.cache.Put(symbol, &out)
+	s.put(symbol, &out)
 	return &out, true
 }
 
@@ -222,19 +275,61 @@ func Coarse(s *Series) bool {
 	return float64(flat)/float64(n-start) > 0.15
 }
 
+// splice extends a cached history with a fallback provider's newer bars.
+//
+// Providers disagree on price level: dividends may or may not be adjusted, a
+// split may have happened since the cache was written, and Nasdaq stands an
+// ETF in for an index (SPY for ^GSPC, a tenth of its level). Joining the two
+// as they are would put a fake crash at the seam, so one side is rescaled by
+// their ratio on shared days. The old side moves to today's prices, except
+// for a proxied index, which must stay in index points. Without shared days
+// the ratio is unknown and the fresh history is used alone.
 func splice(old, fresh *Series) *Series {
-	first := fresh.Bars[0].Date
-	out := *fresh
-	out.Bars = nil
-	for _, b := range old.Bars {
-		if b.Date < first {
-			out.Bars = append(out.Bars, b)
+	const minShared, maxShared = 3, 10
+	freshClose := make(map[string]float64, len(fresh.Bars))
+	for _, b := range fresh.Bars {
+		freshClose[b.Date] = b.Close
+	}
+	// The last cached bar may be an unfinished session: prefer the fresh one.
+	kept := old.Bars
+	if _, ok := freshClose[old.Last().Date]; ok {
+		kept = kept[:len(kept)-1]
+	}
+	var ratios []float64 // old price / fresh price, latest shared days
+	for i := len(kept) - 1; i >= 0 && len(ratios) < maxShared; i-- {
+		if c := freshClose[kept[i].Date]; c > 0 && kept[i].Close > 0 {
+			ratios = append(ratios, kept[i].Close/c)
 		}
 	}
-	out.Bars = append(out.Bars, fresh.Bars...)
+	if len(ratios) < minShared {
+		return fresh
+	}
+	slices.Sort(ratios)
+	ratio := ratios[len(ratios)/2]
+
+	oldScale, freshScale := 1/ratio, 1.0
+	if _, proxied := nasdaqProxies[strings.ToUpper(fresh.Meta.Symbol)]; proxied && fresh.Meta.Provider == "nasdaq" {
+		oldScale, freshScale = 1, ratio
+	}
+	out := *fresh
+	out.Bars = make([]Bar, 0, len(old.Bars)+len(fresh.Bars))
+	for _, b := range kept {
+		out.Bars = append(out.Bars, scaled(b, oldScale))
+	}
+	lastKept := kept[len(kept)-1].Date
+	for _, b := range fresh.Bars {
+		if b.Date > lastKept {
+			out.Bars = append(out.Bars, scaled(b, freshScale))
+		}
+	}
+	out.Meta.Price *= freshScale
 	out.Meta.Name = firstNonEmpty(old.Meta.Name, fresh.Meta.Name)
-	out.Meta.GMTOffset = old.Meta.GMTOffset
 	return &out
+}
+
+func scaled(b Bar, k float64) Bar {
+	b.Open, b.High, b.Low, b.Close = b.Open*k, b.High*k, b.Low*k, b.Close*k
+	return b
 }
 
 func (s *Service) Search(ctx context.Context, q string) ([]SearchResult, error) {
@@ -287,11 +382,20 @@ func (s *Service) FearGreed(ctx context.Context) (map[string]float64, error) {
 	if s.fng != nil && time.Since(s.fngAt) < 6*time.Hour {
 		return s.fng, nil
 	}
-	body, err := s.fngC.get(ctx, "https://api.alternative.me/fng/?limit=0&format=json", nil)
+	out, err := s.fetchFearGreed(ctx)
 	if err != nil {
 		if s.fng != nil {
 			return s.fng, nil
 		}
+		return nil, err
+	}
+	s.fng, s.fngAt = out, time.Now()
+	return out, nil
+}
+
+func (s *Service) fetchFearGreed(ctx context.Context) (map[string]float64, error) {
+	body, err := s.fngC.get(ctx, "https://api.alternative.me/fng/?limit=0&format=json", nil)
+	if err != nil {
 		return nil, err
 	}
 	var r struct {
@@ -305,10 +409,15 @@ func (s *Service) FearGreed(ctx context.Context) (map[string]float64, error) {
 	}
 	out := make(map[string]float64, len(r.Data))
 	for _, d := range r.Data {
-		v, _ := strconv.ParseFloat(d.Value, 64)
-		ts, _ := strconv.ParseInt(d.Timestamp, 10, 64)
+		v, verr := strconv.ParseFloat(d.Value, 64)
+		ts, terr := strconv.ParseInt(d.Timestamp, 10, 64)
+		if verr != nil || terr != nil {
+			continue
+		}
 		out[time.Unix(ts, 0).UTC().Format("2006-01-02")] = v
 	}
-	s.fng, s.fngAt = out, time.Now()
+	if len(out) == 0 {
+		return nil, errors.New("fear & greed index: empty response")
+	}
 	return out, nil
 }

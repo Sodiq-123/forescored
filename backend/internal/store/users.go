@@ -143,12 +143,31 @@ func (s *Store) TouchLogin(ctx context.Context, uid int64) error {
 	return err
 }
 
+// UpdateAccount changes the name and email. A new email cancels reset links
+// already sent to the old one.
 func (s *Store) UpdateAccount(ctx context.Context, uid int64, name, email string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET name = $1, email = $2 WHERE id = $3`, strings.TrimSpace(name), NormEmail(email), uid)
-	if isUnique(err) {
-		return ErrEmailTaken
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	defer tx.Rollback()
+	var moved bool
+	err = tx.QueryRowContext(ctx, `UPDATE users u SET name = $1, email = $2 FROM users old
+		WHERE u.id = $3 AND old.id = u.id RETURNING old.email <> u.email`, strings.TrimSpace(name), NormEmail(email), uid).Scan(&moved)
+	switch {
+	case isUnique(err):
+		return ErrEmailTaken
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	}
+	if moved {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE user_id = $1`, uid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SetPassword changes the password and signs out every session except keep
@@ -162,13 +181,19 @@ func (s *Store) SetPassword(ctx context.Context, uid int64, hash string, keep []
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = $1 WHERE id = $2`, hash, uid); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1 AND ($2::bytea IS NULL OR token_hash <> $2)`, uid, keep); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE user_id = $1`, uid); err != nil {
+	if err := endAccess(ctx, tx, uid, keep); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// endAccess ends a person's sessions (except keep) and reset links.
+func endAccess(ctx context.Context, tx *sql.Tx, uid int64, keep []byte) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1 AND ($2::bytea IS NULL OR token_hash <> $2)`, uid, keep); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE user_id = $1`, uid)
+	return err
 }
 
 // OwnerID is the first admin: the person the server's Telegram alerts go to.
@@ -215,37 +240,37 @@ func (s *Store) Users(ctx context.Context) ([]UserRow, error) {
 // ErrLastAdmin stops the last active admin being removed or demoted.
 var ErrLastAdmin = errors.New("this is the only active admin; make someone else an admin first")
 
-// otherAdmins counts active admins other than uid.
-func otherAdmins(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, uid int64) (int, error) {
-	var n int
-	err := q.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE role = 'admin' AND NOT disabled AND id <> $1`, uid).Scan(&n)
-	return n, err
-}
-
 // SetRole and SetDisabled refuse to leave the server without an admin.
 func (s *Store) SetRole(ctx context.Context, uid int64, role string) error {
-	return s.adminChange(ctx, uid, role != auth.RoleAdmin, `UPDATE users SET role = $1 WHERE id = $2`, role, uid)
+	return s.adminChange(ctx, uid, role != auth.RoleAdmin, func(tx *sql.Tx) error {
+		return affected(tx.ExecContext(ctx, `UPDATE users SET role = $1 WHERE id = $2`, role, uid))
+	})
 }
 
 func (s *Store) SetDisabled(ctx context.Context, uid int64, disabled bool) error {
-	if err := s.adminChange(ctx, uid, disabled, `UPDATE users SET disabled = $1 WHERE id = $2`, disabled, uid); err != nil {
-		return err
-	}
-	if disabled {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, uid)
-		return err
-	}
-	return nil
+	return s.adminChange(ctx, uid, disabled, func(tx *sql.Tx) error {
+		if disabled {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, uid); err != nil {
+				return err
+			}
+		}
+		return affected(tx.ExecContext(ctx, `UPDATE users SET disabled = $1 WHERE id = $2`, disabled, uid))
+	})
 }
 
 // DeleteUser removes the account and everything that belongs to it.
 func (s *Store) DeleteUser(ctx context.Context, uid int64) error {
-	return s.adminChange(ctx, uid, true, `DELETE FROM users WHERE id = $1`, uid)
+	return s.adminChange(ctx, uid, true, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = $1`, JournalSettingsKey(uid)); err != nil {
+			return err
+		}
+		return affected(tx.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, uid))
+	})
 }
 
-func (s *Store) adminChange(ctx context.Context, uid int64, removesAdmin bool, q string, args ...any) error {
+// adminChange runs change in a transaction, first checking (when the change
+// could take an admin away) that another active admin remains.
+func (s *Store) adminChange(ctx context.Context, uid int64, removesAdmin bool, change func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -263,15 +288,16 @@ func (s *Store) adminChange(ctx context.Context, uid int64, removesAdmin bool, q
 			return err
 		}
 		if role == auth.RoleAdmin && !disabled {
-			if n, err := otherAdmins(ctx, tx, uid); err != nil {
+			var others int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE role = 'admin' AND NOT disabled AND id <> $1`, uid).Scan(&others); err != nil {
 				return err
-			} else if n == 0 {
+			}
+			if others == 0 {
 				return ErrLastAdmin
 			}
 		}
 	}
-	res, err := tx.ExecContext(ctx, q, args...)
-	if err := affected(res, err); err != nil {
+	if err := change(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -279,29 +305,37 @@ func (s *Store) adminChange(ctx context.Context, uid int64, removesAdmin bool, q
 
 // ------------------------------------------------------------------- sessions
 
-func (s *Store) CreateSession(ctx context.Context, hash []byte, uid int64, userAgent, ip string) error {
+// CreateSession signs a person in on one device. passwordHash is the hash
+// their password was checked against: if a reset has replaced it since, no
+// session is made and the result is ErrNotFound.
+func (s *Store) CreateSession(ctx context.Context, hash []byte, uid int64, passwordHash, userAgent, ip string) error {
 	if len(userAgent) > 300 {
 		userAgent = userAgent[:300]
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(token_hash, user_id, expires_at, user_agent, ip) VALUES($1,$2,$3,$4,$5)`,
-		hash, uid, now().Add(auth.SessionTTL), userAgent, ip)
-	return err
+	userAgent = strings.ToValidUTF8(userAgent, "") // browsers send any bytes; Postgres refuses them
+	// FOR SHARE waits for a password change in progress, then checks again.
+	return affected(s.db.ExecContext(ctx, `INSERT INTO sessions(token_hash, user_id, expires_at, user_agent, ip)
+		SELECT $1, id, $3, $4, $5 FROM users WHERE id = $2 AND password_hash = $6 AND NOT disabled FOR SHARE`,
+		hash, uid, now().Add(auth.SessionTTL), userAgent, ip, passwordHash))
 }
 
 // SessionUser returns the user for a live session, extending the session
-// (at most once an hour) so active people stay signed in.
-func (s *Store) SessionUser(ctx context.Context, hash []byte) (*auth.User, error) {
+// (at most once an hour) so active people stay signed in. When extended is
+// true the cookie needs extending too.
+func (s *Store) SessionUser(ctx context.Context, hash []byte) (u *auth.User, extended bool, err error) {
 	var seen time.Time
-	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, s.last_seen_at
+	u, err = scanUser(s.db.QueryRowContext(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, hash), &seen)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if time.Since(seen) > time.Hour {
-		_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = now(), expires_at = $2 WHERE token_hash = $1`, hash, now().Add(auth.SessionTTL))
+	if time.Since(seen) <= time.Hour {
+		return u, false, nil
 	}
-	return u, nil
+	// The session still works if this fails; the next request tries again.
+	_, err = s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = now(), expires_at = $2 WHERE token_hash = $1`, hash, now().Add(auth.SessionTTL))
+	return u, err == nil, nil
 }
 
 func (s *Store) DeleteSession(ctx context.Context, hash []byte) error {
@@ -346,7 +380,8 @@ func (s *Store) RevokeSession(ctx context.Context, uid, id int64, current []byte
 	return affected(res, err)
 }
 
-// PurgeExpired deletes dead sessions, used reset links and expired invites.
+// PurgeExpired deletes dead sessions, used reset links and old
+// usage and learning events. Invites are kept: the admin page lists them.
 func (s *Store) PurgeExpired(ctx context.Context) error {
 	for _, q := range []string{
 		`DELETE FROM sessions WHERE expires_at < now()`,
@@ -431,19 +466,35 @@ func (s *Store) CreateReset(ctx context.Context, hash []byte, uid int64, ttl tim
 }
 
 // UseReset consumes a reset link and sets the new password, signing out
-// every session.
+// every session. If anything fails the link still works.
 func (s *Store) UseReset(ctx context.Context, hash []byte, newHash string) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
 	var uid int64
-	err := s.db.QueryRowContext(ctx, `UPDATE password_resets r SET used_at = now() FROM users u
+	err = tx.QueryRowContext(ctx, `UPDATE users u SET password_hash = $2 FROM password_resets r
 		WHERE r.token_hash = $1 AND r.used_at IS NULL AND r.expires_at > now() AND u.id = r.user_id AND NOT u.disabled
-		RETURNING r.user_id`, hash).Scan(&uid)
+		RETURNING u.id`, hash, newHash).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrResetInvalid
 	}
 	if err != nil {
 		return 0, err
 	}
-	return uid, s.SetPassword(ctx, uid, newHash, nil)
+	// Of two simultaneous uses, the second waits above and finds the link gone here.
+	err = affected(tx.ExecContext(ctx, `DELETE FROM password_resets WHERE token_hash = $1`, hash))
+	if errors.Is(err, ErrNotFound) {
+		return 0, ErrResetInvalid
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err := endAccess(ctx, tx, uid, nil); err != nil {
+		return 0, err
+	}
+	return uid, tx.Commit()
 }
 
 // ------------------------------------------------------------------- profiles

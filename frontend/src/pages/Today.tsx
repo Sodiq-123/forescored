@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Today as TodayData, type TodayRange, type TodayStep } from '../api'
-import { useMe } from '../auth'
+import { useMe } from '../session'
 import { Loading, SearchBox } from '../components'
-import { ago, price } from '../format'
+import { ago, money } from '../format'
+import { useLatest } from '../hooks'
 import { SuggestionCard } from '../learn'
 
 type H = TodayRange['key']
@@ -16,7 +17,6 @@ const sp = (x: number) => {
   const v = Math.abs(x * 100)
   return `${x > 0 ? '+' : x < 0 ? '−' : ''}${v.toFixed(v >= 10 || v === 0 ? 0 : 1)}%`
 }
-const money = (x: number, cur: string) => (cur === 'USD' || !cur ? `$${price(x)}` : `${price(x)} ${cur}`)
 const tokenMoney = (x: number) => (!x ? '—' : x >= 1 ? `$${x.toFixed(2)}` : `$${x.toFixed(Math.min(12, 3 - Math.floor(Math.log10(x))))}`)
 
 function Change({ x }: { x: number }) {
@@ -35,7 +35,8 @@ export default function Today() {
   const [err, setErr] = useState('')
   const [h, setH] = useState<H>(me.settings.horizon)
 
-  const load = useCallback(() => api.today().then(setData).catch((e) => setErr((e as Error).message)), [])
+  const latest = useLatest()
+  const load = useCallback(() => latest(api.today(), (d) => { setData(d); setErr('') }, (e) => setErr(e.message)), [latest])
   useEffect(() => {
     load()
     const id = setInterval(load, 60_000)
@@ -55,7 +56,7 @@ export default function Today() {
       </div>
       {err && <div className="callout bad">{err}</div>}
       <SuggestionCard />
-      {!data ? <Loading label="Putting your day together…" /> : (
+      {!data ? !err && <Loading label="Putting your day together…" /> : (
         <>
           <Briefing data={data} />
           <OneThing step={data.step} onChange={load} />
@@ -104,14 +105,21 @@ function Line({ l }: { l: TodayData['lines'][number] }) {
   )
 }
 
-function OneThing({ step, onChange }: { step: TodayStep | null; onChange: () => void }) {
+function OneThing({ step, onChange }: { step: TodayStep | null; onChange: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
   const act = async (action: 'skip' | 'undo') => {
     if (!step) return
     setBusy(true)
-    await api.todayStep(step.id, action).catch(() => {})
-    await onChange()
-    setBusy(false)
+    setErr('')
+    try {
+      await api.todayStep(step.id, action)
+      await onChange()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
   if (!step) {
     return (
@@ -146,6 +154,7 @@ function OneThing({ step, onChange }: { step: TodayStep | null; onChange: () => 
         <p className="tag label hide-phone">One thing to do today</p>
         <h2 id="onething-title">{step.title}</h2>
         <p>{step.body}</p>
+        {err && <p className="small down">{err}</p>}
       </div>
       <div className="acts">
         <Link to={step.link} className="btn primary" onClick={() => { api.todayStep(step.id, 'done').catch(() => {}) }}>{step.action}</Link>
@@ -157,14 +166,12 @@ function OneThing({ step, onChange }: { step: TodayStep | null; onChange: () => 
 
 function Ranges({ data, h, setH, simple }: { data: TodayData; h: H; setH: (h: H) => void; simple: boolean }) {
   const rows = data.rows.map((r) => ({ r, g: r.ranges.find((x) => x.key === h) }))
-  const scale = useMemo(() => {
-    const live = rows.flatMap(({ g }) => (g && g.available ? [g] : []))
-    let lo = Math.min(0, ...live.map((g) => g.p10))
-    let hi = Math.max(0, ...live.map((g) => g.p90))
-    if (hi - lo < 1e-6) { lo = -0.01; hi = 0.01 }
-    const pad = (hi - lo) * 0.04
-    return { lo: lo - pad, hi: hi + pad }
-  }, [rows])
+  const live = rows.flatMap(({ g }) => (g && g.available ? [g] : []))
+  let lo = Math.min(0, ...live.map((g) => g.p10))
+  let hi = Math.max(0, ...live.map((g) => g.p90))
+  if (hi - lo < 1e-6) { lo = -0.01; hi = 0.01 }
+  const pad = (hi - lo) * 0.04
+  const scale = { lo: lo - pad, hi: hi + pad }
   const pos = (x: number) => ((x - scale.lo) / (scale.hi - scale.lo)) * 100
   return (
     <section className="panel">

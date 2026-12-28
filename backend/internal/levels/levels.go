@@ -235,39 +235,7 @@ const (
 // Events replays every first touch of a level from above, using only data
 // available at that week, and records what happened next.
 func Events(b []Bar, level float64) []Event {
-	var out []Event
-	used := map[string]bool{} // one touch per leg
-	for w := 1; w < len(b); w++ {
-		s := swingAt(b, w)
-		if s == nil || used[s.HighDate] {
-			continue
-		}
-		r, prev := s.ratio(b[w].Close), s.ratio(b[w-1].Close)
-		if r < level-band || r > level+band || prev >= level-band {
-			continue // must arrive from above, into the band
-		}
-		used[s.HighDate] = true
-		e := Event{Date: b[w].Date, Entry: b[w].Close, Target: s.price(level - upMove), Stop: s.price(level + downMove), Outcome: "open",
-			Ret13w: math.NaN(), Ret26w: math.NaN()}
-		for k := w + 1; k < len(b) && k <= w+maxHold; k++ {
-			if b[k].Low <= e.Stop { // a week touching both counts as stopped
-				e.Outcome, e.Weeks = "stopped", k-w
-				break
-			}
-			if b[k].High >= e.Target {
-				e.Outcome, e.Weeks = "bounce", k-w
-				break
-			}
-		}
-		if w+13 < len(b) {
-			e.Ret13w = b[w+13].Close/e.Entry - 1
-		}
-		if w+26 < len(b) {
-			e.Ret26w = b[w+26].Close/e.Entry - 1
-		}
-		out = append(out, e)
-	}
-	return out
+	return eventsAll(b, []float64{level})[level]
 }
 
 // LevelStat summarises touches of one level.

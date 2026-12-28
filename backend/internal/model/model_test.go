@@ -104,3 +104,114 @@ func TestPurgedTrainingRows(t *testing.T) {
 		t.Fatalf("training label window overlaps test bar: %d+5 > %d", last, ds.Idx[50])
 	}
 }
+
+// A short, overlapping test span can be all "up"; that is not proof that the
+// next one is certain.
+func TestPlattNeverCertainFromOneClass(t *testing.T) {
+	preds, y := make([]float64, 60), make([]float64, 60)
+	for i := range preds {
+		preds[i], y[i] = 0.55+0.001*float64(i), 1
+	}
+	if p := FitPlatt(preds, y, 60).Apply(0.6); math.Abs(p-0.6) > 1e-9 {
+		t.Errorf("all-up history: 0.60 calibrated to %.4f, want it unchanged", p)
+	}
+}
+
+func TestAUCTies(t *testing.T) {
+	// Pairs: 0.5>0.2 win, 0.5=0.5 half, 0.9 beats both.
+	if got := AUC([]float64{0.2, 0.5, 0.5, 0.9}, []float64{0, 0, 1, 1}); got != 3.5/4 {
+		t.Errorf("AUC = %v, want 0.875", got)
+	}
+}
+
+// A model with no skill must look significant about as often as the p-value
+// says, even when year-long outcomes overlap almost completely.
+func TestPValueHoldsWithOverlappingOutcomes(t *testing.T) {
+	for _, c := range []struct{ n, h int }{{3000, 1}, {3000, 21}, {7000, 252}} {
+		const runs = 200
+		lucky := 0
+		for seed := range uint64(runs) {
+			rng := rand.New(rand.NewPCG(seed, uint64(c.h)))
+			price := make([]float64, c.n+c.h)
+			for i := 1; i < len(price); i++ {
+				price[i] = price[i-1] + rng.NormFloat64()
+			}
+			p, y, base, at := make([]float64, c.n), make([]float64, c.n), make([]float64, c.n), make([]int, c.n)
+			lean := 0.0
+			for i := range p {
+				lean = 0.95*lean + rng.NormFloat64()
+				p[i], base[i], at[i] = 0.5+0.01*lean, 0.55, i
+				if price[i+c.h] > price[i] {
+					y[i] = 1
+				}
+			}
+			if pairedP(p, y, base, at, c.h) < 0.10 {
+				lucky++
+			}
+		}
+		if share := float64(lucky) / runs; share > 0.17 || share < 0.04 {
+			t.Errorf("horizon %d: %.0f%% of skill-free models reach p < 0.10", c.h, 100*share)
+		}
+	}
+}
+
+func TestPairedPValue(t *testing.T) {
+	// 1,000 days on which the outcome alternates and the baseline says "up".
+	// The model says "down" on the given days.
+	score := func(horizon, copies int, down ...int) float64 {
+		var p, y, base []float64
+		var at []int
+		says := map[int]float64{}
+		for _, d := range down {
+			says[d] = 0.4
+		}
+		for i := range 1000 {
+			for range copies {
+				v := 0.6
+				if s, ok := says[i]; ok {
+					v = s
+				}
+				p, y, base, at = append(p, v), append(y, float64(i%2)), append(base, 0.6), append(at, i)
+			}
+		}
+		return pairedP(p, y, base, at, horizon)
+	}
+	if got := score(1, 1); got != 0.5 {
+		t.Errorf("a model identical to the baseline: p = %v, want 0.5", got)
+	}
+	if got := score(1, 1, 100, 300, 500); got < 0.1 { // three lucky coin flips: 1 in 8
+		t.Errorf("right on all of only 3 disagreements: p = %.3f", got)
+	}
+	if got := score(1, 1, 101, 301, 501); got < 0.8 {
+		t.Errorf("wrong on every disagreement: p = %.3f", got)
+	}
+	// 80 assets on one day are one day.
+	if one, many := score(1, 1, 100, 300, 500, 700), score(1, 80, 100, 300, 500, 700); math.Abs(one-many) > 1e-9 {
+		t.Errorf("copies of the same forecast changed p from %.4f to %.4f", one, many)
+	}
+	// Four disagreements within one horizon are one piece of evidence.
+	if got := score(100, 1, 200, 202, 204, 206); got < 0.5 {
+		t.Errorf("one overlapping period: p = %.3f, want 0.5", got)
+	}
+	// Against exact values of the t distribution.
+	for _, c := range []struct{ t, df, want float64 }{{6.314, 1, 0.05}, {1.812, 10, 0.05}, {2.764, 10, 0.01}, {-1.812, 10, 0.95}} {
+		if got := tUpper(c.t, c.df); math.Abs(got-c.want) > 0.01 {
+			t.Errorf("t = %v with %v degrees of freedom: %.4f, want %.4f", c.t, c.df, got, c.want)
+		}
+	}
+}
+
+// Thousands of overlapping forecasts can still cover only a few separate
+// periods, which is too little to calibrate on.
+func TestPlattNeedsIndependentPeriods(t *testing.T) {
+	var preds, y []float64
+	for i := range 4000 {
+		preds, y = append(preds, 0.7), append(y, float64(i%2))
+	}
+	if c := FitPlatt(preds, y, MinPeriods-1); c.Fitted || math.Abs(c.Apply(0.7)-0.7) > 1e-9 {
+		t.Errorf("calibrated on %d periods: %+v", MinPeriods-1, c)
+	}
+	if c := FitPlatt(preds, y, MinPeriods); !c.Fitted || math.Abs(c.Apply(0.7)-0.5) > 0.01 {
+		t.Errorf("70%% forecasts that came true half the time became %.3f", c.Apply(0.7))
+	}
+}

@@ -8,6 +8,7 @@ package strategies
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -31,6 +32,10 @@ type Service struct {
 	Pooled *pooled.Trainer
 	Store  KV
 	Log    *slog.Logger
+
+	// Go runs a task in the background with a context that ends when the
+	// server stops. Nil starts a plain goroutine.
+	Go func(task func(ctx context.Context))
 
 	mu   sync.Mutex
 	prog Progress
@@ -79,7 +84,11 @@ func (s *Service) set(f func(*Progress)) {
 
 func (s *Service) Results(ctx context.Context) *Results {
 	var r Results
-	if ok, err := s.Store.Setting(ctx, resultsKey, &r); err != nil || !ok {
+	ok, err := s.Store.Setting(ctx, resultsKey, &r)
+	if err != nil {
+		s.Log.Warn("load strategy results", "err", err)
+	}
+	if err != nil || !ok {
 		return nil
 	}
 	return &r
@@ -94,14 +103,18 @@ func (s *Service) Start() error {
 	}
 	s.prog = Progress{Running: true, Stage: "starting", LastRun: s.prog.LastRun}
 	s.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Hour)
+	background := s.Go
+	if background == nil {
+		background = func(task func(context.Context)) { go task(context.Background()) }
+	}
+	background(func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
 		defer cancel()
 		if _, err := s.run(ctx); err != nil {
 			s.Log.Warn("strategy tests failed", "err", err)
 			s.set(func(p *Progress) { p.LastError = err.Error() })
 		}
-	}()
+	})
 	return nil
 }
 
@@ -136,6 +149,17 @@ func PricesOf(ser *market.Series) fundamentals.Prices {
 	return p
 }
 
+// inIndexNow reports whether sym belongs on today's screen: an index member
+// that still trades. A company acquired while in the index was a member on its
+// last price date, but that date may be years ago.
+func inIndexNow(m pooled.Membership, sym, lastPrice, today string) bool {
+	t, err := time.Parse("2006-01-02", today)
+	if err != nil || lastPrice < t.AddDate(0, 0, -10).Format("2006-01-02") {
+		return false
+	}
+	return m.MemberOn(sym, today)
+}
+
 func (s *Service) run(ctx context.Context) (*Results, error) {
 	defer s.set(func(p *Progress) { p.Running = false; p.Stage = ""; p.LastRun = time.Now() })
 	s.set(func(p *Progress) { p.Stage = "loading S&P 500 membership" })
@@ -165,18 +189,26 @@ func (s *Service) run(ctx context.Context) (*Results, error) {
 			res.Missing++
 			continue
 		}
+		prices := PricesOf(ser)
+		member := func(d string) bool { return d >= from && members.MemberOn(sym, d) }
+		if pooled.WrongCompany(prices.Dates, prices.Closes, member) {
+			s.Log.Warn("strategy tests: prices belong to another company that took over the ticker", "symbol", sym)
+			res.Missing++
+			continue
+		}
 		res.PriceStocks++
 		weekly = append(weekly, Weekly(ser))
 		c, err := s.Fund.Get(ctx, sym, false)
 		if err != nil {
+			if !errors.Is(err, fundamentals.ErrNoFilings) {
+				s.Log.Warn("strategy tests: no SEC data", "symbol", sym, "err", err)
+			}
 			res.Missing++
 			continue
 		}
 		res.FundStocks++
-		sym := sym
-		prices := PricesOf(ser)
-		items = append(items, fundamentals.Item{Company: c, Prices: prices, Member: func(d string) bool { return members.MemberOn(sym, d) }})
-		if members.MemberOn(sym, today) || members.MemberOn(sym, prices.Dates[len(prices.Dates)-1]) {
+		items = append(items, fundamentals.Item{Company: c, Prices: prices, Member: member})
+		if inIndexNow(members, sym, prices.Dates[len(prices.Dates)-1], today) {
 			if cmp := fundamentals.Compare(c, prices, len(prices.Dates)-1, fundamentals.DefaultRules); cmp != nil {
 				res.Evaluated++
 				if cmp.Signal {
@@ -184,6 +216,9 @@ func (s *Service) run(ctx context.Context) (*Results, error) {
 				}
 			}
 		}
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no stock had both prices and SEC data (%d tried); keeping the previous results", len(syms))
 	}
 	sort.Slice(res.Screen, func(i, j int) bool { return res.Screen[i].Cmp.FromPeak < res.Screen[j].Cmp.FromPeak })
 
@@ -194,7 +229,7 @@ func (s *Service) run(ctx context.Context) (*Results, error) {
 	res.Value.Notes = append(res.Value.Notes,
 		fmt.Sprintf("%d of %d stocks that were in the S&P 500 since 2012 had both prices and SEC data; %d were missing (often delisted or acquired companies, so results lean towards survivors).",
 			res.FundStocks, len(syms), len(syms)-res.FundStocks),
-		"Figures only count from the date they were filed with the SEC. Prices are split- and dividend-adjusted; no trading costs are deducted.")
+		"Figures only count from the trading day after they were filed with the SEC. The average stock is every index member with prices and SEC data on each date. Prices are split- and dividend-adjusted; no trading costs are deducted.")
 	if err := s.Store.SetSetting(ctx, resultsKey, res); err != nil {
 		return nil, err
 	}

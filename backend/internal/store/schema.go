@@ -80,11 +80,32 @@ func splitSQL(src string) []string {
 	return out
 }
 
+// migrate applies the schema while holding a lock, because CREATE … IF NOT
+// EXISTS fails when two programs start on a new database at the same moment.
+func migrate(ctx context.Context, db *sql.DB) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	const key = `hashtext('hindcast schema ' || coalesce(current_schema(), ''))`
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(`+key+`)`); err != nil {
+		return fmt.Errorf("locking the schema: %w", err)
+	}
+	if err := applySchema(ctx, conn); err != nil {
+		return err // Open closes the database, which releases the lock
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(`+key+`)`); err != nil {
+		return fmt.Errorf("unlocking the schema: %w", err)
+	}
+	return nil
+}
+
 // applySchema runs each statement separately. Postgres refuses even
 // CREATE INDEX IF NOT EXISTS to a user who doesn't own the table, so when the
 // database was set up by a different user, statements for objects that
 // already exist are skipped rather than failing startup.
-func applySchema(ctx context.Context, db *sql.DB) error {
+func applySchema(ctx context.Context, db *sql.Conn) error {
 	stmts, err := schemaStatements()
 	if err != nil {
 		return err

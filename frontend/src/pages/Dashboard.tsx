@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, track, type Status, type TokenBrief, type WatchItem } from '../api'
-import { useMe } from '../auth'
-import { Loading, SearchBox, type SearchPick } from '../components'
-import { ago, price } from '../format'
+import { useMe } from '../session'
+import { Change, Loading, SearchBox, type SearchPick } from '../components'
+import { ago, money, shortName, verdict } from '../format'
+import { useLatest } from '../hooks'
 
 const usd = (x: number) => (!x ? '—' : x >= 1e9 ? `$${(x / 1e9).toFixed(2)}B` : x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(0)}K` : `$${x.toFixed(0)}`)
 const tokenPrice = (x: number) => (!x ? '—' : x >= 1 ? `$${x.toFixed(4)}` : `$${Number(x.toPrecision(4))}`)
@@ -16,32 +17,10 @@ const IDENTITY: Record<TokenBrief['identity'], [string, string]> = {
 }
 const HORIZONS: [string, string][] = [['1d', 'Day'], ['1w', 'Week'], ['1m', 'Month'], ['1y', 'Year']]
 const LONG: Record<string, string> = { '1d': 'a day', '1w': 'a week', '1m': 'a month', '1y': 'a year' }
-const shortName = (name: string | undefined, sym: string) => {
-  if (!name) return sym
-  let n = name.trim()
-  for (const s of [' USD', ' Corporation', ' Corp.', ' Corp', ' Inc.', ' Inc', ' plc', ' PLC', ' Ltd.', ' Ltd', ' N.V.', ' S.A.', ' Holdings', ' Company']) if (n.endsWith(s)) n = n.slice(0, -s.length)
-  n = n.replace(/,$/, '').trim()
-  return !n || n.length > 24 ? sym : n
-}
-
-/** The plain reading of a watchlist signal, with how well it is tested. */
-export function verdict(signal: string, status: string): { mark: string; text: string; cls: string } {
-  const up = signal.includes('BUY'), down = signal.includes('SELL')
-  const cls = up ? 'up' : down ? 'down' : ''
-  if (status === 'validated') return { mark: '✓', text: up ? 'Likely higher' : down ? 'Likely lower' : 'No clear lean', cls }
-  if (status === 'weak') return { mark: '◐', text: up ? 'Leaning higher' : down ? 'Leaning lower' : 'Too close to call', cls }
-  return { mark: '○', text: 'No proven edge', cls: '' }
-}
-
-function Change({ x }: { x?: number }) {
-  if (x == null || !Number.isFinite(x)) return null
-  if (Math.abs(x) < 0.0005) return <span className="muted">0.0%</span>
-  return <span className={x > 0 ? 'up' : 'down'}>{x > 0 ? '▲' : '▼'} {Math.abs(x * 100).toFixed(1)}%</span>
-}
-
 export default function Dashboard({ status }: { status: Status | null }) {
   const [items, setItems] = useState<WatchItem[] | null>(null)
   const [err, setErr] = useState('')
+  const [loadErr, setLoadErr] = useState('')
   const [tokens, setTokens] = useState<{ address: string; chain: string; brief?: TokenBrief }[] | null>(null)
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [now] = useState(() => Date.now())
@@ -50,18 +29,23 @@ export default function Dashboard({ status }: { status: Status | null }) {
   const isAdmin = me.user.role === 'admin'
   const [hz, setHz] = useState<string>(settings.detail === 'full' ? 'all' : settings.horizon || '1m')
 
+  const latestItems = useLatest()
+  const latestTokens = useLatest()
   const load = useCallback(() => {
-    api.watchlist().then(setItems).catch((e) => setErr(String(e.message ?? e)))
-    api.watchTokens().then(setTokens).catch(() => setTokens([]))
-  }, [])
+    latestItems(api.watchlist(), (x) => { setItems(x); setLoadErr('') }, (e) => setLoadErr(e.message))
+    latestTokens(api.watchTokens(), setTokens, (e) => setLoadErr(e.message))
+  }, [latestItems, latestTokens])
   useEffect(() => {
     load()
     const id = setInterval(load, 30000)
     return () => clearInterval(id)
   }, [load])
 
+  const remove = (sym: string) => api.removeWatch(sym).then(load).catch((e) => setErr((e as Error).message))
+
   const refresh = async (sym: string) => {
     setBusy((b) => ({ ...b, [sym]: true }))
+    setErr('')
     try {
       await api.runReport(sym, true, true)
       load()
@@ -96,6 +80,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
 
   const recheck = async (addr: string) => {
     setBusy((b) => ({ ...b, [addr]: true }))
+    setErr('')
     await api.token(addr, true).catch((e) => setErr((e as Error).message))
     setBusy((b) => ({ ...b, [addr]: false }))
     load()
@@ -121,7 +106,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
         </div>
       </header>
 
-      {err && <div className="callout bad">{err}</div>}
+      {(err || loadErr) && <div className="callout bad">{err || loadErr}</div>}
       {staleHours > 16 && (
         <section className="callout warn" style={{ fontSize: 15 }}>
           <strong>These analyses are {staleHours >= 36 ? `${Math.round(staleHours / 24)} days` : `${Math.round(staleHours)} hours`} old ({new Date(newest).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}).</strong>{' '}
@@ -157,11 +142,11 @@ export default function Dashboard({ status }: { status: Status | null }) {
           </div>
         </div>
         {!items ? (
-          <Loading label="Loading watchlist…" />
+          !loadErr && <Loading label="Loading watchlist…" />
         ) : items.length === 0 ? (
           <div className="empty">Your watchlist is empty. Add a stock, fund or crypto with the search box above.</div>
         ) : (
-          items.map((it) => <Row key={it.symbol} it={it} hz={hz} busy={!!busy[it.symbol]} onRefresh={() => refresh(it.symbol)} onRemove={() => api.removeWatch(it.symbol).then(load)} />)
+          items.map((it) => <Row key={it.symbol} it={it} hz={hz} busy={!!busy[it.symbol]} onRefresh={() => refresh(it.symbol)} onRemove={() => remove(it.symbol)} />)
         )}
         <p className="small muted wl-legend">
           ✓ tested edge · ◐ weak evidence · ○ not proven. The bar is the chance the price is higher; the line marks 50%. Only a tested edge is worth acting on. <Link to="/methodology">How it works</Link>
@@ -192,7 +177,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
                 </div>
                 <div className="wl-act">
                   {busy[address] ? <span className="spinner" /> : <button className="linkish small" onClick={() => recheck(address)}>Re-check</button>}
-                  <button className="linkish small" style={{ color: 'var(--faint)' }} aria-label={`Remove ${b?.symbol ?? 'token'}`} onClick={() => api.removeWatch(address).then(load)}>Remove</button>
+                  <button className="linkish small" style={{ color: 'var(--faint)' }} aria-label={`Remove ${b?.symbol ?? 'token'}`} onClick={() => remove(address)}>Remove</button>
                 </div>
               </div>
             )
@@ -210,7 +195,7 @@ function Row({ it, hz, busy, onRefresh, onRemove }: { it: WatchItem; hz: string;
       <Link to={`/asset/${encodeURIComponent(it.symbol)}`} className="wl-main">
         <span className="wl-name">{shortName(it.name, it.symbol)}</span> <span className="mono small faint">{it.symbol}</span>
       </Link>
-      <div className="mono">{it.price != null ? `${it.currency && it.currency !== 'USD' ? '' : '$'}${price(it.price)}${it.currency && it.currency !== 'USD' ? ` ${it.currency}` : ''}` : '—'}<div className="small"><Change x={it.change1d} /></div></div>
+      <div className="mono">{it.price != null ? money(it.price, it.currency) : '—'}<div className="small"><Change x={it.change1d} /></div></div>
       <div>
         {!it.generatedAt ? (
           <span className="small muted">{busy ? 'Analysing…' : 'Not analysed yet'}</span>

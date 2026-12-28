@@ -1,8 +1,12 @@
 package journal
 
 import (
+	"context"
+	"errors"
 	"math"
+	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/market"
 	"github.com/sodiq/financial-market/backend/internal/store"
@@ -11,14 +15,14 @@ import (
 func f(x float64) *float64 { return &x }
 
 func TestRowRisk(t *testing.T) {
-	r := row(store.Position{Entry: 100, Quantity: 10, Stop: f(90), OpenedAt: "2026-01-01"}, 95)
+	r := row(store.Position{Entry: 100, Quantity: 10, Stop: f(90), OpenedAt: "2026-01-01"}, 95, "2026-01-05")
 	if r.PnL != -50 || r.RiskToStop != 50 || r.StopHit {
 		t.Errorf("got pnl %v risk %v stopHit %v", r.PnL, r.RiskToStop, r.StopHit)
 	}
-	if r := row(store.Position{Entry: 1, Quantity: 1000, OpenedAt: "2026-01-01"}, 2); r.RiskToStop != 2000 {
+	if r := row(store.Position{Entry: 1, Quantity: 1000, OpenedAt: "2026-01-01"}, 2, "2026-01-05"); r.RiskToStop != 2000 {
 		t.Errorf("no stop: whole value at risk, got %v", r.RiskToStop)
 	}
-	if r := row(store.Position{Entry: 100, Quantity: 1, Stop: f(90), OpenedAt: "2026-01-01"}, 89); !r.StopHit {
+	if r := row(store.Position{Entry: 100, Quantity: 1, Stop: f(90), OpenedAt: "2026-01-01"}, 89, "2026-01-05"); !r.StopHit {
 		t.Error("stop should be hit")
 	}
 }
@@ -66,7 +70,7 @@ func TestFees(t *testing.T) {
 	qty := 1000 / (1 * 1.01)
 	p := store.Position{Entry: 1, Quantity: qty, FeeRate: 0.01, FeeOpen: qty * 0.01, OpenedAt: "2026-01-01"}
 	// Price unchanged: selling now costs both fees, about 2%.
-	r := row(p, 1)
+	r := row(p, 1, "2026-01-05")
 	if math.Abs(r.PnL-(-2*qty*0.01)) > 1e-9 || r.PnL > -19.7 || r.PnL < -19.9 {
 		t.Errorf("flat price should lose both fees (~$19.80), got %.4f", r.PnL)
 	}
@@ -75,7 +79,7 @@ func TestFees(t *testing.T) {
 	p.Exit, p.FeeClose = &exit, &sellFee
 	closed := "2026-02-01"
 	p.ClosedAt = &closed
-	r = row(p, exit)
+	r = row(p, exit, "2026-02-01")
 	if math.Abs(r.PnL-78.22) > 0.01 {
 		t.Errorf("net gain after fees: got %.2f, want 78.22", r.PnL)
 	}
@@ -88,5 +92,79 @@ func TestFeeRateByKind(t *testing.T) {
 	st := Defaults
 	if st.FeeRate("asset", "AAPL") != 0.001 || st.FeeRate("asset", "BTC-USD") != 0.002 || st.FeeRate("token", "pumpCm") != 0.01 {
 		t.Error("fee rates by asset type")
+	}
+}
+
+func TestDaysAreCalendarDays(t *testing.T) {
+	// Opened and viewed on the same local date: no days held, whatever the
+	// time zone's offset from UTC.
+	p := store.Position{Entry: 1, Quantity: 1, OpenedAt: "2026-03-07"}
+	if d := row(p, 1, "2026-03-07").Days; d != 0 {
+		t.Errorf("same day: %d days", d)
+	}
+	if d := row(p, 1, "2026-03-10").Days; d != 3 {
+		t.Errorf("three days on: %d days", d)
+	}
+}
+
+// A coin and a fund that tracks it are one bet, though only the coin trades
+// at weekends.
+func TestCorrelationAcrossWeekends(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	coin, fund := &market.Series{}, &market.Series{}
+	p, day := 100.0, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for range 200 {
+		move := 0.01
+		weekend := day.Weekday() == time.Saturday || day.Weekday() == time.Sunday
+		if weekend {
+			move = 0.05
+		}
+		p *= math.Exp(move * rng.NormFloat64())
+		b := market.Bar{Date: day.Format("2006-01-02"), Close: p}
+		coin.Bars = append(coin.Bars, b)
+		if !weekend {
+			fund.Bars = append(fund.Bars, b)
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	got := correlations(map[string]*market.Series{"BTC-USD": coin, "IBIT": fund})
+	if len(got) != 1 || got[0].Rho < 0.999 {
+		t.Errorf("a fund holding the coin should correlate at 1, got %+v", got)
+	}
+}
+
+func TestSettingsErrors(t *testing.T) {
+	st := store.OpenTest(t)
+	ctx := context.Background()
+	u, err := st.CreateAccount(ctx, store.Signup{Email: "journal@example.com", PasswordHash: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Store: st}
+	for _, bad := range []Settings{{}, {Account: 1, RiskPerTrade: 0.01, MaxOpenRisk: 0.1, MaxPosition: 0.1, FeeStock: 0.5}} {
+		if err := s.SaveSettings(ctx, u.ID, bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("bad settings should match ErrInvalid, got %v", err)
+		}
+	}
+	good := Defaults
+	good.Account = 55_000
+	if err := s.SaveSettings(ctx, u.ID, good); err != nil {
+		t.Fatal(err)
+	}
+	if sum, err := s.Summary(ctx, u.ID); err != nil || sum.Equity != 55_000 {
+		t.Fatalf("summary: %+v %v", sum, err)
+	}
+	// Settings that can't be read must fail the summary, not show the
+	// default $10,000 account as if it were the person's.
+	if err := st.SetSetting(ctx, store.JournalSettingsKey(u.ID), "not settings"); err != nil {
+		t.Fatal(err)
+	}
+	if sum, err := s.Summary(ctx, u.ID); err == nil {
+		t.Errorf("unreadable settings were replaced by defaults: equity %v", sum.Equity)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.SaveSettings(cancelled, u.ID, good); err == nil || errors.Is(err, ErrInvalid) {
+		t.Errorf("a database failure must not match ErrInvalid, got %v", err)
 	}
 }

@@ -15,6 +15,8 @@ func rankText(l *Listing) string {
 	return ""
 }
 
+const identityUnchecked = "Identity not checked"
+
 // identity checks whether this address is the coin people mean by its
 // ticker, using CoinGecko's record of official contract addresses.
 func (s *Service) identity(ctx context.Context, rep *Report) {
@@ -24,12 +26,21 @@ func (s *Service) identity(ctx context.Context, rep *Report) {
 	add := func(level, title, detail string) {
 		rep.Flags = append(rep.Flags, Flag{Level: level, Area: "Identity", Title: title, Detail: detail})
 	}
+	unconfirmed := func(err error) {
+		add("amber", identityUnchecked, "CoinGecko's listings couldn't be reached, so this may be a copycat. Verify the address on the project's official site.")
+		rep.Notes = append(rep.Notes, "Couldn't check CoinGecko's listings to confirm this is the original token ("+err.Error()+"). Verify the address on the project's official site.")
+	}
 	own, err := s.Registry.ByAddress(ctx, rep.Address)
 	if err != nil {
-		rep.Notes = append(rep.Notes, "Couldn't check CoinGecko's listings to confirm this is the original token ("+err.Error()+"). Verify the address on the project's official site.")
+		unconfirmed(err)
 		return
 	}
-	official, _ := s.Registry.Official(ctx, rep.Symbol)
+	official, err := s.Registry.Official(ctx, rep.Symbol)
+	if err != nil && own == nil {
+		// "Not listed" would hide that this may be a copy of a listed coin.
+		unconfirmed(err)
+		return
+	}
 	sym := strings.ToUpper(rep.Symbol)
 	switch {
 	case own != nil && (official == nil || official.ID == own.ID || !official.better(*own)):
@@ -93,7 +104,7 @@ func (r *Report) Brief() Brief {
 		case "amber":
 			b.Ambers++
 		}
-		if f.Area == "Identity" {
+		if f.Area == "Identity" && f.Title != identityUnchecked {
 			b.Identity = "unlisted"
 		}
 	}

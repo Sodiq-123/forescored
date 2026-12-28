@@ -25,6 +25,62 @@ export function ago(iso?: string) {
   return `${Math.round(s / 86400)}d ago`
 }
 
+const DAY_MONTH: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }
+
+/** A date in the reader's language. A plain calendar date (YYYY-MM-DD) keeps its
+ * day in every time zone; a full timestamp is shown in the reader's own zone. */
+export function fmtDate(iso: string, opts: Intl.DateTimeFormatOptions = DAY_MONTH) {
+  const t = new Date(iso)
+  if (Number.isNaN(t.getTime())) return iso
+  return t.toLocaleDateString(undefined, iso.length === 10 ? { ...opts, timeZone: 'UTC' } : opts)
+}
+
+/** Day and month, plus the year when it isn't this one. */
+export const shortDate = (iso: string) =>
+  fmtDate(iso, (iso.length === 10 ? Number(iso.slice(0, 4)) : new Date(iso).getFullYear()) === new Date().getFullYear() ? DAY_MONTH : { ...DAY_MONTH, year: 'numeric' })
+
+export const longDate = (iso: string) => fmtDate(iso, { ...DAY_MONTH, year: 'numeric' })
+
+const SUFFIXES = [' USD', ' Corporation', ' Corp.', ' Corp', ' Inc.', ' Inc', ' plc', ' PLC', ' Ltd.', ' Ltd', ' N.V.', ' S.A.', ' Holdings', ' Company']
+
+/** A company or coin name without its legal ending; the symbol if that is still too long. */
+export function shortName(name: string | undefined, sym: string) {
+  let n = (name ?? '').trim()
+  for (const s of SUFFIXES) if (n.endsWith(s)) n = n.slice(0, -s.length)
+  n = n.replace(/,$/, '').trim()
+  return !n || n.length > 24 ? sym : n
+}
+
+/** An amount in the asset's own currency: $12.30 or 12.30 GBP. */
+export const money = (x: number, cur?: string) => (cur === 'USD' || !cur ? `$${price(x)}` : `${price(x)} ${cur}`)
+
+const evmAddr = /^0x[0-9a-fA-F]{40}$/
+const solAddr = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
+export const isTokenAddress = (q: string) => evmAddr.test(q.trim()) || solAddr.test(q.trim())
+
+/** The plain reading of a signal, with how well it is tested. */
+export function verdict(signal: string, status: string): { mark: string; text: string; cls: string } {
+  const up = signal.includes('BUY'), down = signal.includes('SELL')
+  const cls = up ? 'up' : down ? 'down' : ''
+  if (status === 'validated') return { mark: '✓', text: up ? 'Likely higher' : down ? 'Likely lower' : 'No clear lean', cls }
+  if (status === 'weak') return { mark: '◐', text: up ? 'Leaning higher' : down ? 'Leaning lower' : 'Too close to call', cls }
+  return { mark: '○', text: 'No proven edge', cls: '' }
+}
+
+/** Props that make a clickable block work from the keyboard too. */
+export function pressable(onPress: () => void) {
+  return {
+    role: 'button',
+    tabIndex: 0,
+    onClick: onPress,
+    onKeyDown: (e: { key: string; preventDefault: () => void }) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      e.preventDefault()
+      onPress()
+    },
+  }
+}
+
 export function signalClass(signal: string) {
   if (signal.includes('BUY')) return 'up'
   if (signal.includes('SELL')) return 'down'

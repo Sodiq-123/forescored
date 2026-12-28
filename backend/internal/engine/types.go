@@ -68,16 +68,19 @@ type HorizonForecast struct {
 	Reason     string `json:"reason,omitempty"` // why unavailable
 
 	PUp        float64  `json:"pUp"`    // final probability of a higher price at the horizon
-	PModel     float64  `json:"pModel"` // calibrated quantitative probability (before news)
+	PModel     float64  `json:"pModel"` // quantitative probability before news, calibrated unless CalibrationNote is set
 	PRaw       float64  `json:"pRaw"`   // uncalibrated ensemble
 	PLogistic  float64  `json:"pLogistic"`
 	PAnalogs   float64  `json:"pAnalogs"`
 	PCross     *float64 `json:"pCross,omitempty"` // cross-asset model (nil if not trained)
 	BaseRate   float64  `json:"baseRate"`
 	NewsShift  float64  `json:"newsShift"` // probability points added by news (+/-)
-	Signal     string   `json:"signal"`    // STRONG BUY | BUY | HOLD | SELL | STRONG SELL | NO EDGE
+	Signal     string   `json:"signal"`    // STRONG BUY | BUY | HOLD | SELL | STRONG SELL | LEAN UP | LEAN DOWN | NO EDGE
 	Status     string   `json:"status"`    // validated | weak | no_edge
 	StatusNote string   `json:"statusNote"`
+	// CalibrationNote is set when PModel could not be calibrated and is the
+	// models' raw blend. It says so, and why.
+	CalibrationNote string `json:"calibrationNote,omitempty"`
 
 	Conviction      int                  `json:"conviction"` // 0-100
 	ConvictionParts map[string]float64   `json:"convictionParts"`

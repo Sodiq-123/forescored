@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sodiq/financial-market/backend/internal/features"
+	"github.com/sodiq/financial-market/backend/internal/market"
 	"github.com/sodiq/financial-market/backend/internal/model"
 	"github.com/sodiq/financial-market/backend/internal/vol"
 )
@@ -48,7 +49,7 @@ func describe(key string, v float64) string {
 	case "ret_63":
 		return "Past 3 months " + pct(math.Exp(v)-1)
 	case "mom_12_1":
-		return "12-month momentum (excluding last month) " + pct(math.Exp(v)-1)
+		return "Return over the past 12 months, leaving out the last month, " + pct(math.Exp(v)-1)
 	case "dist_sma20":
 		return fmt.Sprintf("Price %s its 20-day average", aboveBelow(v))
 	case "dist_sma50":
@@ -102,18 +103,18 @@ func describe(key string, v float64) string {
 		}
 		return fmt.Sprintf("MACD histogram %s (%.2f× ATR)", dir, v)
 	case "vol_21":
-		return fmt.Sprintf("Annualised 1-month volatility %.0f%%", 100*v)
+		return fmt.Sprintf("Annualised volatility over the past month %.0f%%", 100*v)
 	case "vol_ratio":
-		return fmt.Sprintf("Short-term volatility %s its 6-month norm", aboveBelow(math.Exp(v)-1))
+		return fmt.Sprintf("Short-term volatility %s its norm over the past 6 months", aboveBelow(math.Exp(v)-1))
 	case "atr_pct":
 		return fmt.Sprintf("Average true range %.2f%% of price per day", 100*v)
 	case "dist_52w_high":
 		if v > -0.005 {
-			return "At a 52-week high"
+			return "At or near its highest in 52 weeks"
 		}
-		return fmt.Sprintf("%.1f%% below the 52-week high", -100*v)
+		return fmt.Sprintf("%.1f%% below its highest in 52 weeks", -100*v)
 	case "dist_52w_low":
-		return fmt.Sprintf("%.1f%% above the 52-week low", 100*v)
+		return fmt.Sprintf("%.1f%% above its lowest in 52 weeks", 100*v)
 	case "volume_z":
 		return fmt.Sprintf("Volume %.1fσ %s its 20-day norm", math.Abs(v), map[bool]string{true: "above", false: "below"}[v >= 0])
 	case "obv_flow":
@@ -131,10 +132,11 @@ func describe(key string, v float64) string {
 		}
 		return fmt.Sprintf("Benchmark %s its 200-day average (%s)", aboveBelow(v), regime)
 	case "rel_strength_63":
-		if v >= 0 {
-			return fmt.Sprintf("Outperformed its benchmark by %.1f%% over 3 months", 100*v)
+		rel := math.Exp(v) - 1 // v is a difference of log returns
+		if rel >= 0 {
+			return fmt.Sprintf("Outperformed its benchmark by %.1f%% over 3 months", 100*rel)
 		}
-		return fmt.Sprintf("Underperformed its benchmark by %.1f%% over 3 months", -100*v)
+		return fmt.Sprintf("Underperformed its benchmark by %.1f%% over 3 months", -100*rel)
 	case "vix_z":
 		mood := "normal"
 		if v > 1 {
@@ -142,11 +144,11 @@ func describe(key string, v float64) string {
 		} else if v < -1 {
 			mood = "complacency"
 		}
-		return fmt.Sprintf("VIX %.1fσ vs its 1-year norm (%s)", v, mood)
+		return fmt.Sprintf("VIX %.1fσ vs its norm over 1 year (%s)", v, mood)
 	case "vix_chg_5":
 		return "VIX past week " + pct(math.Exp(v)-1)
 	case "tnx_chg_21":
-		return fmt.Sprintf("US 10-year yield %+.2f pts over the month", v)
+		return fmt.Sprintf("US 10-year yield %+.2f pts over the past month", v)
 	case "dxy_chg_21":
 		return "US dollar index past month " + pct(math.Exp(v)-1)
 	case "vix_term":
@@ -156,9 +158,9 @@ func describe(key string, v float64) string {
 		}
 		return fmt.Sprintf("VIX is %.0f%% %s its 3-month counterpart, %s", math.Abs(math.Exp(v)-1)*100, map[bool]string{true: "above", false: "below"}[v > 0], state)
 	case "skew_z":
-		return fmt.Sprintf("SKEW index %.1fσ vs its 1-year norm (demand for crash protection)", v)
+		return fmt.Sprintf("SKEW index %.1fσ vs its norm over 1 year (demand for crash protection)", v)
 	case "vvix_z":
-		return fmt.Sprintf("VVIX %.1fσ vs its 1-year norm (uncertainty about volatility itself)", v)
+		return fmt.Sprintf("VVIX %.1fσ vs its norm over 1 year (uncertainty about volatility itself)", v)
 	case "funding_7d":
 		crowd := "longs paying shorts"
 		if v < 0 {
@@ -168,13 +170,35 @@ func describe(key string, v float64) string {
 	case "funding_z":
 		return fmt.Sprintf("Funding %.1fσ vs its 3-month norm (leverage crowding)", v)
 	case "beat4":
-		return fmt.Sprintf("Beat consensus in %.0f of the last 4 quarters", (v/2+0.5)*4)
+		return fmt.Sprintf("Beat consensus in %.0f%% of its last few reports", 100*(v/2+0.5))
+	case "earn_soon":
+		if v <= 0 {
+			return "No earnings report due in the next month"
+		}
+		return fmt.Sprintf("Earnings report due in about %.0f trading days", 22-21*v)
+	case "pead":
+		if v == 0 {
+			return "No recent earnings surprise still in play"
+		}
+		return fmt.Sprintf("Last earnings surprise was %s (fading score %+.2f)", plusMinus(v), v)
+	case "earn_react":
+		if v == 0 {
+			return "No recent earnings-day move still in play"
+		}
+		return fmt.Sprintf("Last earnings-day price move was %s (fading score %+.2f)", plusMinus(v), v)
 	case "fng":
 		return fmt.Sprintf("Crypto Fear & Greed %.0f (%s)", 50+50*v, fngLabel(50+50*v))
 	case "fng_chg_7":
 		return fmt.Sprintf("Fear & Greed %+.0f points this week", 50*v)
 	}
 	return fmt.Sprintf("%.4f", v)
+}
+
+func plusMinus(v float64) string {
+	if v < 0 {
+		return "negative"
+	}
+	return "positive"
 }
 
 func aboveBelow(v float64) string {
@@ -483,10 +507,15 @@ func conditionalEvidence(m *features.Matrix, horizons map[string]int) []Conditio
 }
 
 // classify applies the validation gate and maps probability to a signal.
-func classify(v model.Validation, p float64) (status, note, signal string) {
+//
+// The signal measures p from base, this asset's usual rate of rising over the
+// horizon, not from 50%: when three years in four end higher, a 70% forecast is
+// a poor one. It must also be on that side of 50%, because nobody should sell
+// what will more likely rise than fall.
+func classify(v model.Validation, p, base float64) (status, note, signal string) {
 	e := v.Ensemble
 	switch {
-	case e.BrierSkill > 0 && e.AUC >= 0.52 && e.PValue < 0.10 && e.NEffective >= 20:
+	case e.BrierSkill > 0 && e.AUC >= 0.52 && e.PValue < 0.10 && e.NEffective >= model.MinPeriods:
 		status = "validated"
 		note = fmt.Sprintf("Beat the naive base-rate forecast out-of-sample (Brier skill %+.2f%%, AUC %.3f, %d independent periods, p=%.3f).", 100*e.BrierSkill, e.AUC, e.NEffective, e.PValue)
 	case e.BrierSkill > 0:
@@ -498,7 +527,7 @@ func classify(v model.Validation, p float64) (status, note, signal string) {
 		if e.PValue >= 0.10 {
 			reasons = append(reasons, fmt.Sprintf("edge not statistically significant (p=%.2f)", e.PValue))
 		}
-		if e.NEffective < 20 {
+		if e.NEffective < model.MinPeriods {
 			reasons = append(reasons, fmt.Sprintf("only %d independent test periods", e.NEffective))
 		}
 		note = "Some out-of-sample skill, but " + strings.Join(reasons, "; ") + ". Shown as a lean, not a trade signal."
@@ -506,7 +535,10 @@ func classify(v model.Validation, p float64) (status, note, signal string) {
 		status = "no_edge"
 		note = fmt.Sprintf("Did NOT beat the naive base-rate forecast out-of-sample (Brier skill %+.2f%%). For this asset and horizon the method has no demonstrated edge — the probability is shown for transparency only.", 100*e.BrierSkill)
 	}
-	edge := p - 0.5
+	edge := p - base
+	if edge*(p-0.5) < 0 || p == 0.5 {
+		edge = 0
+	}
 	switch status {
 	case "no_edge":
 		signal = "NO EDGE"
@@ -553,14 +585,17 @@ func trackAt(v model.Validation, pRaw float64) *model.ConfidenceRow {
 	return best
 }
 
-func conviction(status string, pUp float64, track *model.ConfidenceRow, v model.Validation, pLR, pKNN float64) (int, map[string]float64) {
+// conviction scores the strength of a forecast from 0 to 100. Like the signal,
+// it measures against the asset's own habits: how far p is from its base rate,
+// and how much better the model did than always guessing the usual direction.
+func conviction(status string, pUp, base float64, track *model.ConfidenceRow, v model.Validation, pLR, pKNN float64) (int, map[string]float64) {
 	parts := map[string]float64{}
-	parts["edge"] = math.Min(1, math.Abs(pUp-0.5)/0.15)
+	parts["edge"] = math.Min(1, math.Abs(pUp-base)/0.15)
 	if track != nil {
-		parts["trackRecord"] = math.Max(0, math.Min(1, (track.Accuracy-0.5)/0.15))
+		parts["trackRecord"] = math.Max(0, math.Min(1, (track.Accuracy-v.Ensemble.BaseAccuracy)/0.15))
 	}
 	parts["significance"] = math.Max(0, math.Min(1, (0.10-v.Ensemble.PValue)/0.10))
-	if (pLR > 0.5) == (pKNN > 0.5) {
+	if (pLR > base) == (pKNN > base) {
 		parts["agreement"] = 1
 	} else {
 		parts["agreement"] = 0.3
@@ -577,18 +612,35 @@ func conviction(status string, pUp float64, track *model.ConfidenceRow, v model.
 
 // riskPlan derives stop, target and position size from the forecast
 // distribution. Sizing is quarter-Kelly, capped at 20% of capital, and zero
-// unless the signal is a validated or weak BUY.
-func riskPlan(price, pUp float64, q map[string]float64, analogs []model.Neighbor, scale float64, signal string) RiskPlan {
-	rp := RiskPlan{
-		StopLoss:   price * math.Exp(q["p10"]),
-		TakeProfit: price * math.Exp(q["p75"]),
+// unless the signal is a BUY (which needs a validated horizon).
+//
+// The stop is the 10th-percentile outcome and the target the 75th. When a
+// strong trend puts even bad outcomes above today's price (or good ones below
+// it), those would be a stop above the entry; the plan then steps out to the
+// 5th or 95th percentile, and leaves the level at 0 if that is no better.
+//
+// outcomes are the log returns behind q, so stop, target and size all come from
+// the one distribution shown to the person.
+func riskPlan(price, pUp float64, q map[string]float64, outcomes []float64, signal string) RiskPlan {
+	var rp RiskPlan
+	for _, k := range []string{"p10", "p05"} {
+		if q[k] < 0 {
+			rp.StopLoss = price * math.Exp(q[k])
+			break
+		}
 	}
-	if loss := price - rp.StopLoss; loss > 0 {
+	for _, k := range []string{"p75", "p90", "p95"} {
+		if q[k] > 0 {
+			rp.TakeProfit = price * math.Exp(q[k])
+			break
+		}
+	}
+	if loss := price - rp.StopLoss; rp.StopLoss > 0 && rp.TakeProfit > 0 && loss > 0 {
 		rp.RewardRisk = (rp.TakeProfit - price) / loss
 	}
 	var win, lose, nw, nl float64
-	for _, n := range analogs {
-		r := math.Exp(n.RetNorm*scale) - 1
+	for _, x := range outcomes {
+		r := math.Exp(x) - 1
 		if r > 0 {
 			win += r
 			nw++
@@ -603,20 +655,27 @@ func riskPlan(price, pUp float64, q map[string]float64, analogs []model.Neighbor
 	}
 	if strings.Contains(signal, "BUY") && rp.KellyFraction > 0 {
 		rp.SuggestedSize = math.Min(0.20, rp.KellyFraction/4)
-		rp.Note = "Quarter-Kelly sizing from the analog win/loss distribution, capped at 20% of capital. Full Kelly is shown for reference only — it is far too aggressive given estimation error."
+		rp.Note = "Quarter-Kelly sizing from the average gain and loss in the forecast range shown, capped at 20% of capital. Full Kelly is shown for reference only — it is far too aggressive given estimation error."
 	} else {
 		rp.Note = "No long position suggested for this signal."
+	}
+	if rp.StopLoss == 0 {
+		rp.Note += " No stop is given: even the poor outcomes in the forecast range are above today's price."
+	}
+	if rp.TakeProfit == 0 {
+		rp.Note += " No target is given: even the good outcomes in the forecast range are below today's price."
 	}
 	return rp
 }
 
 // volAdjust forecasts volatility for the horizon with the HAR model and, only
 // if that beat the 63-day historical volatility out of sample, rescales the
-// forecast range around its median to the HAR forecast.
-func volAdjust(hf *HorizonForecast, mat *features.Matrix, last int, q map[string]float64) map[string]float64 {
-	f := vol.Model(mat.Close[:last+1], mat.Dates[:last+1], hf.Bars)
+// forecast range around its median to the HAR forecast. It returns the factor
+// to widen by (1 = unchanged).
+func volAdjust(hf *HorizonForecast, mat *features.Matrix, last int) float64 {
+	f := vol.Model(mat.Close[:last+1], mat.Dates[:last+1], hf.Bars, int(market.BarsPerYear(mat.Class)))
 	if f == nil {
-		return q
+		return 1
 	}
 	v := &VolView{Forecast: *f}
 	hf.Vol = v
@@ -626,18 +685,23 @@ func volAdjust(hf *HorizonForecast, mat *features.Matrix, last int, q map[string
 	case !e.Better:
 		v.Note = fmt.Sprintf("Volatility forecast: about ±%.1f%% a day. It did not reliably beat the 63-day historical volatility in testing (forecast loss %.3f vs %.3f over %d independent periods), so the range keeps the old scaling.",
 			100*f.Daily, e.QLike, e.NaiveQLike, e.Independent)
-		return q
+		return 1
 	case old <= 0:
-		return q
+		return 1
 	}
 	v.Applied = true
 	v.Ratio = math.Max(0.5, math.Min(2, f.Over/old))
 	v.Note = fmt.Sprintf("Volatility forecast: about ±%.1f%% a day (63-day history: ±%.1f%%). In testing since %s it beat the historical estimate (forecast loss %.3f vs %.3f) and its 10–90%% ranges held %.0f%% of outcomes (target 80%%), so the forecast range is scaled to it (×%.2f).",
 		100*f.Daily, 100*f.NaiveDaily, e.TestFrom, e.QLike, e.NaiveQLike, 100*e.Coverage, v.Ratio)
-	med := q["p50"]
-	out := make(map[string]float64, len(q))
-	for k, x := range q {
-		out[k] = med + (x-med)*v.Ratio
+	return v.Ratio
+}
+
+// widen stretches log returns around their median by a factor.
+func widen(x []float64, factor float64) []float64 {
+	med := model.Quantile(x, 0.5)
+	out := make([]float64, len(x))
+	for i, v := range x {
+		out[i] = med + (v-med)*factor
 	}
 	return out
 }

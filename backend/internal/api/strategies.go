@@ -3,10 +3,13 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/fundamentals"
 	"github.com/sodiq/financial-market/backend/internal/levels"
 	"github.com/sodiq/financial-market/backend/internal/strategies"
@@ -40,81 +43,76 @@ func ptr(x float64) *float64 {
 	return &x
 }
 
-// businessVsPrice is the per-stock "Business vs price" panel.
-func (s *Server) businessVsPrice(w http.ResponseWriter, r *http.Request) {
-	sym := strings.ToUpper(r.PathValue("symbol"))
-	c, err := s.Fund.Get(r.Context(), sym, r.URL.Query().Get("refresh") == "1")
-	if err != nil {
-		code := 502
+// handleBusinessVsPrice is the per-stock "Business vs price" panel.
+func handleBusinessVsPrice(log *slog.Logger, eng *engine.Engine, fund *fundamentals.Service, strat *strategies.Service) http.Handler {
+	const quartersShown = 28
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sym := strings.ToUpper(r.PathValue("symbol"))
+		c, err := fund.Get(r.Context(), sym, r.URL.Query().Get("refresh") == "1")
 		if errors.Is(err, fundamentals.ErrNoFilings) {
-			code = 404
+			respondError(log, w, r, http.StatusNotFound, err.Error())
+			return
 		}
-		writeErr(w, code, err.Error())
-		return
-	}
-	ser, err := s.Engine.Market.Series(r.Context(), sym, false)
-	if err != nil {
-		writeErr(w, 502, err.Error())
-		return
-	}
-	prices := strategies.PricesOf(ser)
-	out := map[string]any{"symbol": sym, "name": c.Name, "cik": c.CIK, "fetchedAt": c.FetchedAt, "rules": fundamentals.DefaultRules}
-	if cmp := fundamentals.Compare(c, prices, len(prices.Dates)-1, fundamentals.DefaultRules); cmp != nil {
-		out["comparison"] = cmp
-	}
-	shares := math.NaN()
-	for i := len(c.Quarters) - 1; i >= 0; i-- {
-		if q := c.Quarters[i]; !math.IsNaN(q.Shares) && q.Shares > 0 {
-			shares = q.Shares
-			break
+		if err != nil {
+			respondError(log, w, r, http.StatusBadGateway, err.Error())
+			return
 		}
-	}
-	rows := []quarterRow{}
-	start := max(0, len(c.Quarters)-28)
-	for _, q := range c.Quarters[start:] {
-		row := quarterRow{Quarter: q}
-		if q.Known != "" {
-			if p, i := prices.At(q.Known); i >= 0 {
-				row.Price = ptr(p)
-				if q.NetIncome > 0 && shares > 0 {
-					row.PE = ptr(p * shares / q.NetIncome)
+		ser, err := eng.Market.Series(r.Context(), sym, false)
+		if err != nil {
+			respondError(log, w, r, http.StatusBadGateway, err.Error())
+			return
+		}
+		prices := strategies.PricesOf(ser)
+		out := map[string]any{"symbol": sym, "name": c.Name, "cik": c.CIK, "fetchedAt": c.FetchedAt, "rules": fundamentals.DefaultRules}
+		if cmp := fundamentals.Compare(c, prices, len(prices.Dates)-1, fundamentals.DefaultRules); cmp != nil {
+			out["comparison"] = cmp
+		}
+		shares := latestShares(c)
+		rows := []quarterRow{}
+		for _, q := range c.Quarters[max(0, len(c.Quarters)-quartersShown):] {
+			row := quarterRow{Quarter: q}
+			if q.Known != "" {
+				if p, i := prices.At(q.Known); i >= 0 {
+					row.Price = ptr(p)
+					if q.NetIncome > 0 && shares > 0 {
+						row.PE = ptr(p * shares / q.NetIncome)
+					}
 				}
 			}
+			rows = append(rows, row)
 		}
-		rows = append(rows, row)
-	}
-	out["quarters"] = rows
-	if res := s.Strategies.Results(r.Context()); res != nil && res.Value != nil {
-		out["backtest"] = map[string]any{"status": res.Value.Status, "note": res.Value.StatusNote, "portfolio": res.Value.Portfolio,
-			"groups": res.Value.Groups, "from": res.Value.From, "to": res.Value.To, "at": res.At}
-	}
-	writeJSON(w, 200, out)
+		out["quarters"] = rows
+		if res := strat.Results(r.Context()); res != nil && res.Value != nil {
+			v := res.Value
+			out["backtest"] = map[string]any{"status": v.Status, "note": v.StatusNote, "portfolio": v.Portfolio, "groups": v.Groups, "from": v.From, "to": v.To, "at": res.At}
+		}
+		respond(log, w, r, http.StatusOK, out)
+	})
 }
 
-// chartLevels is the per-stock "Chart levels" panel.
-func (s *Server) chartLevels(w http.ResponseWriter, r *http.Request) {
-	sym := strings.ToUpper(r.PathValue("symbol"))
-	ser, err := s.Engine.Market.Series(r.Context(), sym, false)
-	if err != nil {
-		writeErr(w, 502, err.Error())
-		return
+// latestShares is the most recent share count filed, or NaN.
+func latestShares(c *fundamentals.Company) float64 {
+	for _, q := range slices.Backward(c.Quarters) {
+		if q.Shares > 0 { // false for NaN
+			return q.Shares
+		}
 	}
-	out := map[string]any{"symbol": sym, "view": levels.Analyse(strategies.Weekly(ser)), "breakEven": levels.BreakEven}
-	if res := s.Strategies.Results(r.Context()); res != nil && res.Levels != nil {
-		out["test"] = res.Levels
-		out["testAt"] = res.At
-	}
-	writeJSON(w, 200, out)
+	return math.NaN()
 }
 
-func (s *Server) strategyResults(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"progress": s.Strategies.Progress(), "results": s.Strategies.Results(r.Context())})
-}
-
-func (s *Server) strategyRun(w http.ResponseWriter, r *http.Request) {
-	if err := s.Strategies.Start(); err != nil {
-		writeErr(w, 409, err.Error())
-		return
-	}
-	writeJSON(w, 202, s.Strategies.Progress())
+// handleChartLevels is the per-stock "Chart levels" panel.
+func handleChartLevels(log *slog.Logger, eng *engine.Engine, strat *strategies.Service) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sym := strings.ToUpper(r.PathValue("symbol"))
+		ser, err := eng.Market.Series(r.Context(), sym, false)
+		if err != nil {
+			respondError(log, w, r, http.StatusBadGateway, err.Error())
+			return
+		}
+		out := map[string]any{"symbol": sym, "view": levels.Analyse(strategies.Weekly(ser)), "breakEven": levels.BreakEven}
+		if res := strat.Results(r.Context()); res != nil && res.Levels != nil {
+			out["test"], out["testAt"] = res.Levels, res.At
+		}
+		respond(log, w, r, http.StatusOK, out)
+	})
 }

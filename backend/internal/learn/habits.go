@@ -151,7 +151,6 @@ func HabitsFrom(ts []Trade) Habits {
 
 func testedPattern(ts []Trade) Pattern {
 	var tested, untested []float64
-	var tSum, uSum float64
 	for _, t := range ts {
 		edge := t.Edge
 		if edge == "" && t.Kind == "token" {
@@ -160,10 +159,8 @@ func testedPattern(ts []Trade) Pattern {
 		switch edge {
 		case "tested":
 			tested = append(tested, t.PnLPct)
-			tSum += t.PnL
 		case "untested":
 			untested = append(untested, t.PnLPct)
-			uSum += t.PnL
 		}
 	}
 	p := Pattern{Key: "tested", Title: "Tested signals against untested ones",
@@ -176,19 +173,22 @@ func testedPattern(ts []Trade) Pattern {
 	pv := permutationP(tested, untested)
 	if pv < Luck {
 		p.Found = true
-		p.Text = fmt.Sprintf("Your %d trades on signals without a tested edge %s %s in total. Your %d on tested signals %s %s.",
-			len(untested), madeLost(uSum), money(math.Abs(uSum)), len(tested), madeLost(tSum), money(math.Abs(tSum)))
+		// The averages, because they are what was tested: totals depend on
+		// trade sizes and can point the other way.
+		p.Text = fmt.Sprintf("Your %d trades on signals without a tested edge %s on average. Your %d on tested signals %s.",
+			len(untested), madeLost(mean(untested)), len(tested), madeLost(mean(tested)))
 		p.Detail = " A gap that size would come from luck less than 1 time in 20."
 		p.Count = fmt.Sprintf("%d trades", len(tested)+len(untested))
 	}
 	return p
 }
 
+// madeLost puts an average return per trade in words: "lost 3.5%".
 func madeLost(x float64) string {
 	if x < 0 {
-		return "lost"
+		return fmt.Sprintf("lost %.1f%%", -100*x)
 	}
-	return "made"
+	return fmt.Sprintf("made %.1f%%", 100*x)
 }
 
 func holdingPattern(ts []Trade) Pattern {

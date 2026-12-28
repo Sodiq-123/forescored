@@ -12,16 +12,18 @@ import (
 // path, the plan and what the app said. Unknown parts are left out of the
 // comparisons rather than guessed.
 type Setup struct {
-	Class     string  `json:"class"` // token | crypto | stock
-	HasBars   bool    `json:"hasBars"`
-	Week      float64 `json:"week"`      // change over the week before
-	WeekMove  float64 `json:"weekMove"`  // a typical week's move in the past year (standard deviation)
-	FromHigh  float64 `json:"fromHigh"`  // change from the 3-month high (0 at the high, negative below)
-	Jumpy     float64 `json:"jumpy"`     // the last month's daily swings ÷ the past year's
-	StopPct   float64 `json:"stopPct"`   // how far below the entry the stop was (0: no stop)
-	AppKnown  bool    `json:"appKnown"`  // whether what the app said is known
-	AppLean   string  `json:"appLean"`   // up | down | "" (no lean)
-	AppTested bool    `json:"appTested"` // the app had a tested buy signal
+	Class      string  `json:"class"` // token | crypto | stock
+	HasBars    bool    `json:"hasBars"`
+	Week       float64 `json:"week"`                 // change over the week before
+	WeekMove   float64 `json:"weekMove"`             // a typical week's move in the past year (standard deviation)
+	FromHigh   float64 `json:"fromHigh"`             // change from the 3-month high (0 at the high, negative below)
+	Jumpy      float64 `json:"jumpy"`                // the last month's daily swings ÷ the past year's
+	StopPct    float64 `json:"stopPct"`              // how far below the entry the stop was (0: no stop)
+	StopRaised bool    `json:"stopRaised,omitempty"` // the stop was later moved to the entry or above, so where it began is unknown
+	AppKnown   bool    `json:"appKnown"`             // whether what the app said is known
+	AppLean    string  `json:"appLean"`              // up | down | "" (no lean)
+	AppTested  bool    `json:"appTested"`            // the app had a tested buy signal
+	EdgeKnown  bool    `json:"edgeKnown,omitempty"`  // whether AppTested is known even if AppLean isn't
 }
 
 // SetupFrom works out the price part of a setup from the bars up to and
@@ -139,9 +141,11 @@ func (st Setup) Answers() map[string]bool {
 	if st.StopPct > 0 {
 		a["tight"] = st.StopPct <= 0.05+1e-9
 	}
-	a["nostop"] = st.StopPct <= 0
+	a["nostop"] = st.StopPct <= 0 && !st.StopRaised
 	if st.AppKnown {
 		a["applean"] = st.AppLean == "up"
+	}
+	if st.AppKnown || st.EdgeKnown {
 		a["apptested"] = st.AppTested
 	}
 	for _, c := range []string{"token", "crypto", "stock"} {

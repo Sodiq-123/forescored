@@ -15,7 +15,7 @@ func TestSMA(t *testing.T) {
 }
 
 func TestSMARecoversAfterNaN(t *testing.T) {
-	got := SMA([]float64{NaN, NaN, 1, 2, 3, 4}, 2)
+	got := SMA([]float64{math.NaN(), math.NaN(), 1, 2, 3, 4}, 2)
 	if !math.IsNaN(got[2]) || got[3] != 1.5 || got[5] != 3.5 {
 		t.Fatalf("SMA must resume after leading NaN: %v", got)
 	}
@@ -53,7 +53,7 @@ func TestCausality(t *testing.T) {
 	base := func(c, h, l []float64) [][]float64 {
 		_, _, hist := MACD(c, 12, 26, 9)
 		adx, _, _ := ADX(h, l, c, 14)
-		return [][]float64{RSI(c, 14), hist, adx, BollingerZ(c, 20), ATR(h, l, c, 14), StochK(h, l, c, 14), Slope(c, 20)}
+		return [][]float64{RSI(c, 14), hist, adx, BollingerZ(c, 20), ATR(h, l, c, 14), StochK(h, l, c, 14)}
 	}
 	before := base(c, h, l)
 	c2 := append([]float64(nil), c...)
@@ -69,6 +69,35 @@ func TestCausality(t *testing.T) {
 			if !(math.IsNaN(a) && math.IsNaN(b)) && a != b {
 				t.Fatalf("indicator %d leaked future data at %d: %v vs %v", k, i, a, b)
 			}
+		}
+	}
+}
+
+// Reference values computed independently (plain Python, from the textbook
+// definitions) on the same made-up series.
+func TestAgainstReferenceValues(t *testing.T) {
+	n := 120
+	c, h, l := make([]float64, n), make([]float64, n), make([]float64, n)
+	for i := range c {
+		x := float64(i)
+		c[i] = 100 + 10*math.Sin(x/7) + 3*math.Cos(x*1.3) + 0.1*x
+		h[i] = c[i] + 1 + 0.5*math.Pow(math.Sin(x), 2)
+		l[i] = c[i] - 1 - 0.5*math.Pow(math.Cos(x), 2)
+	}
+	_, _, hist := MACD(c, 12, 26, 9)
+	adx, pdi, _ := ADX(h, l, c, 14)
+	for name, v := range map[string][2]float64{
+		"RSI":        {RSI(c, 14)[n-1], 35.35325561171223},
+		"MACD hist":  {hist[n-1], -1.6482094301965073},
+		"Bollinger":  {BollingerZ(c, 20)[n-1], -1.6666215386097898},
+		"ATR":        {ATR(h, l, c, 14)[n-1], 3.756172029173406},
+		"ADX":        {adx[n-1], 18.796972584178704},
+		"+DI":        {pdi[n-1], 21.93786732618863},
+		"%K":         {StochK(h, l, c, 14)[n-1], 6.730556621061301},
+		"volatility": {RollingStd(LogReturns(c), 21)[n-1], 0.02336485764891248},
+	} {
+		if !approx(v[0], v[1], 1e-9) {
+			t.Errorf("%s = %.12f, want %.12f", name, v[0], v[1])
 		}
 	}
 }

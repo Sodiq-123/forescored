@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { api, type BusinessVsPrice, type LevelsView, type Report } from '../api'
 import { BusinessChart, LevelsChart } from '../charts'
 import { Loading, Panel, Stat } from '../components'
-import { pct, price, spct, tone } from '../format'
+import { fmtDate, pct, price, spct, tone } from '../format'
 
 const big = (x: number | null | undefined) =>
   x == null ? '—' : Math.abs(x) >= 1e9 ? `$${(x / 1e9).toFixed(1)}B` : Math.abs(x) >= 1e6 ? `$${(x / 1e6).toFixed(0)}M` : `$${x.toFixed(0)}`
@@ -18,8 +18,6 @@ export function BusinessPanel({ symbol }: { symbol: string }) {
   const [d, setD] = useState<BusinessVsPrice | null>(null)
   const [err, setErr] = useState('')
   useEffect(() => {
-    setD(null)
-    setErr('')
     api.businessVsPrice(symbol).then(setD).catch((e) => setErr((e as Error).message))
   }, [symbol])
   if (err) return null // non-US stocks, funds, crypto: no SEC filings
@@ -30,14 +28,14 @@ export function BusinessPanel({ symbol }: { symbol: string }) {
   return (
     <Panel
       title="Business vs price"
-      sub="Is the company stronger now than when the stock was at its recent high? Figures are trailing twelve months from SEC filings, counted from the day they were filed."
+      sub="Is the company stronger now than when the stock was at its recent high? Figures are trailing twelve months from SEC filings, counted from the trading day after they were filed."
     >
       <div className="stack">
         {c && (
           <>
             <div className={`callout ${c.signal ? 'good' : 'info'}`}>
               <strong>{c.signal ? '✓ Stronger business, lower price.' : 'Pattern not present.'}</strong>{' '}
-              The stock is {spct(c.fromPeak)} from its {new Date(c.peakDate).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })} high of {price(c.peakPrice)}.
+              The stock is {spct(c.fromPeak)} from its {fmtDate(c.peakDate, { month: 'short', year: 'numeric' })} high of {price(c.peakPrice)}.
               Since then, 12-month revenue is {spct(c.revenueChange)}, operating profit {spct(c.opIncomeChange)}, net profit {spct(c.netIncomeChange)} and free cash flow {spct(c.fcfChange)}.
               {c.peThen != null && c.peNow != null && <> Price-to-earnings went from about {c.peThen.toFixed(0)} to {c.peNow.toFixed(0)}.</>}
             </div>
@@ -109,8 +107,7 @@ export function BusinessPanel({ symbol }: { symbol: string }) {
 export function LevelsPanel({ report }: { report: Report }) {
   const [d, setD] = useState<LevelsView | null>(null)
   useEffect(() => {
-    setD(null)
-    api.chartLevels(report.symbol).then(setD).catch(() => setD(null))
+    api.chartLevels(report.symbol).then(setD).catch(() => {}) // the panel stays hidden
   }, [report.symbol])
   const v = d?.view
   const lines = useMemo(() => {

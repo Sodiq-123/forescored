@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/research"
@@ -13,11 +15,8 @@ func (s *Store) SaveResearch(ctx context.Context, r *research.Report) error {
 	if err != nil {
 		return err
 	}
-	if err := s.db.QueryRowContext(ctx, `INSERT INTO research_reports(subject, kind, name, created_at, price, cost_usd, body)
-		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, r.Subject, r.Kind, r.Name, r.CreatedAt, r.Price, r.Cost.USD, body).Scan(&r.ID); err != nil {
-		return err
-	}
-	return nil
+	return s.db.QueryRowContext(ctx, `INSERT INTO research_reports(subject, kind, name, created_at, price, cost_usd, body)
+		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, r.Subject, r.Kind, r.Name, r.CreatedAt, r.Price, r.Cost.USD, body).Scan(&r.ID)
 }
 
 // ResearchHistory returns a subject's reports, newest first.
@@ -47,11 +46,15 @@ func (s *Store) ResearchHistory(ctx context.Context, subject string, limit int) 
 // ResearchReport loads one report by id.
 func (s *Store) ResearchReport(ctx context.Context, id int64) (*research.Report, error) {
 	var body []byte
-	if err := s.db.QueryRowContext(ctx, `SELECT body FROM research_reports WHERE id = $1`, id).Scan(&body); err != nil {
+	err := s.db.QueryRowContext(ctx, `SELECT body FROM research_reports WHERE id = $1`, id).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
 		return nil, err
 	}
 	var r research.Report
-	err := json.Unmarshal(body, &r)
+	err = json.Unmarshal(body, &r)
 	r.ID = id
 	return &r, err
 }

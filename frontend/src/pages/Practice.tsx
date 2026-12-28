@@ -1,15 +1,18 @@
-// Practice rounds: decide on a real past day with the name and date hidden,
+// Practice rounds: decide on a real past day with everything that names it hidden,
 // then see what happened straight away. Backend: internal/learn/practice.go.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type PracticeRound, type PracticeState } from '../api'
 import { Loading } from '../components'
-import { price } from '../format'
+import { fmtDate, price } from '../format'
+import { useLatest } from '../hooks'
+
+const MISSING = 'Most companies that went bust or were bought out are missing, because free price data drops them, so real life has more disasters than these rounds. Rising and falling months come up about equally often here, unlike in real markets, so your practice win rate isn’t a forecast of real results.'
 
 const pc = (x: number) => `${Math.round(x * 100)}%`
 const usdPrice = (x: number) => '$' + price(x)
 const usd = (x: number) => `${x < 0 ? '−' : '+'}$${Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-const longDate = (d?: string) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '')
+const longDate = (d?: string) => (d ? fmtDate(d, { day: 'numeric', month: 'long', year: 'numeric' }) : '')
 
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null)
@@ -35,7 +38,7 @@ function RoundChart({ r, stop, target }: { r: PracticeRound; stop: number; targe
   const all = [...r.before, ...after, 1 - stop, 1 + target]
   const lo = Math.min(...all) * 0.97
   const hi = Math.max(...all) * 1.03
-  const n = r.before.length + r.hold
+  const n = r.before.length + (r.hold ?? 21)
   const X = (i: number) => 8 + (i / (n - 1)) * (w - 16)
   const Y = (v: number) => 8 + ((hi - v) / (hi - lo)) * (h - 16)
   const i0 = r.before.length - 1
@@ -116,9 +119,9 @@ function Decide({ r, s, onDone }: { r: PracticeRound; s: PracticeState; onDone: 
   }
   return (
     <section className="panel pr-card">
-      <div className="pr-top"><span className="tag pr-step">Round {r.n} of {r.of}</span><span className="small muted">{r.hint} · a real day in the past</span></div>
+      <div className="pr-top"><span className="tag pr-step">Round {r.n} of {r.of}</span><span className="small muted">A real day in the past</span></div>
       <h2 className="pr-h">Would you buy at this day’s close, and on what plan?</h2>
-      <p className="small muted pr-lede">The name and date are hidden, so you decide on what you’d have known that day. You hold for up to a month.</p>
+      <p className="small muted pr-lede">The name, date and price are hidden, so you decide on the pattern and the plan, not on what you remember. You hold for up to a month.</p>
       <RoundChart r={r} stop={stop} target={target} />
       <AppBox r={r} />
       <div className="pr-plan">
@@ -187,7 +190,7 @@ function Summary({ s, onMore, busy }: { s: PracticeState; onMore: () => void; bu
         )}
       </div>
       <p className="small muted" style={{ margin: '16px 0 0', lineHeight: 1.55 }}>
-        Practice rounds are kept apart from your paper trades. Your buys count towards your <Link to="/about-you#learned">personal model</Link> as practice, and it always says how many came from practice.
+        Practice rounds are kept apart from your paper trades. Your buys count towards your <Link to="/about-you#learned">personal model</Link> as practice, and it always says how many came from practice. {MISSING}
       </p>
       <div className="row pr-actions">
         <button className="primary" disabled={busy} onClick={onMore}>{busy ? 'Picking 10 days…' : '10 more rounds'}</button>
@@ -202,35 +205,33 @@ export default function Practice() {
   const [shown, setShown] = useState<PracticeRound | null>(null) // the answer just revealed
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const load = useCallback(() => api.practice().then(setS).catch((e) => setErr((e as Error).message)), [])
+  const latest = useLatest()
+  const load = useCallback(() => latest(api.practice(), (x) => { setS(x); setErr('') }, (e) => setErr(e.message)), [latest])
   useEffect(() => { load() }, [load])
 
   // While the app's view of the day is still being worked out, check back.
   const waiting = (!!s?.current && s.current.working) || (!!shown && !shown.appLine)
   useEffect(() => {
     if (!waiting) return
-    const t = window.setInterval(async () => {
-      try {
-        const next = await api.practice()
+    const t = window.setInterval(() => {
+      latest(api.practice(), (next) => {
         setS(next)
-        if (shown) {
-          const r = next.rounds.find((x) => x.id === shown.id)
-          if (r?.appLine) setShown(r)
-        }
-      } catch { /* try again next time */ }
+        const r = shown && next.rounds.find((x) => x.id === shown.id)
+        if (r?.appLine) setShown(r)
+      }, () => { /* try again next time */ })
     }, 5000)
     return () => window.clearInterval(t)
-  }, [waiting, shown])
+  }, [waiting, shown, latest])
 
   const start = async () => {
     setBusy(true)
     setErr('')
     try {
-      setS(await api.startPractice())
-      setShown(null)
-      window.scrollTo({ top: 0 })
-    } catch (e) {
-      setErr((e as Error).message)
+      await latest(api.startPractice(), (x) => {
+        setS(x)
+        setShown(null)
+        window.scrollTo({ top: 0 })
+      }, (e) => setErr(e.message))
     } finally {
       setBusy(false)
     }
@@ -261,11 +262,11 @@ export default function Practice() {
         <section className="panel pr-card">
           <h2 className="pr-h" style={{ marginTop: 0 }}>How it works</h2>
           <ol className="pr-how">
-            <li>You see six months of real prices up to a day in the past. The name and date are hidden.</li>
+            <li>You see six months of real prices up to a day in the past. What it is, the date and the price are hidden until you decide.</li>
             <li>You decide: buy at that day’s close, or skip. You pick a stop and a target.</li>
             <li>You see the month after straight away, what your plan would have made after fees, and what the app said that day.</li>
           </ol>
-          <p className="small muted" style={{ margin: '12px 0 0', lineHeight: 1.55 }}>Days come from well-known stocks, funds and coins, and your watchlist. Your buys count towards your personal model as practice, so it can learn your habits sooner than paper trades alone.</p>
+          <p className="small muted" style={{ margin: '12px 0 0', lineHeight: 1.55 }}>Days come from the stocks, funds and coins the app has long price histories for, including some that later fell heavily. {MISSING} Your buys count towards your personal model as practice, so it can learn your habits sooner than paper trades alone.</p>
           <div className="row pr-actions">
             <button className="primary" disabled={busy} onClick={start}>{busy ? 'Picking 10 days…' : 'Start 10 rounds'}</button>
           </div>

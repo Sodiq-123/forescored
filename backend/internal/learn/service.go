@@ -35,7 +35,36 @@ type Service struct {
 	Seed     int64                                                             // fixed practice days (tests); random when 0
 	Sync     bool                                                              // work out the app's views before returning (tests)
 
-	working sync.Map // users whose practice days are being analysed
+	working     sync.Map  // users whose practice days are being analysed
+	suggesting  userLocks // one suggestion made or answered at a time per person
+	practiceSet userLocks // one practice set started or deleted at a time per person
+}
+
+// ErrInvalid matches (with errors.Is) every error caused by what the caller
+// sent, as opposed to a database or network failure.
+var ErrInvalid = errors.New("invalid input")
+
+// invalid marks an error as the caller's, keeping its message.
+type invalid struct{ error }
+
+func (e invalid) Is(target error) bool { return target == ErrInvalid }
+func (e invalid) Unwrap() error        { return e.error }
+
+func invalidf(format string, args ...any) error { return invalid{fmt.Errorf(format, args...)} }
+
+// userLocks holds one lock per person.
+type userLocks struct{ m sync.Map }
+
+// lock waits for the person's lock (or for ctx) and returns its release.
+func (l *userLocks) lock(ctx context.Context, uid int64) (func(), error) {
+	v, _ := l.m.LoadOrStore(uid, make(chan struct{}, 1))
+	ch := v.(chan struct{})
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *Service) now() time.Time {
@@ -77,13 +106,13 @@ func past(rows []store.SuggestionRow, skip int64) []Past {
 	return out
 }
 
-// state gathers what the rules look at.
 // displayName is an asset's name without the quote currency Yahoo adds to
 // crypto ("Solana USD" → "Solana"), or the symbol when it was never analysed.
 func (s *Service) displayName(ctx context.Context, sym string) string {
 	return strings.TrimSuffix(s.Store.AssetName(ctx, sym), " USD")
 }
 
+// state gathers what the rules look at.
 func (s *Service) state(ctx context.Context, uid int64, rows []store.SuggestionRow, skip int64) (State, error) {
 	now := s.now()
 	st := State{Now: now, History: past(rows, skip), Names: map[string]string{}}
@@ -133,6 +162,11 @@ func (s *Service) picks(ctx context.Context, uid int64, rows []store.SuggestionR
 // Current returns today's suggestion, if there is one. At most one new
 // suggestion is made a day, and none while learning is paused.
 func (s *Service) Current(ctx context.Context, uid int64) (*Shown, error) {
+	unlock, err := s.suggesting.lock(ctx, uid) // two open pages must not make two
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	prefs, err := s.Store.LearnPrefs(ctx, uid)
 	if err != nil || prefs.Paused {
 		return nil, err
@@ -194,6 +228,12 @@ var ErrAnswer = errors.New("that answer doesn't apply to this suggestion now")
 
 // Answer handles yes, no, undo (after a yes) and again (after a no).
 func (s *Service) Answer(ctx context.Context, uid, id int64, answer string) (*Shown, error) {
+	// A second yes at the same moment would save the new setting as the one to go back to.
+	unlock, err := s.suggesting.lock(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	r, err := s.Store.Suggestion(ctx, uid, id)
 	if err != nil {
 		return nil, err
@@ -277,23 +317,23 @@ func (s *Service) apply(ctx context.Context, uid int64, kind, subject string, re
 // Record stores something the person did, unless learning is paused.
 func (s *Service) Record(ctx context.Context, uid int64, kind, subject string) error {
 	if !EventKinds[kind] {
-		return fmt.Errorf("unknown event %q", kind)
+		return invalidf("unknown event %q", kind)
 	}
 	subject = strings.TrimSpace(subject)
 	switch kind {
 	case "view":
 		if _, ok := Views[subject]; !ok && subject != "all" {
-			return fmt.Errorf("unknown view %q", subject)
+			return invalidf("unknown view %q", subject)
 		}
 	case "page":
 		if _, ok := Pages[subject]; !ok {
-			return fmt.Errorf("unknown page %q", subject)
+			return invalidf("unknown page %q", subject)
 		}
 	default:
 		subject = strings.ToUpper(subject)
 	}
 	if subject == "" || len(subject) > 64 {
-		return errors.New("subject required (64 characters at most)")
+		return invalidf("subject required (64 characters at most)")
 	}
 	prefs, err := s.Store.LearnPrefs(ctx, uid)
 	if err != nil || prefs.Paused {
@@ -398,22 +438,34 @@ func (s *Service) Samples(ctx context.Context, uid int64) ([]Sample, error) {
 				series[r.Symbol] = ser
 			}
 			if ser != nil {
-				day := r.OpenedAt
-				if len(day) > 10 {
-					day = day[:10]
+				// The day before the trade: the day's own close came after the
+				// buy, so it would leak how the trade started into its setup.
+				i := BarIndex(ser.Bars, r.OpenedAt)
+				if i >= 0 && ser.Bars[i].Date == r.OpenedAt {
+					i--
 				}
-				full := SetupFrom(ser.Bars, BarIndex(ser.Bars, day), st.Class == "crypto")
+				full := SetupFrom(ser.Bars, i, st.Class == "crypto")
 				full.Class = st.Class
 				st = full
 			}
 		}
-		if r.Stop != nil && *r.Stop > 0 && *r.Stop < r.Entry {
-			st.StopPct = 1 - *r.Stop/r.Entry
+		if r.Stop != nil && *r.Stop > 0 {
+			if *r.Stop < r.Entry {
+				st.StopPct = 1 - *r.Stop/r.Entry
+			} else {
+				st.StopRaised = true
+			}
 		}
-		if r.Signal != "" || r.Edge != "" {
-			st.AppKnown, st.AppLean, st.AppTested = true, LeanOf(r.Signal), r.Edge == "tested"
+		// A trade typed in by hand has no signal, so what the app said about
+		// buying is known only if it had a tested buy at the time.
+		st.AppKnown = r.Signal != "" || r.Edge == "tested"
+		st.EdgeKnown = r.Edge != ""
+		st.AppTested = r.Edge == "tested"
+		st.AppLean = LeanOf(r.Signal)
+		if st.AppTested {
+			st.AppLean = "up"
 		}
-		at, _ := time.Parse("2006-01-02", r.OpenedAt[:min(10, len(r.OpenedAt))])
+		at, _ := time.Parse("2006-01-02", r.OpenedAt)
 		out = append(out, Sample{At: at, Win: r.PnL > 0, Answers: st.Answers()})
 	}
 	rounds, err := s.Store.PracticeRounds(ctx, uid)
@@ -424,7 +476,8 @@ func (s *Service) Samples(ctx context.Context, uid int64) ([]Sample, error) {
 		if r.Call != "buy" || r.DecidedAt == nil {
 			continue
 		}
-		out = append(out, Sample{At: *r.DecidedAt, Practice: true, Win: r.PnL > 0, Answers: practiceSetup(r).Answers()})
+		b, _ := decode(r)
+		out = append(out, Sample{At: *r.DecidedAt, Practice: true, Weight: b.Weight, Win: r.PnL > 0, Answers: practiceSetup(r).Answers()})
 	}
 	return out, nil
 }
@@ -465,7 +518,7 @@ func (s *Service) Forget(ctx context.Context, uid int64, key string) error {
 		p.Muted = []string{}
 		return s.Store.SaveLearnPrefs(ctx, uid, p)
 	}
-	return fmt.Errorf("unknown thing to forget %q", key)
+	return invalidf("unknown thing to forget %q", key)
 }
 
 // ------------------------------------------------------------ reminders
@@ -508,10 +561,10 @@ func (s *Service) Reminders(ctx context.Context, uid int64, symbol string) (*Rem
 // AnswerReminder records "Noted" or "Not on … trades" (which mutes the class).
 func (s *Service) AnswerReminder(ctx context.Context, uid int64, class, answer, title string) error {
 	if _, ok := ClassLabel[class]; !ok {
-		return fmt.Errorf("unknown class %q", class)
+		return invalidf("unknown class %q", class)
 	}
 	if answer != "noted" && answer != "muted" {
-		return ErrAnswer
+		return invalid{ErrAnswer}
 	}
 	title = strings.TrimSpace(title)
 	if len(title) > 300 {
@@ -536,25 +589,42 @@ func (s *Service) AnswerReminder(ctx context.Context, uid int64, class, answer, 
 	return nil
 }
 
-// Edge works out whether a new trade's signal was a tested edge, from the
-// asset's latest analysis (at most 4 days old). Signals look like
-// "1 month: BUY"; without one, any tested buy signal counts.
-func (s *Service) Edge(ctx context.Context, kind, symbol, signal string) string {
+// Edge works out whether a new trade's signal was a tested buy when it was
+// opened: "tested", "untested" or "" (unknown). It says tested only if the
+// signal names a horizon ("Next month: BUY") and the last analysis made before
+// the trade, at most 4 days old, had a tested buy there. The text comes from
+// the browser, so it is never taken at its word.
+func (s *Service) Edge(ctx context.Context, kind, symbol, signal, openedAt string) string {
 	if kind == "token" {
 		return "untested"
 	}
-	rep, err := s.Store.LatestReport(ctx, symbol)
-	if err != nil || rep == nil || s.now().Sub(rep.GeneratedAt) > 4*24*time.Hour {
+	entry := s.now()
+	if openedAt != "" && openedAt != entry.Format(time.DateOnly) {
+		// Entered for another day: only an analysis from before that day counts.
+		day, err := time.ParseInLocation(time.DateOnly, openedAt, entry.Location())
+		if err != nil || day.After(entry) {
+			return ""
+		}
+		entry = day
+	}
+	rep, err := s.Store.ReportBefore(ctx, symbol, entry)
+	if err != nil || entry.Sub(rep.GeneratedAt) > 4*24*time.Hour {
 		return ""
 	}
-	label, _, hasLabel := strings.Cut(signal, ":")
+	label, _, named := strings.Cut(signal, ":")
+	anyTested := false
 	for _, h := range rep.Horizons {
-		if hasLabel && !strings.EqualFold(strings.TrimSpace(label), h.Label) {
-			continue
+		tested := h.Available && h.Status == "validated" && LeanOf(h.Signal) == "up"
+		if named && strings.EqualFold(strings.TrimSpace(label), h.Label) {
+			if tested && LeanOf(signal) == "up" {
+				return "tested"
+			}
+			return "untested"
 		}
-		if h.Available && h.Status == "validated" && (hasLabel || strings.Contains(h.Signal, "BUY")) {
-			return "tested"
-		}
+		anyTested = anyTested || tested
+	}
+	if anyTested {
+		return "" // a tested buy existed, but nothing says the trade was made on it
 	}
 	return "untested"
 }

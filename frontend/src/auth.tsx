@@ -1,18 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ApiError, auth, type Me } from './api'
-
-interface AuthState {
-  /** undefined while loading, null when signed out */
-  me: Me | null | undefined
-  setMe: (m: Me | null) => void
-  refresh: () => Promise<void>
-  signOut: () => Promise<void>
-}
-
-const Ctx = createContext<AuthState | null>(null)
+import { AuthContext } from './session'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [loadError, setLoadError] = useState('')
   const refresh = useCallback(async () => {
     try {
       setMe(await auth.me())
@@ -21,30 +13,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       else throw e
     }
   }, [])
+  // A server that can't be reached doesn't mean the person is signed out.
+  const load = useCallback(() => {
+    refresh().then(() => setLoadError(''), (e: Error) => setLoadError(e.message || 'no reply'))
+  }, [refresh])
   useEffect(() => {
-    refresh().catch(() => setMe(null))
+    load() // oxlint-disable-line react/set-state-in-effect -- it sets state only once the server has replied
     const out = () => setMe(null)
     window.addEventListener('auth:signed-out', out)
     return () => window.removeEventListener('auth:signed-out', out)
-  }, [refresh])
+  }, [load])
   const signOut = useCallback(async () => {
-    await auth.logout().catch(() => {})
+    try {
+      await auth.logout()
+    } catch (e) {
+      // The session is still open on the server, so don't show it as closed.
+      alert(`Couldn’t sign you out: ${(e as Error).message}`)
+      return
+    }
     setMe(null)
   }, [])
-  return <Ctx.Provider value={{ me, setMe, refresh, signOut }}>{children}</Ctx.Provider>
-}
-
-export function useAuth(): AuthState {
-  const c = useContext(Ctx)
-  if (!c) throw new Error('useAuth outside AuthProvider')
-  return c
-}
-
-export const useIsAdmin = () => useMe().user.role === 'admin'
-
-/** The signed-in person (only use below the signed-in part of the app). */
-export function useMe(): Me {
-  const { me } = useAuth()
-  if (!me) throw new Error('useMe while signed out')
-  return me
+  return <AuthContext.Provider value={{ me, loadError, setMe, refresh, retry: load, signOut }}>{children}</AuthContext.Provider>
 }

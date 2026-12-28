@@ -203,3 +203,49 @@ func TestTokenDropStep(t *testing.T) {
 		t.Errorf("step = %+v", s)
 	}
 }
+
+func TestMovesDontHideOthers(t *testing.T) {
+	in := base()
+	in.Assets = []Asset{{Symbol: "A", Report: rep("Aco Inc.", 0.05, "")}, {Symbol: "B", Report: rep("Bco Inc.", -0.04, "")}, {Symbol: "C", Report: rep("Cco Inc.", 0.03, "")}}
+	l, _ := moves(in.Assets)
+	if l.Text != "Aco rose 5%, Bco fell 4% on the last trading day. 1 more moved 1% or more." {
+		t.Errorf("a 3%% move was hidden: %q", l.Text)
+	}
+}
+
+func TestMixedSignals(t *testing.T) {
+	in := base()
+	set := func(i int, sig string) {
+		in.Assets[i].Report.Horizons[0].Status, in.Assets[i].Report.Horizons[0].Signal = "validated", sig
+	}
+	set(0, "BUY")
+	line := func() Line {
+		for _, l := range Build(in).Lines {
+			if l.Tag == "SIGNALS" {
+				return l
+			}
+		}
+		return Line{}
+	}
+	if l := line(); l.Tone != "up" || l.Text != "NVIDIA: a tested buy signal for the next trading day." {
+		t.Errorf("one buy: %+v", l)
+	}
+	set(1, "SELL")
+	if l := line(); l.Tone != "muted" {
+		t.Errorf("a buy and a sell shouldn't be coloured as one direction: %+v", l)
+	}
+}
+
+func TestStopStepNamesTokens(t *testing.T) {
+	addr := "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+	in := base()
+	in.Assets = nil
+	in.Open = []Position{{ID: 1, Symbol: addr}}
+	if s := Build(in).Step; s.Title != "Add a stop to your 7GCihg… trade." {
+		t.Errorf("unwatched token: %q", s.Title)
+	}
+	in.Tokens[0].Address = addr
+	if s := Build(in).Step; s.Title != "Add a stop to your PUMP trade." {
+		t.Errorf("watched token: %q", s.Title)
+	}
+}

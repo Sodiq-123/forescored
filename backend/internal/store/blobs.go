@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/market"
@@ -62,6 +60,24 @@ func (c *PriceCache) Put(key string, ser *market.Series) error {
 	return err
 }
 
+// Symbols lists every cached series, funding rates included.
+func (c *PriceCache) Symbols(ctx context.Context) ([]string, error) {
+	rows, err := c.s.db.QueryContext(ctx, `SELECT symbol FROM price_series ORDER BY symbol`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var sym string
+		if err := rows.Scan(&sym); err != nil {
+			return nil, err
+		}
+		out = append(out, sym)
+	}
+	return out, rows.Err()
+}
+
 // ------------------------------------------------------------ pooled models
 
 // SaveModel stores a trained cross-asset model (pooled.ModelStore).
@@ -92,8 +108,5 @@ func (s *Store) LoadModels(ctx context.Context) (map[string][][]byte, error) {
 		}
 		out[kind] = append(out[kind], body)
 	}
-	if err := rows.Err(); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	return out, nil
+	return out, rows.Err()
 }

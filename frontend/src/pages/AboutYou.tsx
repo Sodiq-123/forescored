@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { auth, type AccentName, type Prefs, type ProfileInput, type ProfileView, type SessionInfo, type ThemeChoice } from '../api'
-import { useAuth, useMe } from '../auth'
+import { useAuth, useMe } from '../session'
 import { Loading, Panel, PasswordInput } from '../components'
 import { ago } from '../format'
 import { LearnedSection } from '../learn'
 import { ACCENTS, applyLook } from '../theme'
-import { Choices, DROPS, EffectsTable, EXPERIENCE, GOALS, HORIZONS, INTERESTS } from './Welcome'
+import { DROPS, EXPERIENCE, GOALS, HORIZONS, INTERESTS } from './profileOptions'
+import { Choices, EffectsTable } from './Welcome'
 
 const WORDING = [
   { v: '', label: 'Decide from my answers' },
@@ -28,6 +29,11 @@ export default function AboutYou() {
   useEffect(() => {
     load()
   }, [load])
+  // Links like /about-you#learned jump to that section once the answers above it are in.
+  const loaded = !!view
+  useEffect(() => {
+    if (loaded && window.location.hash.length > 1) document.getElementById(window.location.hash.slice(1))?.scrollIntoView()
+  }, [loaded])
 
   return (
     <div className="stack" style={{ gap: 20 }}>
@@ -117,11 +123,16 @@ function LookPanel() {
   )
 }
 
+const formFrom = (p: ProfileView['profile']): ProfileInput => ({
+  experience: p.experience, goals: p.goals ?? [], horizon: p.horizon, interests: p.interests ?? [], dropReaction: p.dropReaction,
+  detail: p.detail, wording: p.wording ?? '', status: p.status || 'done',
+})
+
 function ProfilePanel({ view, onSaved }: { view: ProfileView; onSaved: (v: ProfileView) => void }) {
   const { refresh } = useAuth()
   const [editing, setEditing] = useState(false)
   const p = view.profile
-  const [form, setForm] = useState<ProfileInput>({ experience: p.experience, goals: p.goals ?? [], horizon: p.horizon, interests: p.interests ?? [], dropReaction: p.dropReaction, detail: p.detail, wording: p.wording ?? '', status: p.status || 'done' })
+  const [form, setForm] = useState<ProfileInput>(() => formFrom(p))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const set = <K extends keyof ProfileInput>(k: K, v: ProfileInput[K]) => setForm((x) => ({ ...x, [k]: v }))
@@ -147,7 +158,7 @@ function ProfilePanel({ view, onSaved }: { view: ProfileView; onSaved: (v: Profi
       actions={!editing && (
         <>
           {p.status !== 'skipped' && <Link to="/welcome" className="btn">{p.quiz ? 'Retake the setup' : 'Take the setup'}</Link>}
-          <button onClick={() => setEditing(true)}>Edit answers</button>
+          <button onClick={() => { setForm(formFrom(p)); setErr(''); setEditing(true) }}>Edit answers</button>
         </>
       )}
     >
@@ -242,21 +253,23 @@ function device(ua: string) {
 
 function SessionsPanel() {
   const [list, setList] = useState<SessionInfo[] | null>(null)
-  const load = useCallback(() => auth.sessions().then(setList).catch(() => setList([])), [])
+  const [err, setErr] = useState('')
+  const load = useCallback(() => auth.sessions().then(setList).catch((e) => setErr((e as Error).message)), [])
   useEffect(() => {
     load()
   }, [load])
+  const revoke = (id: number) => auth.revokeSession(id).then(load).catch((e) => alert((e as Error).message))
   const others = (list ?? []).filter((s) => !s.current).length
   return (
     <Panel title="Signed-in devices" sub="Sign out anything you don't recognise, then change your password."
-      actions={others > 0 && <button className="danger" onClick={() => auth.revokeSession(0).then(load)}>Sign out all other devices</button>} pad={false}>
-      {!list ? <Loading label="Loading…" /> : (
+      actions={others > 0 && <button className="danger" onClick={() => revoke(0)}>Sign out all other devices</button>} pad={false}>
+      {!list ? (err ? <div className="callout bad">{err}</div> : <Loading label="Loading…" />) : (
         <div>
           {list.map((s) => (
             <div key={s.id} className="device-row">
               <span><strong>{device(s.userAgent)}</strong> {s.current && <span className="chip-sm flat">this device</span>}<span className="small faint" style={{ display: 'block' }}>{s.ip || 'address unknown'}</span></span>
               <span className="small muted">Signed in {new Date(s.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}<span style={{ display: 'block' }}>active {ago(s.lastSeenAt)}</span></span>
-              <span className="r">{!s.current && <button className="small danger ghost" onClick={() => auth.revokeSession(s.id).then(load)}>Sign out</button>}</span>
+              <span className="r">{!s.current && <button className="small danger ghost" onClick={() => revoke(s.id)}>Sign out</button>}</span>
             </div>
           ))}
         </div>

@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { auth, type AuthConfig } from '../api'
-import { useAuth } from '../auth'
+import { useAuth } from '../session'
 import { PasswordInput } from '../components'
 
-export function Brand() {
+function Brand() {
   return (
     <span className="brand">
       <span className="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 16l5-5 4 3 7-8" /></svg></span>
@@ -65,15 +65,13 @@ export function Login() {
   const [password, setPassword] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const nav = useNavigate()
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setErr('')
     try {
-      setMe(await auth.login(email, password))
-      nav('/', { replace: true })
+      setMe(await auth.login(email, password)) // the /login route then opens the page they came from
     } catch (e) {
       setErr((e as Error).message)
     } finally {
@@ -96,7 +94,7 @@ export function Login() {
       <form className="stack" onSubmit={submit}>
         <label className="field">Email<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></label>
         <label className="field">Password<PasswordInput autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        {err && <div className="callout bad">{err}</div>}
+        {err && <div className="callout bad" role="alert">{err}</div>}
         <button className="primary" disabled={busy}>{busy ? <span className="spinner" /> : 'Sign in'}</button>
       </form>
       <div className="auth-links">
@@ -112,7 +110,8 @@ export function Signup() {
   const cfg = useConfig()
   const [params] = useSearchParams()
   const [invite, setInvite] = useState(params.get('invite') ?? '')
-  const [inviteOk, setInviteOk] = useState<boolean | null>(null)
+  const [checked, setChecked] = useState<{ code: string; valid: boolean } | null>(null)
+  const inviteOk = checked?.code === invite ? checked.valid : null
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -121,12 +120,13 @@ export function Signup() {
   const nav = useNavigate()
 
   useEffect(() => {
-    if (!invite) {
-      setInviteOk(null)
-      return
+    if (!invite) return
+    let current = true
+    const id = setTimeout(() => auth.inviteValid(invite).then((r) => current && setChecked({ code: invite, valid: r.valid })).catch(() => {}), 300) // signing up checks it again
+    return () => {
+      current = false
+      clearTimeout(id)
     }
-    const id = setTimeout(() => auth.inviteValid(invite).then((r) => setInviteOk(r.valid)).catch(() => setInviteOk(null)), 300)
-    return () => clearTimeout(id)
   }, [invite])
 
   const submit = async (e: FormEvent) => {
@@ -171,7 +171,7 @@ export function Signup() {
             {inviteOk === true && <span className="hint up">Code accepted.</span>}
           </label>
         )}
-        {err && <div className="callout bad">{err}</div>}
+        {err && <div className="callout bad" role="alert">{err}</div>}
         <button className="primary" disabled={busy}>{busy ? <span className="spinner" /> : 'Create account'}</button>
       </form>
       <div className="auth-links">
@@ -220,7 +220,7 @@ export function Forgot() {
       ) : (
         <form className="stack" onSubmit={submit}>
           <label className="field">Email<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></label>
-          {err && <div className="callout bad">{err}</div>}
+          {err && <div className="callout bad" role="alert">{err}</div>}
           <button className="primary" disabled={busy}>{busy ? <span className="spinner" /> : 'Send the link'}</button>
         </form>
       )}
@@ -230,6 +230,7 @@ export function Forgot() {
 }
 
 export function Reset() {
+  const { setMe } = useAuth()
   const [params] = useSearchParams()
   const [token] = useState(params.get('token') ?? '')
   const [password, setPassword] = useState('')
@@ -274,13 +275,13 @@ export function Reset() {
       {done ? (
         <>
           <div className="callout good">Password changed. You've been signed out everywhere; sign in with the new password.</div>
-          <Link to="/login" className="btn" style={{ justifyContent: 'center' }}>Sign in</Link>
+          <Link to="/login" onClick={() => setMe(null)} className="btn" style={{ justifyContent: 'center' }}>Sign in</Link>
         </>
       ) : (
         <form className="stack" onSubmit={submit}>
           <label className="field">New password<PasswordInput autoComplete="new-password" required minLength={MIN_PASSWORD} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus /></label>
           <label className="field">Type it again<PasswordInput autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>
-          {err && <div className="callout bad">{err}</div>}
+          {err && <div className="callout bad" role="alert">{err}</div>}
           <button className="primary" disabled={busy}>{busy ? <span className="spinner" /> : 'Save the new password'}</button>
         </form>
       )}

@@ -7,6 +7,7 @@ package journal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -18,6 +19,15 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/token"
 )
+
+// ErrInvalid matches (with errors.Is) every error caused by what the caller
+// sent, as opposed to a database or network failure.
+var ErrInvalid = errors.New("invalid input")
+
+type invalidError string
+
+func (e invalidError) Error() string        { return string(e) }
+func (e invalidError) Is(target error) bool { return target == ErrInvalid }
 
 // Settings are the account's risk rules.
 type Settings struct {
@@ -53,7 +63,7 @@ type Row struct {
 	Cost       float64 `json:"cost"`
 	Value      float64 `json:"value"`
 	Fees       float64 `json:"fees"` // buy fee + sell fee (estimated at today's price while open)
-	PnL        float64 `json:"pnl"`  // after fees`
+	PnL        float64 `json:"pnl"`  // after fees
 	PnLPct     float64 `json:"pnlPct"`
 	Weight     float64 `json:"weight"`     // value ÷ equity
 	RiskToStop float64 `json:"riskToStop"` // money lost from here if the stop is hit (whole value if no stop)
@@ -105,21 +115,21 @@ type Service struct {
 }
 
 // Settings returns a person's journal settings (the defaults until saved).
-func (s *Service) Settings(ctx context.Context, uid int64) Settings {
+func (s *Service) Settings(ctx context.Context, uid int64) (Settings, error) {
 	st := Defaults
-	if ok, err := s.Store.Setting(ctx, store.JournalSettingsKey(uid), &st); err != nil || !ok {
-		return Defaults
+	if _, err := s.Store.Setting(ctx, store.JournalSettingsKey(uid), &st); err != nil {
+		return Defaults, fmt.Errorf("journal settings: %w", err)
 	}
-	return st
+	return st, nil
 }
 
 func (s *Service) SaveSettings(ctx context.Context, uid int64, st Settings) error {
 	if st.Account <= 0 || st.RiskPerTrade <= 0 || st.RiskPerTrade > 0.1 || st.MaxOpenRisk <= 0 || st.MaxOpenRisk > 0.5 || st.MaxPosition <= 0 || st.MaxPosition > 1 {
-		return fmt.Errorf("invalid settings: account > 0, risk per trade 0–10%%, max open risk 0–50%%, max position 0–100%%")
+		return invalidError("invalid settings: account > 0, risk per trade 0–10%, max open risk 0–50%, max position 0–100%")
 	}
 	for _, f := range []float64{st.FeeStock, st.FeeCrypto, st.FeeToken} {
 		if f < 0 || f > 0.05 {
-			return fmt.Errorf("invalid settings: fees must be between 0%% and 5%% per side")
+			return invalidError("invalid settings: fees must be between 0% and 5% per side")
 		}
 	}
 	return s.Store.SetSetting(ctx, store.JournalSettingsKey(uid), st)
@@ -131,6 +141,10 @@ func (s *Service) Price(ctx context.Context, kind, symbol string) (float64, *mar
 		q, err := s.Tokens.Quote(ctx, symbol)
 		if err != nil {
 			return 0, nil, err
+		}
+		if q.PriceUSD <= 0 {
+			// Otherwise the holding would be valued at nothing and its stop reported as hit.
+			return 0, nil, fmt.Errorf("no price for token %s", symbol)
 		}
 		return q.PriceUSD, nil, nil
 	}
@@ -155,8 +169,13 @@ func (s *Service) Summary(ctx context.Context, uid int64) (*Summary, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := s.Settings(ctx, uid)
-	sum := &Summary{Settings: st, Open: []Row{}, Closed: []Row{}, Correlated: []Pair{}, Warnings: []Warning{}, SizeMultiplier: 1, AsOf: time.Now().UTC()}
+	st, err := s.Settings(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	today := now.Format(dateFmt)
+	sum := &Summary{Settings: st, Open: []Row{}, Closed: []Row{}, Correlated: []Pair{}, Warnings: []Warning{}, SizeMultiplier: 1, AsOf: now.UTC()}
 
 	// Price open positions concurrently (each symbol once).
 	type quote struct {
@@ -195,7 +214,7 @@ func (s *Service) Summary(ctx context.Context, uid int64) (*Summary, error) {
 	sort.SliceStable(closed, func(i, j int) bool { return *closed[i].ClosedAt < *closed[j].ClosedAt })
 	eq, peak, wins := st.Account, st.Account, 0
 	for _, p := range closed {
-		r := row(p, *p.Exit)
+		r := row(p, *p.Exit, today)
 		sum.Closed = append(sum.Closed, r)
 		sum.Realized += r.PnL
 		sum.FeesPaid += r.Fees
@@ -221,11 +240,11 @@ func (s *Service) Summary(ctx context.Context, uid int64) (*Summary, error) {
 		}
 		q := quotes[p.Kind+":"+p.Symbol]
 		price := p.Entry
-		r := row(p, price)
+		r := row(p, price, today)
 		if q.err != nil {
 			r.PriceErr = q.err.Error()
 		} else {
-			r = row(p, q.p)
+			r = row(p, q.p, today)
 			if q.ser != nil {
 				series[p.Symbol] = q.ser
 			}
@@ -262,14 +281,18 @@ func ClosedRows(ps []store.Position) []Row {
 	var out []Row
 	for _, p := range ps {
 		if p.ClosedAt != nil && p.Exit != nil {
-			out = append(out, row(p, *p.Exit))
+			out = append(out, row(p, *p.Exit, *p.ClosedAt))
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return *out[i].ClosedAt < *out[j].ClosedAt })
 	return out
 }
 
-func row(p store.Position, price float64) Row {
+const dateFmt = "2006-01-02"
+
+// row values a position at a price. today (YYYY-MM-DD, local) ends the
+// holding period of a trade that is still open.
+func row(p store.Position, price float64, today string) Row {
 	r := Row{Position: p, Price: price}
 	r.Cost = p.Entry * p.Quantity
 	r.Value = price * p.Quantity
@@ -291,39 +314,41 @@ func row(p store.Position, price float64) Row {
 		}
 		r.TargetHit = p.Target != nil && price >= *p.Target
 	}
-	end := time.Now()
+	last := today
 	if p.ClosedAt != nil {
-		if t, err := time.Parse("2006-01-02", *p.ClosedAt); err == nil {
-			end = t
-		}
+		last = *p.ClosedAt
 	}
-	if t, err := time.Parse("2006-01-02", p.OpenedAt); err == nil {
-		r.Days = int(end.Sub(t).Hours() / 24)
+	from, err1 := time.Parse(dateFmt, p.OpenedAt)
+	to, err2 := time.Parse(dateFmt, last)
+	if err1 == nil && err2 == nil {
+		r.Days = int(to.Sub(from).Hours() / 24)
 	}
 	return r
 }
 
 // correlations finds pairs of open assets whose daily returns over the last
-// 90 shared trading days are strongly correlated.
+// 90 shared trading days are strongly correlated. Returns run from one shared
+// day to the next, so a stock's Friday-to-Monday move is compared with a
+// coin's Friday-to-Monday move, not with its Sunday-to-Monday one.
 func correlations(series map[string]*market.Series) []Pair {
-	rets := map[string]map[string]float64{}
+	closes := map[string]map[string]float64{}
 	var syms []string
 	for sym, ser := range series {
 		m := map[string]float64{}
 		b := ser.Bars
-		for i := max(1, len(b)-130); i < len(b); i++ {
-			if b[i-1].Close > 0 && b[i].Close > 0 {
-				m[b[i].Date] = math.Log(b[i].Close / b[i-1].Close)
+		for i := max(0, len(b)-131); i < len(b); i++ {
+			if b[i].Close > 0 {
+				m[b[i].Date] = b[i].Close
 			}
 		}
-		rets[sym] = m
+		closes[sym] = m
 		syms = append(syms, sym)
 	}
 	sort.Strings(syms)
 	out := []Pair{}
 	for i := range syms {
 		for j := i + 1; j < len(syms); j++ {
-			a, b := rets[syms[i]], rets[syms[j]]
+			a, b := closes[syms[i]], closes[syms[j]]
 			var dates []string
 			for d := range a {
 				if _, ok := b[d]; ok {
@@ -331,18 +356,20 @@ func correlations(series map[string]*market.Series) []Pair {
 				}
 			}
 			sort.Strings(dates)
-			if len(dates) > 90 {
-				dates = dates[len(dates)-90:]
+			if len(dates) > 91 {
+				dates = dates[len(dates)-91:] // 91 closes give 90 returns
 			}
-			if len(dates) < 40 {
+			n := len(dates) - 1
+			if n < 40 {
 				continue
 			}
-			x, y := make([]float64, len(dates)), make([]float64, len(dates))
-			for k, d := range dates {
-				x[k], y[k] = a[d], b[d]
+			x, y := make([]float64, n), make([]float64, n)
+			for k := range n {
+				from, to := dates[k], dates[k+1]
+				x[k], y[k] = math.Log(a[to]/a[from]), math.Log(b[to]/b[from])
 			}
 			if rho := corr(x, y); rho >= 0.6 {
-				out = append(out, Pair{A: syms[i], B: syms[j], Rho: rho, N: len(dates)})
+				out = append(out, Pair{A: syms[i], B: syms[j], Rho: rho, N: n})
 			}
 		}
 	}

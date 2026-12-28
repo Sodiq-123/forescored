@@ -2,6 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -127,4 +131,189 @@ func TestWatchTokens(t *testing.T) {
 	if len(ts) != 0 || len(syms) != 1 {
 		t.Errorf("remove token only: tokens %v assets %v", ts, syms)
 	}
+}
+
+func TestPredictionsResolveOnce(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	rep := &engine.Report{Symbol: "AAPL", AsOf: "2024-01-02", GeneratedAt: time.Now().UTC(),
+		Horizons: []engine.HorizonForecast{{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true}}}
+	if err := st.SaveReport(ctx, rep); err != nil {
+		t.Fatal(err)
+	}
+	due, err := st.DuePredictions(ctx, "2024-01-05")
+	if err != nil || len(due) != 1 {
+		t.Fatalf("due: %+v %v", due, err)
+	}
+	for _, r := range []float64{0.02, -0.5} {
+		if err := st.ResolvePrediction(ctx, due[0].ID, "2024-01-03", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res, _ := st.ResolvedPredictions(ctx); len(res) != 1 || *res[0].RealizedReturn != 0.02 {
+		t.Errorf("a resolved prediction was rewritten: %+v", res)
+	}
+}
+
+// Rerunning an analysis on the same prices must not replace a bad call or count
+// it twice, whichever of the two is scored first.
+func TestFirstForecastOfADayCounts(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	made := time.Date(2024, 1, 2, 22, 0, 0, 0, time.UTC)
+	save := func(asOf string, at time.Time, pUp float64) {
+		t.Helper()
+		if err := st.SaveReport(ctx, &engine.Report{Symbol: "AAPL", AsOf: asOf, GeneratedAt: at,
+			Horizons: []engine.HorizonForecast{{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: pUp}, {Key: "1w", Bars: 5, TargetDate: "2024-01-09", Available: true, PUp: pUp}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("2024-01-02", made, 0.6)
+	save("2024-01-02", made.Add(12*time.Hour), 0.3)
+	save("2024-01-03", made.Add(24*time.Hour), 0.7)
+	if open, err := st.OpenPredictions(ctx, 100); err != nil || len(open) != 4 {
+		t.Fatalf("open: %d (%v), want 4", len(open), err)
+	}
+	due, err := st.DuePredictions(ctx, "2024-01-05")
+	if err != nil || len(due) != 3 {
+		t.Fatalf("every forecast is still scored: %d (%v), want 3", len(due), err)
+	}
+	for _, p := range due {
+		if p.PUp == 0.6 {
+			continue // the first one is scored last
+		}
+		if err := st.ResolvePrediction(ctx, p.ID, "2024-01-03", -0.01); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res, _ := st.ResolvedPredictions(ctx); len(res) != 1 || res[0].PUp != 0.7 {
+		t.Errorf("the rerun stood in for an unscored first forecast: %+v", res)
+	}
+	for _, p := range due {
+		if err := st.ResolvePrediction(ctx, p.ID, "2024-01-03", -0.01); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res, _ := st.ResolvedPredictions(ctx); len(res) != 2 || res[1].PUp != 0.6 {
+		t.Errorf("want the first forecast of each day, got %+v", res)
+	}
+	if all, _ := st.AllResolvedPredictions(ctx); len(all) != 3 {
+		t.Errorf("%d rows kept, want 3", len(all))
+	}
+}
+
+func TestWatchlistCapHoldsUnderConcurrency(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	u := testUser(t, st, "a@example.com")
+	for i := range MaxWatch - 1 {
+		if err := st.AddWatch(ctx, u, fmt.Sprintf("S%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	releaseWrites(t, st, "watchlist")
+	errs := together(20, func(i int) error { return st.AddWatch(ctx, u, fmt.Sprintf("NEW%d", i)) })
+	added := 0
+	for _, err := range errs {
+		if err == nil {
+			added++
+		} else if !errors.Is(err, ErrWatchFull) {
+			t.Error(err)
+		}
+	}
+	if wl, _ := st.Watchlist(ctx, u); len(wl) != MaxWatch || added != 1 {
+		t.Errorf("%d items and %d adds succeeded, want %d and 1", len(wl), added, MaxWatch)
+	}
+	if err := st.AddWatch(ctx, u, "S0"); err != nil {
+		t.Errorf("re-adding a watched symbol to a full list: %v", err)
+	}
+}
+
+func TestEventsCountOnceUnderConcurrency(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	u := testUser(t, st, "a@example.com")
+	at := time.Now()
+	releaseWrites(t, st, "user_events")
+	for _, err := range together(20, func(int) error { _, err := st.AddEvent(ctx, u, "visit", "AAPL", at); return err }) {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if ev, _ := st.Events(ctx, u, at.Add(-time.Hour)); len(ev) != 1 {
+		t.Errorf("one visit was recorded %d times", len(ev))
+	}
+}
+
+func TestUsageSummaryReportsFailure(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	for at, cost := range map[time.Duration]float64{0: 1, 3 * 24 * time.Hour: 2, 20 * 24 * time.Hour: 4, 40 * 24 * time.Hour: 8} {
+		if _, err := st.db.Exec(`INSERT INTO llm_usage(at, symbol, model, batch, input, cache_write, cache_read, output, cost_usd)
+			VALUES($1,'X','m',false,10,0,0,5,$2)`, now().Add(-at), cost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err := st.UsageSummary(ctx)
+	if err != nil || u.TodayUSD != 1 || u.Last7USD != 3 || u.Last30USD != 7 || u.Calls30 != 3 || u.AvgInput != 10 {
+		t.Errorf("usage: %+v %v", u, err)
+	}
+}
+
+func TestTokenReportLookupUsesAnIndex(t *testing.T) {
+	st := OpenTest(t)
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(`EXPLAIN SELECT body FROM token_reports WHERE lower(address) = lower('0xAB') AND created_at > now() ORDER BY id DESC LIMIT 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if !strings.Contains(plan.String(), "Index Cond: (lower(address)") {
+		t.Errorf("token report lookup scans every report:\n%s", plan.String())
+	}
+}
+
+// releaseWrites holds back writes to a table for a moment, so that calls
+// started meanwhile reach their write together.
+func releaseWrites(t *testing.T, st *Store, table string) {
+	t.Helper()
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`LOCK TABLE ` + table + ` IN SHARE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { tx.Rollback() })
+}
+
+// together runs f n times at once and returns the errors.
+func together(n int, f func(i int) error) []error {
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			errs[i] = f(i)
+		})
+	}
+	close(start)
+	wg.Wait()
+	return errs
 }

@@ -3,10 +3,14 @@ package plain
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/model"
 )
+
+// The reader's "now", fixed so dates read the same in any year.
+var asRead = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 
 func horizon(key, status, signal string, p, base, acc, baseAcc float64) engine.HorizonForecast {
 	h := engine.HorizonForecast{Key: key, Bars: map[string]int{"1d": 1, "1w": 5, "1m": 21, "1y": 252}[key], TargetDate: "2026-12-16", Available: true,
@@ -26,7 +30,7 @@ func report(hs ...engine.HorizonForecast) *engine.Report {
 }
 
 func TestNoEdgeMonth(t *testing.T) {
-	a := Explain(report(horizon("1m", "no_edge", "NO EDGE", 0.647, 0.619, 0.630, 0.632)), "beginner")[0]
+	a := explainAt(report(horizon("1m", "no_edge", "NO EDGE", 0.647, 0.619, 0.630, 0.632)), "beginner", asRead)[0]
 	if a.Say != "Too close to call for the next month." {
 		t.Errorf("say = %q", a.Say)
 	}
@@ -53,7 +57,7 @@ func TestNoEdgeMonth(t *testing.T) {
 }
 
 func TestAdvancedKeepsNumbers(t *testing.T) {
-	a := Explain(report(horizon("1m", "no_edge", "NO EDGE", 0.647, 0.619, 0.630, 0.632)), "advanced")[0]
+	a := explainAt(report(horizon("1m", "no_edge", "NO EDGE", 0.647, 0.619, 0.630, 0.632)), "advanced", asRead)[0]
 	if !strings.Contains(a.Reasons[0].Text, "Brier skill -0.44%, AUC 0.501") || !strings.Contains(a.Reasons[2].Text, "(-2.9σ)") {
 		t.Errorf("advanced reasons = %+v", a.Reasons[:3])
 	}
@@ -62,7 +66,7 @@ func TestAdvancedKeepsNumbers(t *testing.T) {
 func TestYearWhereGuessingWins(t *testing.T) {
 	h := horizon("1y", "no_edge", "NO EDGE", 0.845, 0.804, 0.634, 0.845)
 	h.TargetDate = "2027-11-04"
-	a := Explain(report(h), "beginner")[0]
+	a := explainAt(report(h), "beginner", asRead)[0]
 	if a.Say != "Usually higher a year on, and this model can't add to that." || !strings.Contains(a.More, "guessing “up” beat this model") || !strings.Contains(a.More, "by 4 Nov 2027") {
 		t.Errorf("year: %q / %q", a.Say, a.More)
 	}
@@ -81,12 +85,12 @@ func TestValidatedAndWeak(t *testing.T) {
 		{"weak", "HOLD", 0.56, 0.55, "Too close to call for the next week."},
 	}
 	for _, c := range cases {
-		a := Explain(report(horizon("1w", c.status, c.signal, c.p, c.base, 0.6, 0.55)), "beginner")[0]
+		a := explainAt(report(horizon("1w", c.status, c.signal, c.p, c.base, 0.6, 0.55)), "beginner", asRead)[0]
 		if a.Say != c.want {
 			t.Errorf("%s %s: %q, want %q", c.status, c.signal, a.Say, c.want)
 		}
 	}
-	a := Explain(report(horizon("1w", "validated", "BUY", 0.70, 0.55, 0.6, 0.55)), "beginner")[0]
+	a := explainAt(report(horizon("1w", "validated", "BUY", 0.70, 0.55, 0.6, 0.55)), "beginner", asRead)[0]
 	if !strings.Contains(a.More, "above the usual 55%") || a.TestLabel != "Tested edge" || a.Reasons[0].Lead != "A tested edge." {
 		t.Errorf("validated: %+v", a)
 	}
@@ -98,7 +102,7 @@ func TestEarningsAndOptions(t *testing.T) {
 	h.Options = &engine.OptionsView{Expiry: "2026-11-18", ImpliedMove: 0.082, ModelMove: 0.103}
 	rep := report(h)
 	rep.Earnings = engine.EarningsInfo{Reactions: 67, AvgAbsMove: 0.062, NormalMove: 0.018, Next: &engine.EarningsNext{Date: "2026-11-17"}}
-	a := Explain(rep, "beginner")[0]
+	a := explainAt(rep, "beginner", asRead)[0]
 	if !strings.Contains(a.More, "at the next close") || !strings.Contains(a.More, "NVIDIA's earnings report on 17 Nov makes this less predictable") {
 		t.Errorf("more = %q", a.More)
 	}
@@ -114,13 +118,13 @@ func TestEarningsAndOptions(t *testing.T) {
 func TestStandoutDropsRawReadingForBeginners(t *testing.T) {
 	h := horizon("1m", "no_edge", "NO EDGE", 0.6, 0.6, 0.6, 0.6)
 	h.Drivers = h.Drivers[1:2] // only the OBV driver
-	if got := Explain(report(h), "beginner")[0].Reasons[2].Text; got != " On-balance volume shows net selling over 20 days, far below normal for this asset." {
+	if got := explainAt(report(h), "beginner", asRead)[0].Reasons[2].Text; got != " On-balance volume shows net selling over 20 days, far below normal for this asset." {
 		t.Errorf("standout = %q", got)
 	}
 	h.Key, h.Bars, h.EarningsInside = "1y", 252, true
 	rep := report(h)
 	rep.Earnings = engine.EarningsInfo{Reactions: 67, AvgAbsMove: 0.062, NormalMove: 0.018, Next: &engine.EarningsNext{Date: "2026-11-17"}}
-	for _, r := range Explain(rep, "beginner")[0].Reasons {
+	for _, r := range explainAt(rep, "beginner", asRead)[0].Reasons {
 		if r.Lead == "Earnings widen the range." {
 			t.Error("a single report shouldn't be a headline reason for the one-year view")
 		}
@@ -130,7 +134,60 @@ func TestStandoutDropsRawReadingForBeginners(t *testing.T) {
 func TestUnavailableSkipped(t *testing.T) {
 	h := horizon("1y", "", "", 0, 0, 0, 0)
 	h.Available = false
-	if got := Explain(report(h), "beginner"); len(got) != 0 {
+	if got := explainAt(report(h), "beginner", asRead); len(got) != 0 {
 		t.Errorf("unavailable horizon explained: %+v", got)
+	}
+}
+
+// "Always guessing" is scored on the outcome that was common in training. If
+// prices then rose 48% of the time and that guess was right 48%, it said up.
+func TestGuessWordMatchesItsScore(t *testing.T) {
+	h := horizon("1w", "no_edge", "NO EDGE", 0.5, 0.52, 0.5, 0.48)
+	h.Validation.Ensemble.UpRate = 0.48
+	if a := explainAt(report(h), "beginner", asRead)[0]; a.GuessWord != "up" {
+		t.Errorf("guess word %q; always guessing down was right 52%%, not 48%%", a.GuessWord)
+	}
+	h.Validation.Ensemble.BaseAccuracy = 0.52
+	if a := explainAt(report(h), "beginner", asRead)[0]; a.GuessWord != "down" {
+		t.Errorf("guess word %q", a.GuessWord)
+	}
+}
+
+// 70% likely to rise isn't "leaning lower" just because 80% is usual.
+func TestBelowUsualIsNotLower(t *testing.T) {
+	a := explainAt(report(horizon("1y", "weak", "LEAN UP", 0.70, 0.80, 0.6, 0.6)), "beginner", asRead)[0]
+	if a.Say != "A weaker chance of a rise than usual for the next year, but the evidence is weak." {
+		t.Errorf("say = %q", a.Say)
+	}
+}
+
+func TestOptionsMoveIsToTheTargetDate(t *testing.T) {
+	h := horizon("1m", "no_edge", "NO EDGE", 0.5, 0.5, 0.5, 0.5)
+	h.Options = &engine.OptionsView{Expiry: "2027-01-15", ImpliedMove: 0.08, ModelMove: 0.08}
+	rep := report(h)
+	rep.Replay = &engine.ReplayInfo{}
+	var all string
+	for _, r := range explainAt(rep, "beginner", asRead)[0].Reasons {
+		all += r.Lead + r.Text + "\n"
+	}
+	if !strings.Contains(all, "±8.0% by 16 Dec;") {
+		t.Errorf("the implied move is scaled to the target date, not the expiry: %s", all)
+	}
+	if !strings.Contains(all, "News isn't part of a replay.") || strings.Contains(all, "barely moves") {
+		t.Errorf("a replay has no news to judge: %s", all)
+	}
+}
+
+func TestUncalibratedForecastIsCalledRough(t *testing.T) {
+	h := engine.HorizonForecast{Key: "1y", Bars: 252, TargetDate: "2027-12-16", Available: true, Status: "weak", PUp: 0.7, BaseRate: 0.7}
+	rough := func() bool {
+		return strings.Contains(Explain(&engine.Report{Symbol: "X", Horizons: []engine.HorizonForecast{h}}, "beginner")[0].More, "treat it as a rough figure")
+	}
+	if rough() {
+		t.Error("a calibrated forecast is called rough")
+	}
+	h.CalibrationNote = "This probability is not calibrated."
+	if !rough() {
+		t.Error("the reader isn't told the forecast is uncalibrated")
 	}
 }

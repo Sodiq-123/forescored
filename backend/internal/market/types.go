@@ -43,6 +43,9 @@ type Meta struct {
 	Price     float64    `json:"price"`     // latest regular-market price
 	PriceTime time.Time  `json:"priceTime"`
 	Provider  string     `json:"provider"`
+	// Ended is the last trading day of a series no provider continues (the
+	// company was acquired or delisted), or "" while it trades.
+	Ended string `json:"ended,omitempty"`
 }
 
 // Series is a full daily history plus metadata.
