@@ -25,7 +25,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.AppURL != "https://example.com" || cfg.MemberAIRuns != 0 || cfg.CacheMaxAge != 45*time.Minute || cfg.Signup != "invite" || !cfg.BackgroundJobs {
+	if cfg.AppURL != "https://example.com" || cfg.MemberAIRuns != 0 || cfg.CacheMaxAge != 45*time.Minute || cfg.Signup != "invite" || !cfg.BackgroundJobs || cfg.ScheduledAI != 40 {
 		t.Errorf("got %+v", cfg)
 	}
 }
@@ -34,7 +34,7 @@ func TestLoadReportsEveryBadSetting(t *testing.T) {
 	t.Parallel()
 	bad := map[string]string{
 		"SIGNUP": "opne", "TIMEZONE": "Lagos", "RUN_TIMES": "07:30,7pm", "TRUST_PROXY": "yes please",
-		"RESEARCH_BUDGET_USD": "NaN", "POOLED_YEARS": "0", "TRUSTED_PROXIES": "-1", "CACHE_MAX_AGE": "3 hours",
+		"RESEARCH_BUDGET_USD": "NaN", "POOLED_YEARS": "0", "SCHEDULED_AI_LIMIT": "-5", "TRUSTED_PROXIES": "-1", "CACHE_MAX_AGE": "3 hours",
 	}
 	_, err := Load(func(k string) string { return bad[k] })
 	if err == nil {

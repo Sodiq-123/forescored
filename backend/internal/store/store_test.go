@@ -58,6 +58,14 @@ func TestWatchlistScansJudgmentsUsage(t *testing.T) {
 	if wl, _ := st.Watchlist(ctx, u); len(wl) != 1 || wl[0] != "BTC-USD" {
 		t.Fatalf("watchlist: %v", wl)
 	}
+	u2 := testUser(t, st, "b@example.com")
+	_ = st.AddWatch(ctx, u2, "BTC-USD")
+	_ = st.AddWatch(ctx, u2, "SPY")
+	if c, err := st.WatchCounts(ctx); err != nil || c["BTC-USD"] != 2 || c["SPY"] != 1 {
+		t.Fatalf("watch counts: %v %v", c, err)
+	}
+	_ = st.RemoveWatch(ctx, u2, "BTC-USD")
+	_ = st.RemoveWatch(ctx, u2, "SPY")
 	sr := &engine.ScanResult{Horizon: "1w", Scanned: 3}
 	if err := st.SaveScan(ctx, sr); err != nil || sr.ID == 0 {
 		t.Fatalf("scan: %v id=%d", err, sr.ID)

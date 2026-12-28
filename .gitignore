@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+deploy/app.env
+deploy/backups/
 
 # Personal data: database dumps and server logs
 backups/

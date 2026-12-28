@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,6 +37,7 @@ type Scheduler struct {
 	Alerts    *alert.Notifier   // optional (nil-safe)
 	Journal   *journal.Service  // optional: checked for stops and targets
 	Tokens    *token.Service    // optional: watched DEX tokens are re-checked each run
+	AILimit   int               // symbols per run sent to the AI analyst; 0 means all
 
 	// Test hooks (nil or zero in normal use).
 	clock func() time.Time
@@ -181,9 +183,21 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 			ownerSyms[t.Address] = true
 		}
 	}
-	// Nobody waits on the scheduled run, so its Claude calls go through the
-	// Batch API at half price (with a synchronous fallback inside).
-	for _, it := range s.Engine.AnalyzeBatch(ctx, syms, engine.Options{Force: true, UseLLM: true}) {
+	// Claude's cost grows with everyone's watchlists combined, so only the
+	// owner's symbols and then the most-watched get the AI analyst; the rest
+	// are scored with the news lexicon. Nobody waits on the scheduled run, so
+	// the Claude calls go through the Batch API at half price (with a
+	// synchronous fallback inside).
+	counts, _ := s.Store.WatchCounts(ctx)
+	withAI, without := SplitAI(syms, ownerSyms, counts, s.AILimit)
+	if len(without) > 0 {
+		s.Log.Info("scheduled AI analysis capped", "with_ai", len(withAI), "lexicon_only", len(without), "limit", s.AILimit)
+	}
+	items := s.Engine.AnalyzeBatch(ctx, withAI, engine.Options{Force: true, UseLLM: true})
+	if len(without) > 0 {
+		items = append(items, s.Engine.AnalyzeBatch(ctx, without, engine.Options{Force: true})...)
+	}
+	for _, it := range items {
 		if it.Err != nil {
 			s.Log.Warn("analysis failed", "symbol", it.Symbol, "err", it.Err)
 			lastErr = it.Symbol + ": " + it.Err.Error()
@@ -247,4 +261,35 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 	s.mu.Lock()
 	s.LastErr = lastErr
 	s.mu.Unlock()
+}
+
+// SplitAI chooses which watched symbols get the AI analyst on a scheduled
+// run: the owner's own first, then the most-watched, ties in the order they
+// were first added (syms' order). A limit of 0 or less sends every symbol.
+func SplitAI(syms []string, owner map[string]bool, watchers map[string]int, limit int) (withAI, without []string) {
+	if limit <= 0 || len(syms) <= limit {
+		return syms, nil
+	}
+	ranked := slices.Clone(syms)
+	slices.SortStableFunc(ranked, func(a, b string) int {
+		if owner[a] != owner[b] {
+			if owner[a] {
+				return -1
+			}
+			return 1
+		}
+		return watchers[b] - watchers[a]
+	})
+	pick := map[string]bool{}
+	for _, sym := range ranked[:limit] {
+		pick[sym] = true
+	}
+	for _, sym := range syms { // keep the original order within each group
+		if pick[sym] {
+			withAI = append(withAI, sym)
+		} else {
+			without = append(without, sym)
+		}
+	}
+	return withAI, without
 }

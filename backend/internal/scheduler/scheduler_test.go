@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -80,5 +81,21 @@ func TestNextSlotAcrossClockChange(t *testing.T) {
 	from := time.Date(2026, 3, 29, 12, 0, 0, 0, tz)
 	if got, want := s.next(from), time.Date(2026, 3, 30, 1, 30, 0, 0, tz); !got.Equal(want) {
 		t.Errorf("next(%v) = %v, want %v", from, got, want)
+	}
+}
+
+func TestSplitAI(t *testing.T) {
+	syms := []string{"SPY", "AAPL", "NVDA", "BTC-USD", "TSLA"} // the order they were first added
+	owner := map[string]bool{"TSLA": true}
+	watchers := map[string]int{"SPY": 1, "AAPL": 5, "NVDA": 5, "BTC-USD": 2, "TSLA": 1}
+	ai, rest := SplitAI(syms, owner, watchers, 3)
+	// The owner's first, then the most watched (AAPL and NVDA tie: added order).
+	if !slices.Equal(ai, []string{"AAPL", "NVDA", "TSLA"}) || !slices.Equal(rest, []string{"SPY", "BTC-USD"}) {
+		t.Errorf("limit 3: ai %v, rest %v", ai, rest)
+	}
+	for _, limit := range []int{0, 5, 9} {
+		if ai, rest := SplitAI(syms, owner, watchers, limit); !slices.Equal(ai, syms) || rest != nil {
+			t.Errorf("limit %d should send everything: %v %v", limit, ai, rest)
+		}
 	}
 }

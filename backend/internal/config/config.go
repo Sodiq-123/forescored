@@ -47,6 +47,7 @@ type Config struct {
 	SMTP           SMTP   // for password-reset emails; empty = admins create reset links
 	MemberAIRuns   int    // AI-assisted report refreshes per member per day
 	MemberResearch int    // research reports per member per calendar month
+	ScheduledAI    int    // symbols per scheduled run sent to the AI analyst (owner's first, then most watched); 0 = all
 }
 
 type SMTP struct {
@@ -80,6 +81,7 @@ func Load(getenv func(string) string) (Config, error) {
 		},
 		MemberAIRuns:   e.int("MEMBER_AI_RUNS_PER_DAY", 10, 0),
 		MemberResearch: e.int("MEMBER_RESEARCH_PER_MONTH", 2, 0),
+		ScheduledAI:    e.int("SCHEDULED_AI_LIMIT", 40, 0),
 		BackgroundJobs: e.bool("BACKGROUND_JOBS", true),
 		RunTimes:       e.times("RUN_TIMES", "07:30,19:30"),
 		Timezone:       e.zone("TIMEZONE", "Local"),

@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+backups
+demo
+deploy
+docs
+frontend/node_modules
+frontend/dist
+backend/bin
+backend/data
+**/*.log
+**/.DS_Store

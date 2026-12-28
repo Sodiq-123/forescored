@@ -78,7 +78,7 @@ func serve(
 		Times: cfg.RunTimes, TZ: cfg.Timezone, Scan: cfg.ScanOnSchedule,
 		Universes: cfg.ScanUniverses, Horizon: cfg.ScanHorizon,
 		Earnings: eng.Earnings, Pooled: trainer, Retrain: cfg.RetrainAfter,
-		Alerts: alerts, Journal: jr, Tokens: tokens,
+		Alerts: alerts, Journal: jr, Tokens: tokens, AILimit: cfg.ScheduledAI,
 	}
 	rs := research.New(cfg.AnthropicKey, cfg.LLMModel)
 	if rs != nil {

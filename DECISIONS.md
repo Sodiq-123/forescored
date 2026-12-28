@@ -1218,6 +1218,23 @@ Strategy tests:
 | Fibonacci 0.618 bounce rate (z) | 55.4% (−0.85) | 55.4% (−0.86) |
 | Status | no edge; not special | no edge; not special |
 
+### 8.23 Getting ready to be public (28 Dec 2026)
+
+The user asked what it would take to run Hindcast as a public app, then asked for all of it.
+
+- **Scheduled AI is capped.** `SCHEDULED_AI_LIMIT` (default 40) is how many symbols each scheduled run sends to Claude.
+  The owner's symbols go first, then the ones most people watch. The rest are still analysed, without the AI part. `0`
+  means no cap. Code: `scheduler.SplitAI`, `store.WatchCounts`.
+- **Hosting files are ready, not used.** `Dockerfile` (a 25 MB image), `deploy/compose.yml` (Postgres 16, the app, Caddy for
+  HTTPS), `deploy/backup.sh`, and the guide in `docs/HOSTING.md`. Built and smoke-tested locally: `/healthz` answers, tables
+  are created, the first-admin link is printed. Nothing is deployed until the user decides.
+- **Terms and privacy are drafts** in `docs/legal/`, written from what the code really stores (sessions keep a browser
+  and IP address; failed sign-ins are logged with an IP). They need a lawyer before going live.
+- **Market data is the blocker for an open site.** Yahoo's feed is not licensed for showing prices to the public, and
+  the vendors that are cost from about $150 to $2,500 a month (verify with them). An earlier estimate of $10–30 a month
+  was wrong. Undecided: which route to take (a paid licence, crypto first, invite-only beta, or showing only Hindcast's
+  own forecasts and track record).
+
 ## 9. Where to change things
 
 | Want to change | File |
@@ -1254,3 +1271,5 @@ Strategy tests:
 | Fibonacci/support logic and test | `backend/internal/levels` (`lookback`, `minLeg`, `band`, `TestLevels`) |
 | Token risk statistics | `backend/internal/token/risk.go` |
 | Telegram alerts | `.env`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `APP_URL`; `backend/internal/alert` |
+| How many symbols a scheduled run sends to Claude | `.env`: `SCHEDULED_AI_LIMIT`; order in `backend/internal/scheduler/scheduler.go` → `SplitAI` |
+| Hosting (containers, HTTPS, backups) | `Dockerfile`, `deploy/`; steps in `docs/HOSTING.md` |

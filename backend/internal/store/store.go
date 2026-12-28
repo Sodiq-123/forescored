@@ -79,6 +79,27 @@ func (s *Store) AllWatched(ctx context.Context) ([]string, error) {
 	return s.symbols(ctx, `SELECT symbol FROM watchlist WHERE kind = 'asset' AND `+activeWatch+` GROUP BY symbol ORDER BY min(added_at), symbol`)
 }
 
+// WatchCounts returns how many active people watch each asset (for choosing
+// which symbols the scheduled run sends to the AI analyst).
+func (s *Store) WatchCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT symbol, count(DISTINCT coalesce(user_id, 0)) FROM watchlist
+		WHERE kind = 'asset' AND `+activeWatch+` GROUP BY symbol`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var sym string
+		var n int
+		if err := rows.Scan(&sym, &n); err != nil {
+			return nil, err
+		}
+		out[sym] = n
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) symbols(ctx context.Context, q string, args ...any) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
