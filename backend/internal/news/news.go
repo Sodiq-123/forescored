@@ -1,6 +1,6 @@
 // Package news collects headlines about an asset and the macro backdrop,
-// scores them, and turns them into a bounded adjustment to the quantitative
-// forecast.
+// scores them, and works out the bounded adjustment they would make to the
+// quantitative forecast. Since forecast method 2 it is recorded, not applied.
 package news
 
 import (

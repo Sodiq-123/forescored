@@ -151,7 +151,7 @@ function Proof({ m }: { m: RankModel }) {
           <p className="tiny faint">Average return against the group for each tenth of forecasts (1 = least favoured, 10 = most). A working ranking slopes upward.</p>
         </div>
         <div>
-          <h3 style={{ marginBottom: 6 }}>Top-fifth basket vs the whole group <span className="faint small">(<span style={{ color: 'var(--accent-ink)' }}>━ basket</span> ━ group)</span></h3>
+          <h3 style={{ marginBottom: 6 }}>Top-fifth basket vs the whole group <span className="faint small">(solid: basket, dashed: group)</span></h3>
           {v.strategy.equity && <EquityChart equity={v.strategy.equity} buyHold={v.strategy.bench ?? []} dates={v.strategy.dates ?? []} />}
           <p className="tiny faint">
             Rebalanced every {H_NEXT[hz].replace('next ', '')}, turnover {pct(v.strategy.turnover, 0)} each time, Sharpe {v.strategy.sharpe.toFixed(2)} vs {v.strategy.benchSharpe.toFixed(2)}, worst fall {pct(v.strategy.maxDrawdown, 0)} vs {pct(v.strategy.benchMaxDrawdown, 0)}.

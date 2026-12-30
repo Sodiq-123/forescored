@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, track, type Status, type TokenBrief, type WatchItem } from '../api'
 import { useMe } from '../session'
-import { Change, Loading, SearchBox, type SearchPick } from '../components'
+import { Change, Loading, SearchBox } from '../components'
 import { ago, money, shortName, verdict } from '../format'
 import { useLatest } from '../hooks'
+import type { SearchPick } from '../search'
 
 const usd = (x: number) => (!x ? '—' : x >= 1e9 ? `$${(x / 1e9).toFixed(2)}B` : x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(0)}K` : `$${x.toFixed(0)}`)
 const tokenPrice = (x: number) => (!x ? '—' : x >= 1 ? `$${x.toFixed(4)}` : `$${Number(x.toPrecision(4))}`)
@@ -149,7 +150,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
           items.map((it) => <Row key={it.symbol} it={it} hz={hz} busy={!!busy[it.symbol]} onRefresh={() => refresh(it.symbol)} onRemove={() => remove(it.symbol)} />)
         )}
         <p className="small muted wl-legend">
-          ✓ tested edge · ◐ weak evidence · ○ not proven. The bar is the chance the price is higher; the line marks 50%. Only a tested edge is worth acting on. <Link to="/methodology">How it works</Link>
+          ✓ tested edge · ◐ weak evidence · ○ not proven. {hz === 'all' ? 'Each figure is the chance the price ends higher.' : 'The bar is the chance the price is higher; the line marks 50%.'} Only a tested edge has beaten guessing on past prices. <Link to="/methodology">How it works</Link>
         </p>
       </section>
 

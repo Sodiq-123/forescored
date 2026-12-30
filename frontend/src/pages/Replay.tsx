@@ -130,7 +130,7 @@ function ReplayResult({ rep, h, setSel }: { rep: Report; h: HorizonForecast; set
       <section className="panel answer">
         <div className="answer-top">
           <div style={{ maxWidth: 780 }}>
-            <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>{rep.name.length > 24 ? rep.symbol : rep.name.replace(/ (Inc\.?|Corporation|Corp\.?|USD)$/, '')} on {longDay(rep.asOf)} · price then {price(rep.price)} {rep.currency}</p>
+            <p className="tag" style={{ marginBottom: 8 }}>{rep.name.length > 24 ? rep.symbol : rep.name.replace(/ (Inc\.?|Corporation|Corp\.?|USD)$/, '')} on {longDay(rep.asOf)} · price then {price(rep.price)} {rep.currency}</p>
             <h2 className="answer-say">{a ? `It said: ${a.say.charAt(0).toLowerCase()}${a.say.slice(1)}` : `${h.label}: ${pct(h.pUp)} chance it would be higher.`}</h2>
             <p className="answer-more"><strong style={{ color: 'var(--text)' }}>What happened:</strong> {happened}</p>
           </div>
@@ -209,8 +209,8 @@ function ReplayChart({ rep }: { rep: Report }) {
         const xi = x(i)
         return (
           <g key={h.key}>
-            <line x1={xi} x2={xi} y1={y(h.priceTargets.p10)} y2={y(h.priceTargets.p90)} style={{ stroke: 'var(--accent-ink)' }} strokeWidth={6} opacity={0.35} />
-            <circle cx={xi} cy={y(h.priceTargets.p50)} r={4} style={{ fill: 'var(--accent-ink)' }} />
+            <line x1={xi} x2={xi} y1={y(h.priceTargets.p10)} y2={y(h.priceTargets.p90)} style={{ stroke: 'var(--ink)' }} strokeWidth={6} opacity={0.35} />
+            <circle cx={xi} cy={y(h.priceTargets.p50)} r={4} style={{ fill: 'var(--ink)' }} />
             <text x={xi} y={H - 8} textAnchor="middle">{h.key}</text>
           </g>
         )

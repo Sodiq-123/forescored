@@ -1,0 +1,62 @@
+.shell { min-height: 100vh; display: flex; flex-direction: column; }
+.shell > main { flex: 1; min-width: 0; width: 100%; outline: none; }
+.page { padding-top: 24px; display: flex; flex-direction: column; gap: 24px; }
+.skip { position: absolute; left: 16px; top: -80px; z-index: 20; background: var(--ink); color: var(--on-ink); padding: 12px 16px; border-radius: 4px; }
+.skip:focus { top: 8px; }
+
+.topbar { display: flex; align-items: center; height: 64px; gap: 24px; }
+.topbar nav { display: flex; gap: 4px; margin-left: 16px; }
+.topbar :is(nav a, button) {
+  display: inline-flex; align-items: center; height: 36px; min-height: 0; padding: 0 10px; border: 0; background: none; border-radius: 4px;
+  color: var(--soft); font-size: 16px; font-weight: 400; text-decoration: none; white-space: nowrap;
+}
+.topbar :is(nav a, button):hover { color: var(--ink); background: var(--tint); }
+.topbar nav a[aria-current] { color: var(--ink); font-weight: 500; }
+.topbar-end { margin-left: auto; margin-right: -10px; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.topbar kbd { font: inherit; font-size: 14px; margin-left: 8px; color: var(--soft); }
+.topbar .more { display: none; }
+.topbar .who { overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.updating { margin-right: 8px; white-space: nowrap; }
+.unreachable { padding-top: 4px; padding-bottom: 8px; }
+.tabs-phone { display: none; }
+
+.finder { width: min(560px, calc(100vw - 32px)); margin: 96px auto auto; }
+.finder input { width: 100%; height: 56px; padding: 0 20px; border: 0; border-bottom: 1px solid var(--hair); border-radius: 0; background: none; font-size: 18px; outline: 0; box-shadow: none; }
+.finder input:focus { box-shadow: none; border-color: var(--hair); }
+.finder input::placeholder { color: var(--soft); opacity: 1; }
+.finder ul { max-height: min(420px, 60vh); overflow: auto; padding: 8px; }
+.finder li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 12px; border-radius: 4px; min-height: 40px; cursor: pointer; }
+.finder li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.finder li > span:first-child > span { display: block; }
+.finder li > span:last-child { text-align: right; }
+.finder li.on { background: var(--tint); }
+.finder li.none { color: var(--soft); cursor: default; }
+
+.menu-dialog { margin: 64px var(--margin) auto auto; width: 260px; padding: 8px; max-height: calc(100vh - 80px); overflow: auto; }
+.menu-dialog :is(a, button) { display: flex; width: 100%; align-items: center; justify-content: flex-start; min-height: 40px; padding: 0 12px; border: 0; background: none; border-radius: 4px; font-size: 16px; font-weight: 400; text-decoration: none; }
+.menu-dialog :is(a, button):hover { background: var(--tint); }
+.menu-dialog :is([aria-pressed='true'], [aria-current]) { font-weight: 500; }
+.menu-dialog [aria-pressed='true']::after { content: 'On'; margin-left: auto; color: var(--soft); font-weight: 400; }
+.menu-dialog p { padding: 12px 12px 4px; overflow-wrap: anywhere; }
+.menu-dialog .narrow-only { display: none; }
+
+@media (max-width: 1180px) {
+  .topbar nav .needs-wide { display: none; }
+  .topbar .more { display: inline-flex; }
+  .menu-dialog .narrow-only { display: flex; }
+}
+@media (max-width: 900px) { .updating, .topbar nav .needs-medium { display: none; } }
+@media (max-width: 760px) {
+  .shell { padding-bottom: calc(57px + env(safe-area-inset-bottom)); }
+  .topbar { height: 56px; }
+  .topbar nav, .topbar .topbar-find { display: none; }
+  .topbar .topbar-end button { min-height: 44px; min-width: 44px; justify-content: flex-end; }
+  .page { padding-top: 12px; gap: 16px; }
+  .tabs-phone { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; background: var(--paper); border-top: 1px solid var(--hair); padding-bottom: env(safe-area-inset-bottom); }
+  .tabs-phone :is(a, button) { display: flex; align-items: center; justify-content: center; height: 56px; border: 0; background: none; border-radius: 0; color: var(--soft); text-decoration: none; font-size: 14px; font-weight: 400; }
+  .tabs-phone :is([aria-current], .on) { color: var(--ink); font-weight: 500; }
+  .finder input { font-size: 16px; }
+  .finder li { min-height: 44px; align-items: center; }
+  .menu-dialog { width: 100vw; margin: auto 0 0; border-radius: 4px 4px 0 0; padding: 8px 8px 24px; }
+  .menu-dialog :is(a, button) { min-height: 48px; }
+}

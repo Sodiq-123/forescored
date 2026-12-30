@@ -231,18 +231,56 @@ func (s *Store) SaveReport(ctx context.Context, r *engine.Report) error {
 		id, r.Symbol, r.GeneratedAt, r.AsOf, r.Headline, body); err != nil {
 		return err
 	}
+	if err := insertPredictions(ctx, tx, &id, r); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SavePredictions stores a report's forecasts for the track record without the
+// report itself, which is far larger. Horizons already forecast from the same
+// day's prices are skipped: only the first forecast of a day counts.
+func (s *Store) SavePredictions(ctx context.Context, r *engine.Report) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := insertPredictions(ctx, tx, nil, r); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertPredictions(ctx context.Context, tx *sql.Tx, reportID *int64, r *engine.Report) error {
 	for _, h := range r.Horizons {
 		if !h.Available {
 			continue
 		}
+		var bigger, usual, base *float64
+		var tested *bool
+		if z := h.Size; z != nil {
+			bigger, usual, base, tested = &z.PBigger, &z.Usual, &z.Base, &z.Tested
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO predictions(report_id, symbol, class, horizon, bars, created_at, as_of, target_date, price,
-			p_up, p_model, news_shift, signal, status, conviction, expected_return, used_llm, base_rate) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-			id, r.Symbol, r.Class, h.Key, h.Bars, r.GeneratedAt, r.AsOf, h.TargetDate, r.Price,
-			h.PUp, h.PModel, h.NewsShift, h.Signal, h.Status, h.Conviction, h.ExpectedReturn, r.UsedLLM, h.BaseRate); err != nil {
+			p_up, p_model, news_shift, signal, status, conviction, expected_return, used_llm, base_rate, method, p_bigger, usual_move, bigger_base, size_tested)
+			SELECT $1::bigint,$2::text,$3,$4::text,$5,$6,$7::date,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23
+			WHERE $1::bigint IS NOT NULL OR NOT EXISTS (SELECT 1 FROM predictions WHERE symbol = $2::text AND horizon = $4::text AND as_of = $7::date)`,
+			reportID, r.Symbol, r.Class, h.Key, h.Bars, r.GeneratedAt, r.AsOf, h.TargetDate, r.Price,
+			h.PUp, h.PModel, h.NewsShift, h.Signal, h.Status, h.Conviction, h.ExpectedReturn, r.UsedLLM, h.BaseRate, max(1, r.Method),
+			bigger, usual, base, tested); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
+}
+
+// ForecastFrom reports whether a symbol already has a forecast made from the
+// prices of the given day.
+func (s *Store) ForecastFrom(ctx context.Context, symbol, asOf string) (bool, error) {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM predictions WHERE symbol = $1 AND as_of = $2)`, symbol, asOf).Scan(&ok)
+	return ok, err
 }
 
 func (s *Store) LatestReport(ctx context.Context, symbol string) (*engine.Report, error) {
@@ -300,7 +338,7 @@ func (s *Store) ReportHistory(ctx context.Context, symbol string, limit int) ([]
 
 type Prediction struct {
 	ID             int64    `json:"id"`
-	ReportID       int64    `json:"reportId"`
+	ReportID       int64    `json:"reportId"` // 0 when made only for the track record
 	Symbol         string   `json:"symbol"`
 	Class          string   `json:"class"`
 	Horizon        string   `json:"horizon"`
@@ -321,15 +359,23 @@ type Prediction struct {
 	ExitDate       *string  `json:"exitDate,omitempty"`
 	RealizedReturn *float64 `json:"realizedReturn,omitempty"`
 	BaseRate       *float64 `json:"baseRate,omitempty"` // historical up-rate the model knew when forecasting
+	Method         int      `json:"method"`             // engine.Method at the time
+
+	// The size-of-move forecast; nil without one.
+	PBigger    *float64 `json:"pBigger,omitempty"`
+	UsualMove  *float64 `json:"usualMove,omitempty"` // absolute log return
+	BiggerBase *float64 `json:"biggerBase,omitempty"`
+	SizeTested *bool    `json:"sizeTested,omitempty"`
 }
 
-var predCols = `id, report_id, symbol, class, horizon, bars, ` + tsText("created_at") + `, as_of::text, target_date::text, price, p_up, p_model, news_shift,
-	signal, status, conviction, expected_return, used_llm, resolved, exit_date::text, realized_return, base_rate`
+var predCols = `id, coalesce(report_id, 0), symbol, class, horizon, bars, ` + tsText("created_at") + `, as_of::text, target_date::text, price, p_up, p_model, news_shift,
+	signal, status, conviction, expected_return, used_llm, resolved, exit_date::text, realized_return, base_rate, method, p_bigger, usual_move, bigger_base, size_tested`
 
 func scanPred(rows *sql.Rows) (Prediction, error) {
 	var p Prediction
 	err := rows.Scan(&p.ID, &p.ReportID, &p.Symbol, &p.Class, &p.Horizon, &p.Bars, &p.CreatedAt, &p.AsOf, &p.TargetDate, &p.Price,
-		&p.PUp, &p.PModel, &p.NewsShift, &p.Signal, &p.Status, &p.Conviction, &p.ExpectedReturn, &p.UsedLLM, &p.Resolved, &p.ExitDate, &p.RealizedReturn, &p.BaseRate)
+		&p.PUp, &p.PModel, &p.NewsShift, &p.Signal, &p.Status, &p.Conviction, &p.ExpectedReturn, &p.UsedLLM, &p.Resolved, &p.ExitDate, &p.RealizedReturn, &p.BaseRate,
+		&p.Method, &p.PBigger, &p.UsualMove, &p.BiggerBase, &p.SizeTested)
 	return p, err
 }
 
@@ -372,6 +418,18 @@ const firstOfDay = `id IN (SELECT DISTINCT ON (symbol, horizon, as_of) id FROM p
 // record (see firstOfDay), newest first.
 func (s *Store) ResolvedPredictions(ctx context.Context) ([]Prediction, error) {
 	return s.queryPreds(ctx, `WHERE resolved AND `+firstOfDay+` ORDER BY created_at DESC, id DESC`)
+}
+
+// LatestScored returns the newest scored day-ahead forecast for each symbol
+// that has one, counting the same forecasts as the track record.
+func (s *Store) LatestScored(ctx context.Context, symbols []string) ([]Prediction, error) {
+	if len(symbols) == 0 {
+		return nil, nil
+	}
+	return s.queryPreds(ctx, `WHERE id IN (
+		SELECT DISTINCT ON (symbol) id FROM predictions
+		WHERE resolved AND horizon = '1d' AND symbol = ANY($1) AND `+firstOfDay+`
+		ORDER BY symbol, exit_date DESC, as_of DESC)`, symbols)
 }
 
 // OpenPredictions returns the forecasts that will count once they are scored.

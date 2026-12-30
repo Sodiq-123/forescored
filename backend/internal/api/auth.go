@@ -137,7 +137,7 @@ func handleSignup(log *slog.Logger, cfg Config, st *store.Store, lim *limits) ht
 		u, err := st.CreateAccount(r.Context(), p)
 		switch {
 		case errors.Is(err, store.ErrEmailTaken):
-			respondError(log, w, r, http.StatusConflict, "An account with this email already exists. Sign in instead, or reset the password.")
+			respondError(log, w, r, http.StatusConflict, "An account with this email already exists.")
 			return
 		case errors.Is(err, store.ErrInviteInvalid), errors.Is(err, store.ErrBootstrapUsed):
 			respondError(log, w, r, http.StatusForbidden, err.Error())
@@ -174,7 +174,7 @@ func startSession(w http.ResponseWriter, r *http.Request, cfg Config, st *store.
 
 // badLogin doesn't say which of the two was wrong, so the sign-in form can't
 // be used to find out who has an account. The server log records the reason.
-const badLogin = "That email and password don't match an account. Check the email for typos, and use the eye button to check the password."
+const badLogin = "That email and password don't match an account. Check the email for typos, and press Show to check the password."
 
 // maskEmail keeps enough of an address to recognise it in the log.
 func maskEmail(e string) string {

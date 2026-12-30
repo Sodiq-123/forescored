@@ -31,6 +31,7 @@ type Report struct {
 	HistoryFrom string    `json:"historyFrom"`
 	HistoryBars int       `json:"historyBars"`
 	ElapsedMs   int64     `json:"elapsedMs"`
+	Method      int       `json:"method"` // the rules it was made by; 0 (not recorded) is 1
 	UsedLLM     bool      `json:"usedLlm"`
 	LLMModel    string    `json:"llmModel,omitempty"`
 
@@ -74,7 +75,7 @@ type HorizonForecast struct {
 	PAnalogs   float64  `json:"pAnalogs"`
 	PCross     *float64 `json:"pCross,omitempty"` // cross-asset model (nil if not trained)
 	BaseRate   float64  `json:"baseRate"`
-	NewsShift  float64  `json:"newsShift"` // probability points added by news (+/-)
+	NewsShift  float64  `json:"newsShift"` // probability points from news (+/-): part of PUp only under method 1
 	Signal     string   `json:"signal"`    // STRONG BUY | BUY | HOLD | SELL | STRONG SELL | LEAN UP | LEAN DOWN | NO EDGE
 	Status     string   `json:"status"`    // validated | weak | no_edge
 	StatusNote string   `json:"statusNote"`
@@ -103,6 +104,7 @@ type HorizonForecast struct {
 	EarningsNote   string          `json:"earningsNote,omitempty"`
 	Vol            *VolView        `json:"vol,omitempty"`
 	Drift          *Drift          `json:"drift,omitempty"` // live record contradicts the backtest
+	Size           *SizeView       `json:"size,omitempty"`  // how far it may move, whichever way
 }
 
 // VolView is the volatility forecast for one horizon and whether it replaced

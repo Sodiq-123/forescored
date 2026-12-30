@@ -81,7 +81,7 @@ function TokenPage({ address }: { address: string }) {
       <section className="panel answer">
         <div className="answer-top">
           <div style={{ maxWidth: 820 }}>
-            <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>The short answer</p>
+            <p className="tag" style={{ marginBottom: 8 }}>The short answer</p>
             <h2 className={`answer-say ${verdictTone}`}>{rep.verdict.replace(/\.$/, '')}.</h2>
             <p className="answer-more">{rep.summary}</p>
           </div>
@@ -119,7 +119,7 @@ function TokenPage({ address }: { address: string }) {
           {reds.length + ambers.length === 0 && <p className="muted">No red or amber signs.</p>}
           {greens.length > 0 && <Passed flags={greens} />}
           {rep.notes?.map((n) => <p key={n} className="small faint" style={{ marginTop: 8 }}>ℹ {n}</p>)}
-          <p className="small faint" style={{ marginTop: 10 }}>Red = a known way to lose your money (scam mechanics, extreme concentration, no liquidity). Amber = a risk to understand before buying. Each red counts 25 towards the score, each amber 8.</p>
+          <p className="small faint" style={{ marginTop: 10 }}><span className="lvl red" aria-hidden="true" /> Red: a known way to lose your money (scam mechanics, extreme concentration, no liquidity). <span className="lvl amber" aria-hidden="true" /> Amber: a risk to understand before you put money in. Each red counts 25 towards the score, each amber 8.</p>
         </section>
         <section className="panel pad-card stack" style={{ gap: 14 }}>
           <h2>The numbers</h2>
@@ -245,25 +245,27 @@ function RiskPanel({ r, symbol }: { r: TokenRisk; symbol: string }) {
           )}
         </div>
         {r.bench && r.bench.length > 0 && (
-          <table>
-            <thead>
-              <tr><th>Compared with</th><th className="r">Moves together (correlation)</th><th className="r">Typical move per 1% of it (beta)</th><th>On its bad days</th></tr>
-            </thead>
-            <tbody>
-              {r.bench.map((b) => (
-                <tr key={b.symbol}>
-                  <td>{b.name}</td>
-                  <td className="num r">{b.corr.toFixed(2)}</td>
-                  <td className="num r">{b.beta.toFixed(2)}%</td>
-                  <td className="small muted">
-                    {b.downDays > 0
-                      ? `On the ${b.downDays} days ${b.name} fell 3% or more (avg ${spct(b.benchOnDown)}), ${symbol} moved ${spct(b.tokenOnDown)} on average.`
-                      : `${b.name} never fell 3% in a day over this period.`}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Compared with</th><th className="r">Moves together (correlation)</th><th className="r">Typical move per 1% of it (beta)</th><th>On its bad days</th></tr>
+              </thead>
+              <tbody>
+                {r.bench.map((b) => (
+                  <tr key={b.symbol}>
+                    <td>{b.name}</td>
+                    <td className="num r">{b.corr.toFixed(2)}</td>
+                    <td className="num r">{b.beta.toFixed(2)}%</td>
+                    <td className="small muted">
+                      {b.downDays > 0
+                        ? `On the ${b.downDays} days ${b.name} fell 3% or more (avg ${spct(b.benchOnDown)}), ${symbol} moved ${spct(b.tokenOnDown)} on average.`
+                        : `${b.name} never fell 3% in a day over this period.`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <p className="tiny faint">Correlation runs from −1 to 1: near 1 means it rises and falls with the other coin. A beta of 2 means it typically moves twice as much. Neither says which way it will move next.</p>
       </div>

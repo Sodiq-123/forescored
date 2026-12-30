@@ -254,3 +254,53 @@ func TestStopStepNamesTokens(t *testing.T) {
 		t.Errorf("watched token: %q", s.Title)
 	}
 }
+
+func TestRowCarriesClosesAndSize(t *testing.T) {
+	r := rep("NVIDIA Corporation", -0.039, "")
+	r.Class, r.AsOf = "stock", "2026-11-16"
+	for i := range 40 {
+		r.Chart.Dates = append(r.Chart.Dates, "d")
+		r.Chart.Close = append(r.Chart.Close, float64(i))
+	}
+	r.Horizons[0].Size = &engine.SizeView{PBigger: 0.61, Base: 0.51, Tested: true}
+	r.Horizons[1].Size = &engine.SizeView{PBigger: 0.60, Base: 0.51, Tested: true}
+	r.Horizons[2].Size = &engine.SizeView{PBigger: 0.90, Base: 0.51}
+	got := Build(Input{Now: now, Assets: []Asset{{Symbol: "NVDA", Report: r}}}).Rows[0]
+	if len(got.Closes) != 30 || got.Closes[0].Price != 10 || got.Closes[29].Price != 39 || got.Class != "stock" || got.AsOf != "2026-11-16" {
+		t.Errorf("row = %+v", got)
+	}
+	// Ten points above usual is said, less isn't, and an untested model says nothing.
+	for i, want := range []bool{true, false, false, false} {
+		if got.Ranges[i].Bigger != want {
+			t.Errorf("%s: bigger = %v, want %v", got.Ranges[i].Key, got.Ranges[i].Bigger, want)
+		}
+	}
+}
+
+func TestMarked(t *testing.T) {
+	big := &engine.SizeView{PBigger: 0.77, Base: 0.51, Usual: 0.016, Tested: true}
+	dull := &engine.SizeView{PBigger: 0.53, Base: 0.51, Usual: 0.016, Tested: true}
+	for name, c := range map[string]struct {
+		in   Scored
+		want Marked
+	}{
+		"first method leans up, fell":      {Scored{Method: 1, Signal: "NO EDGE", PUp: 0.53, Return: -0.04}, Marked{Said: "up", Chance: 0.53}},
+		"first method leans down, fell":    {Scored{Method: 1, Signal: "NO EDGE", PUp: 0.4, Return: -0.04}, Marked{Said: "down", Chance: 0.6, Right: true}},
+		"calls up, rose":                   {Scored{Method: 2, Signal: "BUY", PUp: 0.6, Return: 0.01, Size: big}, Marked{Said: "up", Chance: 0.6, Right: true}},
+		"calls down though 1 method, rose": {Scored{Method: 1, Signal: "SELL", PUp: 0.4, Return: 0.01}, Marked{Said: "down", Chance: 0.6}},
+		"bigger, was":                      {Scored{Method: 2, Signal: "NO EDGE", PUp: 0.6, Return: -0.04, Size: big}, Marked{Said: "bigger", Chance: 0.77, Right: true}},
+		"bigger, was calm":                 {Scored{Method: 2, Signal: "NO EDGE", PUp: 0.6, Return: 0.004, Size: big}, Marked{Said: "bigger", Chance: 0.77}},
+		"said nothing":                     {Scored{Method: 2, Signal: "NO EDGE", PUp: 0.6, Return: 0.004, Size: dull}, Marked{}},
+	} {
+		c.in.Symbol, c.in.Date = "NVDA", "2026-11-16"
+		c.want.Symbol, c.want.Name, c.want.Date, c.want.Return = "NVDA", "NVDA", c.in.Date, c.in.Return
+		got := marked(Input{Now: now, Assets: []Asset{{Symbol: "NVDA"}, {Symbol: "SPY"}}, Scored: []Scored{c.in}})
+		if len(got) != 1 || got[0] != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+	old := Input{Now: now, Assets: []Asset{{Symbol: "NVDA"}}, Scored: []Scored{{Symbol: "NVDA", Date: "2026-11-01"}}}
+	if got := marked(old); got == nil || len(got) != 0 {
+		t.Errorf("an old result = %+v, want an empty list", got)
+	}
+}

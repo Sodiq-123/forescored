@@ -1,34 +1,20 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import type { AccentName, Prefs } from './api'
+import type { Prefs, ThemeChoice } from './api'
 
-/** The accent colours people can pick. Values are tuned to keep white text
- * readable on buttons in both light and dark. */
-export const ACCENTS: Record<AccentName, { label: string; hex: string }> = {
-  teal: { label: 'Teal', hex: '#0E7C86' },
-  indigo: { label: 'Indigo', hex: '#3B4FD9' },
-  plum: { label: 'Plum', hex: '#8B3FA8' },
-  amber: { label: 'Amber', hex: '#A35F00' },
-  ocean: { label: 'Ocean', hex: '#0369A1' },
-  graphite: { label: 'Graphite', hex: '#4B5563' },
-}
-
-const DEFAULT_PREFS: Prefs = { theme: 'auto', accent: 'teal' }
-const KEY = 'look' // localStorage: { theme, hex }, read by index.html before first paint
+const KEY = 'look' // localStorage: { theme }, read by index.html before first paint
+const BAR = { light: '#cbd6f8', dark: '#29284a' } // the browser's own bar, --sky in tokens.css
 const dark = () => window.matchMedia('(prefers-color-scheme: dark)')
 
 let version = 0
 const listeners = new Set<() => void>()
 
-/** Applies a look to the page and remembers it on this device. */
-export function applyLook(p: Prefs) {
-  const resolved = p.theme === 'auto' ? (dark().matches ? 'dark' : 'light') : p.theme
-  const hex = (ACCENTS[p.accent] ?? ACCENTS.teal).hex
-  const root = document.documentElement
-  root.dataset.theme = resolved
-  root.style.setProperty('--accent', hex)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#090B0F' : '#ECEEF2')
+/** Applies light or dark to the page and remembers the choice on this device. */
+export function applyLook(theme: ThemeChoice) {
+  const resolved = theme === 'auto' ? (dark().matches ? 'dark' : 'light') : theme
+  document.documentElement.dataset.theme = resolved
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', BAR[resolved])
   try {
-    localStorage.setItem(KEY, JSON.stringify({ theme: p.theme, hex }))
+    localStorage.setItem(KEY, JSON.stringify({ theme }))
   } catch {
     /* private mode: the look still applies for this visit */
   }
@@ -39,15 +25,15 @@ export function applyLook(p: Prefs) {
 /** Keeps the page in step with the person's saved look, and with the
  * system setting while they're on "auto". */
 export function useLookSync(prefs: Prefs | undefined) {
-  const p = prefs ?? DEFAULT_PREFS
+  const theme = prefs?.theme ?? 'auto'
   useEffect(() => {
-    applyLook(p)
-    if (p.theme !== 'auto') return
+    applyLook(theme)
+    if (theme !== 'auto') return
     const mq = dark()
-    const on = () => applyLook(p)
+    const on = () => applyLook(theme)
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)
-  }, [p.theme, p.accent]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [theme])
 }
 
 /** Changes whenever the look changes, for things drawn with fixed colours (charts). */

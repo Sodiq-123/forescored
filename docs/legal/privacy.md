@@ -8,8 +8,8 @@ in the EU or UK). Fill in every [bracketed] item. If the code changes what it st
 
 Last updated: [date]
 
-This policy explains what the Forescored service at [your domain] stores about you, why, who else sees it, and how to
-see, change or delete it. The service is run by [operator name] ("we"), the data controller. Contact: [contact email].
+This policy explains what the Forescored service at forescored.com stores about you, why, who else sees it, and how to
+see, change or delete it. The service is run by [operator name] ("we"), the data controller. Contact: hello@forescored.com.
 
 ## What we store, and why
 
@@ -17,8 +17,8 @@ see, change or delete it. The service is run by [operator name] ("we"), the data
 |---|---|---|
 | **Account:** your name, email address, a one-way hash of your password (argon2id; we can't read your password), when you joined and last signed in | To run your account and let you sign in and reset your password | Until you delete your account |
 | **Sign-ins:** a fingerprint of each session (never the session itself), the browser and network (IP) address it was started from, and when it was last used | To keep you signed in, and to let you recognise and sign out other devices | Until the session ends: 30 days without use, sign-out, or a password change |
-| **Failed sign-ins:** a partly hidden email address and the network (IP) address, written to the server log | To spot password guessing | [30] days (log rotation) |
-| **Invite requests:** the email address you leave on the front page, when you asked and when we invited you | To send you an invite, and nothing else | Until you sign up with that address, or you ask us to remove it. [Decide: also delete unanswered requests after N months.] |
+| **Failed sign-ins:** a partly hidden email address and the network (IP) address, written to the server log | To spot password guessing | 30 days |
+| **Invite requests:** the email address you leave on the front page, when you asked and when we invited you | To send you an invite, and nothing else | Until you sign up with that address, you ask us to remove it, or 6 months pass since you asked or were last invited |
 | **Setup answers:** experience, goals, horizon, interests, reaction to a fall, and your knowledge-check answers | To decide what the app shows you and how it's explained. *About you* lists each answer and exactly what it changes. | Until you change them or delete your account |
 | **What you keep in the app:** watchlist, paper-trading journal and its settings, practice rounds, theme and colour | They are the service | Until you delete them or your account |
 | **Activity the app learns from:** which asset pages you open, which watchlist view you pick, when you open the technical detail, and when you open Track record or Replay | To make suggestions (for example, adding an asset you keep visiting). Nothing changes without your yes. | 90 days. You can pause this or delete it any time on *About you*. |
@@ -30,7 +30,8 @@ page requests are logged without your IP address or account. Sign-in attempts ar
 email address and network address, to slow down password guessing.
 
 **Shared, not personal:** forecasts, research reports, rankings and token checks are the same for everyone and don't
-identify who asked for them.
+identify who asked for them. The public track record covers a fixed list of well-known assets, so it never shows what a
+member follows.
 
 ## Cookies and storage
 
@@ -46,9 +47,11 @@ We don't sell your data or share it for advertising. These providers handle some
 - **[Hosting provider, country]** runs the server and database.
 - **[Email provider]** sends password-reset and invite emails. It sees your email address and the email.
 - **Anthropic (Claude)** reads news articles and writes research reports. It receives the asset or token being
-  researched and public web content, never your account details. [Check: confirm the data-retention terms of your
-  Anthropic plan.]
-- **Market-data and token providers** (for example [Twelve Data], CoinGecko, DexScreener, GoPlus and SEC EDGAR) are
+  researched and public web content, never your account details. Anthropic says it normally
+  deletes what its API receives within 30 days, and keeps it longer only to enforce its usage policy or if the law
+  requires it.
+- **Market-data and token providers** (for example Yahoo Finance [or the licensed provider that
+  replaces it], Nasdaq, CoinGecko, DexScreener, GoPlus and SEC EDGAR) are
   asked for prices and checks by our server. They see our server's requests, not who you are.
 
 We may disclose data if the law requires it, and will tell you unless we're not allowed to.
@@ -65,9 +68,9 @@ You can:
 - **See and download** everything we hold about you (*About you* → *Download my data*);
 - **Correct** your name, email and answers;
 - **Delete** your account and everything tied to it (*About you* → *Delete my account*). It's removed from the live
-  database at once and from backups within [N] days, when they expire;
+  database at once and from backups within 16 days, when they expire;
 - **Pause or undo learning**, or make it forget what it noticed (*About you* → *What it's learned*);
-- **Object or complain:** contact us first at [contact email]. You can also complain to the Nigeria Data Protection
+- **Object or complain:** contact us first at hello@forescored.com. You can also complain to the Nigeria Data Protection
   Commission (ndpc.gov.ng), or to your local data-protection authority.
 
 ## Children

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { auth, type AccentName, type Prefs, type ProfileInput, type ProfileView, type SessionInfo, type ThemeChoice } from '../api'
+import { auth, type ProfileInput, type ProfileView, type SessionInfo, type ThemeChoice } from '../api'
 import { useAuth, useMe } from '../session'
 import { Loading, Panel, PasswordInput } from '../components'
 import { ago } from '../format'
 import { LearnedSection } from '../learn'
-import { ACCENTS, applyLook } from '../theme'
+import { useTheme } from '../useTheme'
 import { DROPS, EXPERIENCE, GOALS, HORIZONS, INTERESTS } from './profileOptions'
 import { Choices, EffectsTable } from './Welcome'
 
@@ -76,24 +76,9 @@ const THEMES: { v: ThemeChoice; label: string }[] = [
   { v: 'dark', label: 'Dark' },
 ]
 
-/** Light/dark/auto and an accent colour, saved to the account so every device matches. */
+/** Light, dark or auto, saved to the account so every device matches. */
 function LookPanel() {
-  const { me, setMe } = useAuth()
-  const [err, setErr] = useState('')
-  if (!me) return null
-  const prefs = me.prefs
-  const choose = async (next: Prefs) => {
-    setErr('')
-    applyLook(next)
-    setMe({ ...me, prefs: next })
-    try {
-      await auth.savePrefs(next)
-    } catch (e) {
-      setErr((e as Error).message)
-      applyLook(prefs)
-      setMe({ ...me, prefs })
-    }
-  }
+  const { theme, choose, err } = useTheme()
   return (
     <Panel title="Your look" sub="Saved to your account, so your phone and computer match. Auto follows your device's light or dark setting.">
       <div className="stack" style={{ gap: 18 }}>
@@ -101,22 +86,10 @@ function LookPanel() {
           <span className="small muted" style={{ width: 70 }}>Mode</span>
           <div className="seg" role="radiogroup" aria-label="Light or dark">
             {THEMES.map((t) => (
-              <button key={t.v} role="radio" aria-checked={prefs.theme === t.v} className={prefs.theme === t.v ? 'on' : ''} onClick={() => choose({ ...prefs, theme: t.v })}>{t.label}</button>
+              <button key={t.v} role="radio" aria-checked={theme === t.v} className={theme === t.v ? 'on' : ''} onClick={() => choose(t.v)}>{t.label}</button>
             ))}
           </div>
         </div>
-        <div className="row" style={{ gap: 16, alignItems: 'flex-start' }}>
-          <span className="small muted" style={{ width: 70, paddingTop: 14 }}>Accent</span>
-          <div className="swatches" role="radiogroup" aria-label="Accent colour">
-            {(Object.keys(ACCENTS) as AccentName[]).map((k) => (
-              <button key={k} role="radio" aria-checked={prefs.accent === k} className={`swatch ${prefs.accent === k ? 'on' : ''}`} onClick={() => choose({ ...prefs, accent: k })}>
-                <i style={{ background: ACCENTS[k].hex }} />
-                {ACCENTS[k].label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <p className="small muted">Green and red always come with ▲ and ▼, so ups and downs read the same whatever colours you pick.</p>
         {err && <div className="callout bad">{err}</div>}
       </div>
     </Panel>

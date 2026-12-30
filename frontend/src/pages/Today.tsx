@@ -1,119 +1,157 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Today as TodayData, type TodayRange, type TodayStep } from '../api'
-import { useMe } from '../session'
+import { api, type Today as TodayData, type TodayMarked, type TodayRow, type TodayStep } from '../api'
 import { Loading, SearchBox } from '../components'
-import { ago, money } from '../format'
+import { ForecastList, type ListRow } from '../forecasts/ForecastList'
+import { dayAhead, localDate, pastDay, pastDayShort, weekday } from '../forecasts/days'
+import { examples } from '../forecasts/examples'
+import { Move } from '../forecasts/Figures'
+import { byInterest, footnote, headline, markedSummary, names } from '../forecasts/headline'
+import { expired, fromToday, tradesEveryDay, type Subject } from '../forecasts/subject'
+import { ago } from '../format'
 import { useLatest } from '../hooks'
 import { SuggestionCard } from '../learn'
+import type { SearchPick } from '../search'
+import { useMe } from '../session'
+import type { HorizonKey } from '../stage/forecast'
+import './today.css'
 
-type H = TodayRange['key']
-const HORIZONS: H[] = ['1d', '1w', '1m', '1y']
-const LABEL: Record<H, string> = { '1d': 'Day', '1w': 'Week', '1m': 'Month', '1y': 'Year' }
-const WHEN: Record<H, string> = { '1d': 'tomorrow', '1w': 'in a week', '1m': 'in a month', '1y': 'in a year' }
-
-/** Signed percentage with a real minus sign: 0.043 -> "+4.3%". */
-const sp = (x: number) => {
-  const v = Math.abs(x * 100)
-  return `${x > 0 ? '+' : x < 0 ? '−' : ''}${v.toFixed(v >= 10 || v === 0 ? 0 : 1)}%`
-}
-const tokenMoney = (x: number) => (!x ? '—' : x >= 1 ? `$${x.toFixed(2)}` : `$${x.toFixed(Math.min(12, 3 - Math.floor(Math.log10(x))))}`)
-
-function Change({ x }: { x: number }) {
-  if (!x) return <span className="muted">0.0%</span>
-  return <span className={x > 0 ? 'up' : 'down'}>{x > 0 ? '▲' : '▼'} {sp(x).replace(/^[+−]/, '')}</span>
-}
-
-function greeting(d: Date) {
-  const h = d.getHours()
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
-}
+const RELOAD = 60_000
+const PLAIN = 'today:plain' // whether this browser shows just the picture
 
 export default function Today() {
   const me = useMe()
   const [data, setData] = useState<TodayData | null>(null)
+  const [now, setNow] = useState(() => new Date())
   const [err, setErr] = useState('')
-  const [h, setH] = useState<H>(me.settings.horizon)
+  const [horizon, setHorizon] = useState<HorizonKey>(me.settings.horizon)
+  const [plain, setPlain] = useState(() => localStorage.getItem(PLAIN) === 'yes')
 
   const latest = useLatest()
-  const load = useCallback(() => latest(api.today(), (d) => { setData(d); setErr('') }, (e) => setErr(e.message)), [latest])
+  const load = useCallback(() => latest(api.today(), (d) => {
+    setErr('')
+    setNow(new Date())
+    // Keeping the old object when nothing changed leaves a price being tried where it is.
+    setData((old) => (JSON.stringify(old) === JSON.stringify(d) ? old : d))
+  }, (e) => setErr(e.message)), [latest])
   useEffect(() => {
     load()
-    const id = setInterval(load, 60_000)
+    const id = setInterval(load, RELOAD)
     return () => clearInterval(id)
   }, [load])
 
-  const [now] = useState(() => new Date())
-  const first = (me.user.name || '').split(' ')[0]
+  const list = useMemo(() => (data?.rows ?? []).map((row) => ({ row, subject: fromToday(row) })), [data])
+  const fresh = list.filter(({ row }) => row.analysed && !expired(row.asOf, tradesEveryDay(row.class), '1d', now))
+  const subjects = fresh.map((x) => x.subject)
+  const empty = !!data && !list.length
+  const day = dayAhead(subjects.map((s) => s.target), now)
+
+  const togglePlain = () => {
+    localStorage.setItem(PLAIN, plain ? 'no' : 'yes')
+    setPlain(!plain)
+  }
+
   return (
     <>
-      <div className="today-head">
-        <div>
-          <p className="date">{now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-          <h1>{greeting(now)}{first ? `, ${first}` : ''}</h1>
+      <div className="sky">
+        <div className="wrap today-top">
+          <h1>
+            {data ? <Headline list={subjects} empty={empty} waiting={list.length > subjects.length} horizon={horizon} day={day} now={now} /> : 'Today'}
+          </h1>
+          <div className="today-side sm">
+            <p className="soft"><When rows={fresh.map((x) => x.row)} data={data} now={now} /></p>
+            {data && !empty && <OneThing step={data.step} onChange={load} />}
+          </div>
         </div>
-        <div className="hide-narrow"><SearchBox placeholder="Search a stock, coin or address" /></div>
       </div>
-      {err && <div className="callout bad">{err}</div>}
-      <SuggestionCard />
-      {!data ? !err && <Loading label="Putting your day together…" /> : (
-        <>
-          <Briefing data={data} />
-          <OneThing step={data.step} onChange={load} />
-          {data.rows.length > 0 && <Ranges data={data} h={h} setH={setH} simple={me.settings.level === 'beginner'} />}
-          {data.tokens.length > 0 && <Tokens data={data} />}
-        </>
-      )}
+      <div className="wrap today">
+        {err && <p className="problem" role="alert">{data ? 'We couldn’t get the latest, so this may be out of date.' : 'Your list didn’t load.'} {err} <button className="txt" onClick={load}>Try again</button></p>}
+        {!data ? !err && <Loading label="Getting your list…" /> : empty ? <Empty horizon={horizon} onHorizon={setHorizon} onAdded={load} /> : (
+          <>
+            <ForecastList label="Your list, least usual first" rows={rowsOf(list, horizon, now, load)} horizon={horizon} onHorizon={setHorizon} day={day.label} plain={plain} />
+            <div className="today-notes sm soft">
+              <Footnote list={subjects} horizon={horizon} />
+              <div>
+                <span className="hint">Point at a row to try a price. </span>
+                <button className="txt" onClick={togglePlain}>{plain ? 'Show every figure' : 'Show just the picture'}</button>
+              </div>
+            </div>
+          </>
+        )}
+        <SuggestionCard />
+        {data && <After data={data} now={now} />}
+      </div>
     </>
   )
 }
 
-function Briefing({ data }: { data: TodayData }) {
-  if (data.lines.length === 0) return null
-  const sub = [
-    data.lastSeen ? `You were last here ${ago(data.lastSeen)}` : '',
-    data.asOf ? `newest analysis ${ago(data.asOf)}` : '',
-  ].filter(Boolean).join(' · ')
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <h2>{data.title}</h2>
-          {sub && <div className="sub">{sub.charAt(0).toUpperCase() + sub.slice(1)}</div>}
-        </div>
-      </div>
-      <div className="panel-body">
-        <div className={`brief ${data.lines.length <= 2 ? 'one' : ''}`}>
-          {data.lines.map((l, i) => (
-            <Line key={i} l={l} />
-          ))}
-        </div>
-      </div>
-    </section>
-  )
+function Headline({ list, empty, waiting, horizon, day, now }: { list: Subject[]; empty: boolean; waiting: boolean; horizon: HorizonKey; day: ReturnType<typeof dayAhead>; now: Date }) {
+  if (empty) return <>Your list is empty. <span className="soft">Below is an example of what this page will show.</span></>
+  if (!list.length) return <>{waiting ? 'Your forecasts aren’t ready yet.' : 'Today'}</>
+  return headline(list, horizon, day, now).map((s, i) => <span key={i} className={s.soft ? 'soft' : undefined}>{i ? ' ' : ''}{s.text}</span>)
 }
 
-function Line({ l }: { l: TodayData['lines'][number] }) {
+/** The date, and which day's prices these are. */
+function When({ rows, data, now }: { rows: TodayRow[]; data: TodayData | null; now: Date }) {
+  const today = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
+  const closes = [...new Set(rows.filter((r) => !tradesEveryDay(r.class)).map((r) => r.asOf))]
+  const coins = rows.some((r) => tradesEveryDay(r.class))
+  const last = closes.length === 1 ? closes[0] : ''
+  const close = !last ? '' : last === localDate(now) ? 'today’s close' : pastDay(last, now).replace('on ', '') + '’s close'
   return (
     <>
-      <span className={`tag t-${l.tone}`}>{l.tag}</span>
-      <span>
-        {l.strong && <strong>{l.strong}</strong>} {l.text}{' '}
-        {l.link && <Link className="more" to={l.link}>Details</Link>}
-      </span>
+      {today}.{' '}
+      {close && <>{coins ? 'Shares and funds are' : 'Prices are'} from {close.startsWith(weekday(last || localDate(now))) || close.startsWith('today') ? close : `the close on ${pastDay(last, now).replace('on ', '')}`}. </>}
+      {data?.asOf && `Last updated ${ago(data.asOf)}.`}
     </>
   )
 }
 
+function rowsOf(list: { row: TodayRow; subject: Subject }[], h: HorizonKey, now: Date, reload: () => Promise<void>): ListRow[] {
+  const order = byInterest(list.map((x) => x.subject), h)
+  return order.map((subject) => {
+    const { row } = list.find((x) => x.subject === subject)!
+    let message: ReactNode
+    if (!row.analysed) message = 'No forecast yet. It needs 300 days of prices.'
+    else if (expired(row.asOf, tradesEveryDay(row.class), h, now)) message = <Expired row={row} now={now} reload={reload} />
+    return { subject, message, moved: row.asOf && pastDayShort(row.asOf, now) }
+  })
+}
+
+function Expired({ row, now, reload }: { row: TodayRow; now: Date; reload: () => Promise<void> }) {
+  const [state, setState] = useState<'' | 'busy' | 'failed'>('')
+  const again = async () => {
+    setState('busy')
+    try {
+      await api.runReport(row.symbol, true, true)
+      await reload()
+    } catch {
+      setState('failed')
+    }
+  }
+  if (state === 'busy') return <>Working on a new forecast…</>
+  return (
+    <span className="expired">
+      {state === 'failed' ? 'That didn’t work. ' : `This forecast has run out. It’s from ${pastDay(row.asOf, now).replace('on ', '')}. `}
+      <button className="txt" onClick={again}>{state === 'failed' ? 'Try again' : 'Analyse again'}</button>
+    </span>
+  )
+}
+
+function Footnote({ list, horizon }: { list: Subject[]; horizon: HorizonKey }) {
+  const { lead, text } = footnote(list, horizon)
+  return <p>{lead && <b>{lead}</b>}{text}</p>
+}
+
+/** At most one suggestion a day; saying "not today" doesn't bring up another. */
 function OneThing({ step, onChange }: { step: TodayStep | null; onChange: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const act = async (action: 'skip' | 'undo') => {
-    if (!step) return
     setBusy(true)
     setErr('')
     try {
-      await api.todayStep(step.id, action)
+      await api.todayStep(step!.id, action)
       await onChange()
     } catch (e) {
       setErr((e as Error).message)
@@ -121,154 +159,123 @@ function OneThing({ step, onChange }: { step: TodayStep | null; onChange: () => 
       setBusy(false)
     }
   }
-  if (!step) {
-    return (
-      <section className="onething calm">
-        <div className="top">
-          <span className="n" aria-hidden="true">✓</span>
-          <p className="tag label show-phone">One thing to do today</p>
-        </div>
-        <div className="body">
-          <p className="tag label hide-phone">One thing to do today</p>
-          <h2>Nothing needs you today.</h2>
-          <p>Your list is re-analysed every morning, and this space will tell you when something's worth your time. Checking less often is a good habit too.</p>
+  if (!step) return <p>Nothing needs you today.</p>
+  return (
+    <div className="one-thing" aria-live="polite">
+      {step.skipped ? <p>Put off until tomorrow. <button className="txt" disabled={busy} onClick={() => act('undo')}>Undo</button></p> : (
+        <>
+          <p><b>{step.title}</b> <span className="soft more-on-it">{step.body}</span></p>
+          <p className="do">
+            <Link className="txt" to={step.link} onClick={() => { api.todayStep(step.id, 'done').catch(() => {}) }}>{step.action}</Link>
+            <button className="txt" disabled={busy} onClick={() => act('skip')}>Not today</button>
+          </p>
+        </>
+      )}
+      {err && <p role="alert">{err}</p>}
+    </div>
+  )
+}
+
+/** A made-up list, so a new person can see what theirs will look like. */
+function Empty({ horizon, onHorizon, onAdded }: { horizon: HorizonKey; onHorizon: (h: HorizonKey) => void; onAdded: () => Promise<void> }) {
+  const me = useMe()
+  const [state, setState] = useState('')
+  const add = async (p: SearchPick) => {
+    if (p.kind === 'coin') return
+    setState('Adding it…')
+    try {
+      await api.addWatch(p.kind === 'asset' ? p.symbol : p.address)
+      await onAdded()
+      if (p.kind === 'asset') api.runReport(p.symbol, true, true).then(onAdded, () => {}) // the row says it's being analysed
+      else setState('')
+    } catch (e) {
+      setState((e as Error).message)
+    }
+  }
+  return (
+    <>
+      <section className="add-first" aria-labelledby="add-first">
+        <h2 id="add-first">Add the first thing you want to follow</h2>
+        <div>
+          <SearchBox onPick={add} placeholder={me.settings.showTokens ? 'A share, a fund, a coin or its address' : 'A share, a fund or a coin'} />
+          <p className="sm soft" role="status">{state || 'We’ll write where its price probably won’t go, and update it every morning.'}</p>
         </div>
       </section>
-    )
-  }
-  if (step.skipped) {
-    return (
-      <div className="skipped-note" role="status">
-        <span>Skipped for today: “{step.title.replace(/\.$/, '')}”. It won't come back today.</span>
-        <button className="linkish" disabled={busy} onClick={() => act('undo')} style={{ minHeight: 40, padding: '0 10px' }}>Undo</button>
-      </div>
-    )
-  }
+      <p className="example-label"><b>Example.</b> <span className="soft">Made-up assets and prices. Point at a row, or tap it, to try a price.</span></p>
+      <ForecastList label="Example list" rows={examples.map((subject) => ({ subject }))} horizon={horizon} onHorizon={onHorizon} day="Tomorrow" />
+    </>
+  )
+}
+
+const SHOWN = ['EARNINGS', 'DATA'] // the rest of the briefing is already in the headline, the list or below
+
+function After({ data, now }: { data: TodayData; now: Date }) {
+  const lines = data.lines.filter((l) => SHOWN.includes(l.tag))
+  if (!data.marked.length && !data.tokens.length && !lines.length) return null
   return (
-    <section className="onething" aria-labelledby="onething-title">
-      <div className="top">
-        <span className="n" aria-hidden="true">1</span>
-        <p className="tag label show-phone">One thing to do today</p>
-      </div>
-      <div className="body">
-        <p className="tag label hide-phone">One thing to do today</p>
-        <h2 id="onething-title">{step.title}</h2>
-        <p>{step.body}</p>
-        {err && <p className="small down">{err}</p>}
-      </div>
-      <div className="acts">
-        <Link to={step.link} className="btn primary" onClick={() => { api.todayStep(step.id, 'done').catch(() => {}) }}>{step.action}</Link>
-        <button disabled={busy} onClick={() => act('skip')}>Not today</button>
-      </div>
+    <div className="today-after">
+      {data.marked.length > 0 && <Marked marked={data.marked} now={now} />}
+      {(data.tokens.length > 0 || lines.length > 0) && (
+        <div>
+          {lines.length > 0 && (
+            <section>
+              <h2>Worth knowing</h2>
+              <ul className="plain-list">
+                {lines.map((l) => <li key={l.tag + l.text}><span>{l.strong && <b>{l.strong} </b>}<span className="soft">{l.text}</span></span>{l.link && <Link to={l.link}>Details</Link>}</li>)}
+              </ul>
+            </section>
+          )}
+          {data.tokens.length > 0 && <Tokens tokens={data.tokens} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const SAID = { up: 'Up', down: 'Down', bigger: 'A bigger move' }
+
+function Marked({ marked, now }: { marked: TodayMarked[]; now: Date }) {
+  const days = new Set(marked.map((m) => m.date))
+  const only = days.size === 1 ? marked[0].date : ''
+  const said = marked.filter((m) => m.said), right = said.filter((m) => m.right).length
+  const title = !only ? 'The latest, marked' : pastDay(only, now) === 'today' ? 'Today, marked' : `${pastDay(only, now).replace('on ', '')}, marked`
+  return (
+    <section>
+      <h2>{title}</h2>
+      <ul className="plain-list marked">
+        {marked.map((m) => {
+          const text = m.said && `${SAID[m.said]}, ${Math.round(m.chance * 100)}%`
+          return (
+            <li key={m.symbol}>
+              <Link to={`/asset/${encodeURIComponent(m.symbol)}`}>{m.name}</Link>
+              <span>{!text ? <span className="soft">Said nothing</span> : m.right ? text : <><s>{text}</s><span className="vh"> wrong</span></>}</span>
+              <span><Move percent={m.return * 100} />{!only && <span className="soft"> {pastDayShort(m.date, now)}</span>}</span>
+            </li>
+          )
+        })}
+      </ul>
+      <p className="sm soft">
+        {markedSummary(marked.length, said.length, right)}{' '}
+        <Link to="/track-record">Track record</Link>
+      </p>
     </section>
   )
 }
 
-function Ranges({ data, h, setH, simple }: { data: TodayData; h: H; setH: (h: H) => void; simple: boolean }) {
-  const rows = data.rows.map((r) => ({ r, g: r.ranges.find((x) => x.key === h) }))
-  const live = rows.flatMap(({ g }) => (g && g.available ? [g] : []))
-  let lo = Math.min(0, ...live.map((g) => g.p10))
-  let hi = Math.max(0, ...live.map((g) => g.p90))
-  if (hi - lo < 1e-6) { lo = -0.01; hi = 0.01 }
-  const pad = (hi - lo) * 0.04
-  const scale = { lo: lo - pad, hi: hi + pad }
-  const pos = (x: number) => ((x - scale.lo) / (scale.hi - scale.lo)) * 100
+function Tokens({ tokens }: { tokens: TodayData['tokens'] }) {
+  const worst = tokens.filter((t) => t.level === 4).map((t) => t.symbol || t.name)
   return (
-    <section className="panel">
-      <div className="panel-head ranges-head">
-        <div>
-          <h2>Where each could be {WHEN[h]}</h2>
-          <div className="sub">
-            {simple
-              ? 'The shaded span is where 8 in 10 similar past cases ended up. A wide span means less certainty.'
-              : 'Shaded: 10th–90th percentile of the conditional return distribution. Dot: median. Right: P(higher) vs base rate.'}
-          </div>
-        </div>
-        <div className="seg" role="tablist" aria-label="How far ahead">
-          {HORIZONS.map((k) => (
-            <button key={k} role="tab" aria-selected={k === h} className={k === h ? 'on' : ''} onClick={() => setH(k)}>{LABEL[k]}</button>
-          ))}
-        </div>
-      </div>
-      <div className="panel-body">
-        <div className="rrow axis-row" aria-hidden="true">
-          <span className="gutter" />
-          <div style={{ position: 'relative', height: 16 }}>
-            <span style={{ position: 'absolute', left: 0 }}>{sp(scale.lo)}</span>
-            <span style={{ position: 'absolute', left: `${pos(0)}%`, transform: 'translateX(-50%)' }}>0%</span>
-            <span style={{ position: 'absolute', right: 0 }}>{sp(scale.hi)}</span>
-          </div>
-          <span className="gutter">Chance it's higher</span>
-        </div>
-        <div className="ranges">
-          {rows.map(({ r, g }) => {
-            const tone = g?.status === 'validated' ? (g.signal.includes('BUY') ? 'up' : g.signal.includes('SELL') ? 'down' : '') : ''
-            return (
-              <Link key={r.symbol} to={`/asset/${encodeURIComponent(r.symbol)}`} className="rrow">
-                <div style={{ minWidth: 0 }}>
-                  <span className="nm">{r.name}</span>
-                  <span className="px">{r.analysed ? <>{money(r.price, r.currency)} <Change x={r.change1d} /></> : 'Being analysed…'}</span>
-                </div>
-                {g && g.available ? (
-                  <div className="track" role="img" aria-label={`${r.name}: likely between ${sp(g.p10)} and ${sp(g.p90)} ${WHEN[h]}, middle ${sp(g.p50)}`}>
-                    <div className="line" />
-                    <div className="zero" style={{ left: `${pos(0)}%` }} />
-                    <div className="span" style={{ left: `${pos(g.p10)}%`, width: `${pos(g.p90) - pos(g.p10)}%` }} />
-                    <div className="mid" style={{ left: `${pos(g.p50)}%` }} />
-                  </div>
-                ) : (
-                  <div className="track na">{r.analysed ? (g?.reason || 'Not enough history for this horizon') : 'Appears after its first analysis'}</div>
-                )}
-                <div className="right">
-                  {g && g.available ? (
-                    <>
-                      <div className="pp">{Math.round(g.pUp * 100)}% <small>usually {Math.round(g.base * 100)}%</small></div>
-                      <div className={`vd ${tone}`}>{tone === 'up' ? '▲ ' : tone === 'down' ? '▼ ' : ''}{g.verdict}</div>
-                    </>
-                  ) : <span className="faint">—</span>}
-                </div>
-              </Link>
-            )
-          })}
-        </div>
-        <div className="legend">
-          <span><i className="sw-band" />8 in 10 outcomes</span>
-          <span><i className="sw-mid" />Middle outcome</span>
-          <span><i className="sw-zero" />No change</span>
-          <span style={{ flex: 1 }} />
-          <Link to="/watchlist">Manage watchlist</Link>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function Tokens({ data }: { data: TodayData }) {
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <h2>Meme coins &amp; DEX tokens</h2>
-          <div className="sub">No forecast for these: they're too new to test one. What matters is the safety check.</div>
-        </div>
-      </div>
-      <div className="panel-body stack" style={{ gap: 4 }}>
-        {data.tokens.map((t) => (
-          <div key={t.address} className="tokrow">
-            <div style={{ minWidth: 0 }}>
-              <span className="nm" style={{ fontWeight: 600 }}>{t.name || t.symbol}</span>
-              <div className="px mono muted small">{tokenMoney(t.priceUsd)} {t.change24h ? <Change x={t.change24h} /> : null}</div>
-            </div>
-            <div className="what row" style={{ gap: 14, flexWrap: 'nowrap' }}>
-              <div className={`risk-meter l${t.level}`} role="img" aria-label={`Safety: ${t.label}, ${t.level} of 4`}>
-                {[1, 2, 3, 4].map((i) => <span key={i} className={i <= t.level ? 'on' : ''} />)}
-              </div>
-              <span className="small"><strong>{t.label}.</strong>{t.top10 >= 0.3 ? ` Top 10 wallets hold ${Math.round(t.top10 * 100)}%.` : ''}</span>
-            </div>
-            <Link to={`/token/${t.address}`} className="small" style={{ whiteSpace: 'nowrap' }}>Safety check</Link>
-          </div>
+    <section>
+      <h2>{worst.length ? `${names(worst)} ${worst.length > 1 ? 'are' : 'is'} very high risk` : 'Coin safety'}</h2>
+      <ul className="plain-list">
+        {tokens.map((t) => (
+          <li key={t.address}>
+            <span><Link to={`/token/${t.address}`}>{t.name || t.symbol}</Link> <span className="soft">{t.label}{t.top10 >= 0.3 && `. Ten wallets hold ${Math.round(t.top10 * 100)}%`}</span></span>
+            <span>{t.change24h ? <Move percent={t.change24h * 100} /> : null}</span>
+          </li>
         ))}
-      </div>
+      </ul>
+      <p className="sm soft">We check coins like {tokens.length > 1 ? 'these' : 'this'} for danger and never forecast them.</p>
     </section>
   )
 }

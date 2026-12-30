@@ -152,6 +152,9 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 	default:
 		add("No proven edge.", tests)
 	}
+	if s := h.Size; s != nil && s.Tested {
+		add(sizeSay(s)+".", fmt.Sprintf(" There's a %s chance it moves more than its usual ±%s, up or down. In testing, calls like this were right %s of the time, against %s for guessing.", pct(s.PBigger), pct1(math.Expm1(s.Usual)), pct1(s.Right), pct1(s.Guess)))
+	}
 	if k.K > 0 {
 		lead := "Days like today were mixed."
 		if k.UpRate < 0.4 {
@@ -191,6 +194,8 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 	}
 	if rep.Replay != nil {
 		add("News isn't part of a replay.", " There's no archive of past headlines to replay, so this uses prices and indicators only.")
+	} else if rep.Method >= 2 {
+		add("News isn't counted.", " Letting headlines move the chance hasn't made forecasts better, so they're here for you to read, not in the number.")
 	} else if math.Abs(h.NewsShift) < 0.01 {
 		add("News barely moves this forecast.", "")
 	} else {
@@ -201,6 +206,18 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 		add("News moves it a little.", fmt.Sprintf(" Recent headlines shift the chance %s by %.0f points.", dir, math.Abs(100*h.NewsShift)))
 	}
 	return a
+}
+
+// sizeSay is the size forecast in a few words.
+func sizeSay(s *engine.SizeView) string {
+	switch {
+	case s.PBigger >= 0.6:
+		return "Expect a bigger move than usual"
+	case s.PBigger <= 0.4:
+		return "Expect a smaller move than usual"
+	default:
+		return "Expect about a usual-sized move"
+	}
 }
 
 // standout is the input furthest from normal (at least 2σ), if any.

@@ -46,6 +46,7 @@ type Trainer struct {
 	mu   sync.RWMutex
 	dir  map[string]*DirModel  // key pool/horizon
 	rank map[string]*RankModel // key universe/horizon
+	size map[string]*SizeModel // key pool/horizon
 	prog Progress
 }
 
@@ -61,7 +62,7 @@ type Progress struct {
 
 func NewTrainer(src Source, models ModelStore, universes map[string][]string, log *slog.Logger) *Trainer {
 	t := &Trainer{Source: src, Models: models, Log: log, Config: DefaultDirConfig(), Universes: universes,
-		dir: map[string]*DirModel{}, rank: map[string]*RankModel{}}
+		dir: map[string]*DirModel{}, rank: map[string]*RankModel{}, size: map[string]*SizeModel{}}
 	t.load()
 	return t
 }
@@ -78,7 +79,8 @@ func (t *Trainer) setProg(f func(*Progress)) {
 	t.mu.Unlock()
 }
 
-// Age returns how long ago models were last trained (large if never).
+// Age returns how long ago models were last trained (large if never, or if a
+// kind of model added since has never been).
 func (t *Trainer) Age() time.Duration {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -88,7 +90,7 @@ func (t *Trainer) Age() time.Duration {
 			oldest = m.TrainedAt
 		}
 	}
-	if oldest.IsZero() {
+	if oldest.IsZero() || len(t.size) == 0 {
 		return 1 << 62
 	}
 	return time.Since(oldest)
@@ -177,6 +179,25 @@ func (t *Trainer) DirSummaries() []DirSummary {
 	return out
 }
 
+// Refresh trains the models if they are older than maxAge. If a training is
+// already running (one starts with the server), it waits for that one, so
+// forecasts made afterwards have every model.
+func (t *Trainer) Refresh(ctx context.Context, maxAge time.Duration) error {
+	for t.Progress().Running {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(waitTick):
+		}
+	}
+	if t.Age() <= maxAge {
+		return nil
+	}
+	return t.Train(ctx)
+}
+
+var waitTick = time.Second // shortened in tests
+
 // Train loads every universe asset and retrains all pooled models.
 func (t *Trainer) Train(ctx context.Context) (err error) {
 	t.mu.Lock()
@@ -264,12 +285,22 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 	for _, a := range assets {
 		pools[PoolFor(a.Class)] = append(pools[PoolFor(a.Class)], a)
 	}
-	newDir := map[string]*DirModel{}
+	newDir, newSize := map[string]*DirModel{}, map[string]*SizeModel{}
 	for pool, list := range pools {
 		sort.Slice(list, func(i, j int) bool { return list[i].Symbol < list[j].Symbol })
 		for _, h := range market.HorizonsFor(classOfPool(pool)) {
 			if h.Bars >= 252 {
 				continue // see skipYearly
+			}
+			t.setProg(func(p *Progress) { p.Stage = fmt.Sprintf("size-of-move model: %s %s", pool, h.Key) })
+			if sm, err := TrainSize(ctx, pool, h, list, t.Config); ctx.Err() != nil {
+				return ctx.Err()
+			} else if err != nil {
+				t.Log.Warn("pooled: size train failed", "pool", pool, "h", h.Key, "err", err)
+			} else {
+				newSize[pool+"/"+h.Key] = sm
+				t.save(ctx, "size-"+pool+"-"+h.Key, "size", sm.TrainedAt, sm)
+				t.Log.Info("pooled size", "pool", pool, "h", h.Key, "assets", len(list), "acc", sm.Validation.Accuracy, "bss", sm.Validation.BrierSkill, "p", sm.Validation.PValue, "used", sm.Skilled())
 			}
 			t.setProg(func(p *Progress) { p.Stage = fmt.Sprintf("direction model: %s %s", pool, h.Key) })
 			m, err := TrainDir(ctx, pool, h, list, t.Config)
@@ -329,6 +360,9 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 	t.mu.Lock()
 	for k, v := range newDir {
 		t.dir[k] = v
+	}
+	for k, v := range newSize {
+		t.size[k] = v
 	}
 	for k, v := range newRank {
 		t.rank[k] = v
@@ -452,6 +486,14 @@ func (t *Trainer) load() {
 			continue
 		}
 		t.dir[m.Pool+"/"+m.Horizon] = &m
+	}
+	for _, b := range bodies["size"] {
+		var m SizeModel
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Log.Warn("pooled: skip unreadable size model", "err", err)
+			continue
+		}
+		t.size[m.Pool+"/"+m.Horizon] = &m
 	}
 	for _, b := range bodies["rank"] {
 		var m RankModel

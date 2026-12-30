@@ -1,7 +1,20 @@
 # Design brief
 
-Agreed with Sodiq on 17 Nov 2026. This brief guides the redesign. The current look (dark panels, badges, generic
-dashboard) is a placeholder to replace.
+Agreed on 17 Nov 2026. The look was replaced on 30 Dec 2026: see "The look now". Personality and constraints still hold.
+
+## The look now (30 Dec 2026)
+
+- **The idea:** each forecast is written at the price that would prove it wrong. One orange line is the price. It crosses
+  words out if, and only if, it touches them. Wrong forecasts stay up, crossed out.
+- **Where it runs:** the landing page, Today, the asset page and the track record.
+- **Account pages:** a dark wall of forecasts ending in a true statement ("Not signed in."). Each answer crosses out a
+  forecast, and only success crosses out the statement. The boxes and the button are one block, and a price line runs
+  under whatever is typed. It's the same line for everyone, so it gives nothing away about a password.
+- **Type and colour:** Special Gothic throughout. Periwinkle sky, ink text and one orange line. Orange is only ever the price.
+- **Up and down:** ▲ and ▼ in ink, not green and red.
+- **Look settings:** light, dark or same as device. There is no accent colour any more.
+- **Still in the plainer version of the new style:** Watchlist, Opportunities, Research, Journal, Practice, Token, Replay,
+  the welcome questions and the methodology page.
 
 ## Order of work
 
@@ -40,8 +53,6 @@ Combine these, from top to bottom:
 - **Content:** what is shown, its order, the level of detail and the voice follow the profile (and later, behaviour).
 - **Look:** each person picks:
   - light, dark or auto (follows their device)
-  - an accent colour, from a small tested set
-  
   The base design is otherwise the same for everyone.
 
 ## Constraints
@@ -49,21 +60,6 @@ Combine these, from top to bottom:
 - **Phone and computer equally:** every screen gets both layouts.
 - **Motion is subtle:** gentle transitions and small touches like the eye opening, and nothing flashy. Respect
   "reduce motion".
-- **Up and down:** green and red, always paired with ▲ and ▼ so colour-blind people can read them.
+- **Up and down:** always ▲ and ▼, so colour-blind people can read them.
 - **Accessible:** readable contrast in both themes, and usable with a keyboard.
 - **Personalisation never changes a number:** forecasts, test results and warnings are the same for everyone.
-
-## Next
-
-1. Gather references from finance and non-finance products.
-2. Build three distinct directions as clickable mockups of the first screen, using real data.
-3. Choose and mix them together.
-
-## Decision (2026-11-17)
-
-Chosen direction: **B · The Range**, plus A's **"One thing to do today"** card.
-
-- Shell: B's left sidebar on computer, bottom tab bar on phone. Fonts: Space Grotesk (headings), Inter (text), JetBrains Mono (numbers and tags). Default accent teal #0E7C86; people can pick their own accent and light/dark/auto.
-- Home order: greeting → "Since you last looked" (tagged lines: EARNINGS, RISK, MOVES, SIGNALS) → "One thing to do today" (big numeral, one action, *Open* + *Not today*) → shared-axis range chart with Day/Week/Month/Year → token safety meter.
-- "Not today" collapses the card to a one-line note with Undo; the decline is a signal for step 2 (behaviour-based learning).
-- Mockups: https://claude.ai/artifact/YZkYM2Q4tmD1bwgKXbS6Wz (top two boards).

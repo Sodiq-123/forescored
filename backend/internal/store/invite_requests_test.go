@@ -141,3 +141,28 @@ func TestInviteRequestCapHoldsUnderConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestOldInviteRequestsAreDeleted(t *testing.T) {
+	ctx := context.Background()
+	st := OpenTest(t)
+	for _, q := range []string{
+		`('old@example.com', now() - interval '7 months', NULL)`,
+		`('new@example.com', now() - interval '5 months', NULL)`,
+		`('invited-long-ago@example.com', now() - interval '9 months', now() - interval '7 months')`,
+		`('invited-lately@example.com', now() - interval '9 months', now() - interval '1 month')`,
+	} {
+		if _, err := st.db.ExecContext(ctx, `INSERT INTO invite_requests(email, created_at, invited_at) VALUES `+q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PurgeExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	left, err := st.InviteRequests(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 2 || left[0].Email != "invited-lately@example.com" || left[1].Email != "new@example.com" {
+		t.Errorf("left: %+v", left)
+	}
+}

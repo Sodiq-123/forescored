@@ -47,6 +47,7 @@ type Input struct {
 	Tokens   []token.Brief
 	Open     []Position
 	Steps    map[string]StepState
+	Scored   []Scored // at most one an asset
 }
 
 // Line is one item in the briefing: a short tag, a bold lead and the rest.
@@ -81,6 +82,9 @@ type Range struct {
 	Status    string  `json:"status"`
 	Signal    string  `json:"signal"`
 	Verdict   string  `json:"verdict"`
+	// How far it should move, either way; nil without a forecast of that.
+	Size   *engine.SizeView `json:"size,omitempty"`
+	Bigger bool             `json:"bigger"` // we say to expect a bigger move than usual
 }
 
 type Row struct {
@@ -89,8 +93,36 @@ type Row struct {
 	Price    float64 `json:"price"`
 	Change1d float64 `json:"change1d"`
 	Currency string  `json:"currency"`
+	Class    string  `json:"class"`
+	AsOf     string  `json:"asOf"`   // the day of the latest close
+	Closes   []Close `json:"closes"` // the latest ones, oldest first
 	Analysed bool    `json:"analysed"`
 	Ranges   []Range `json:"ranges"`
+}
+
+// Close is one day's closing price.
+type Close struct {
+	Date  string  `json:"date"`
+	Price float64 `json:"price"`
+}
+
+// Scored is a day-ahead forecast whose day has come.
+type Scored struct {
+	Symbol, Signal, Date string // Date is the day whose close decided it
+	Method               int
+	PUp, Return          float64
+	Size                 *engine.SizeView
+}
+
+// Marked is how the latest day-ahead forecast for one asset turned out.
+type Marked struct {
+	Symbol string  `json:"symbol"`
+	Name   string  `json:"name"`
+	Date   string  `json:"date"`
+	Said   string  `json:"said"`   // up | down | bigger, or "" when we said nothing
+	Chance float64 `json:"chance"` // of what we said
+	Return float64 `json:"return"`
+	Right  bool    `json:"right"` // false when we said nothing
 }
 
 type TokenRow struct {
@@ -107,13 +139,17 @@ type Today struct {
 	Step     *Step      `json:"step"`
 	Rows     []Row      `json:"rows"`
 	Tokens   []TokenRow `json:"tokens"`
+	Marked   []Marked   `json:"marked"`
 }
+
+// maxCloses is how much of the past a row draws.
+const maxCloses = 30
 
 // Horizons in display order.
 var Horizons = []string{"1d", "1w", "1m", "1y"}
 
 func Build(in Input) Today {
-	out := Today{Title: "Today at a glance", LastSeen: in.LastSeen, Lines: []Line{}, Rows: []Row{}, Tokens: []TokenRow{}}
+	out := Today{Title: "Today at a glance", LastSeen: in.LastSeen, Lines: []Line{}, Rows: []Row{}, Tokens: []TokenRow{}, Marked: marked(in)}
 	if in.LastSeen != nil {
 		out.Title = "Since you last looked"
 	}
@@ -419,12 +455,16 @@ func joinAnd(xs []string) string {
 }
 
 func row(a Asset) Row {
-	r := Row{Symbol: a.Symbol, Name: a.Symbol, Ranges: []Range{}}
+	r := Row{Symbol: a.Symbol, Name: a.Symbol, Ranges: []Range{}, Closes: []Close{}}
 	if a.Report == nil {
 		return r
 	}
 	rep := a.Report
 	r.Name, r.Price, r.Change1d, r.Currency, r.Analysed = display(a), rep.Price, rep.Change1d, rep.Currency, true
+	r.Class, r.AsOf = rep.Class, rep.AsOf
+	for i := max(0, len(rep.Chart.Close)-maxCloses); i < len(rep.Chart.Close); i++ {
+		r.Closes = append(r.Closes, Close{Date: rep.Chart.Dates[i], Price: rep.Chart.Close[i]})
+	}
 	for _, k := range Horizons {
 		g := Range{Key: k, Reason: "Not part of this analysis."}
 		for _, h := range rep.Horizons {
@@ -433,11 +473,42 @@ func row(a Asset) Row {
 			}
 			g = Range{Key: k, Available: h.Available, Reason: h.Reason, PUp: h.PUp, Base: h.BaseRate,
 				P10: h.ReturnRange["p10"], P50: h.ReturnRange["p50"], P90: h.ReturnRange["p90"],
-				Status: h.Status, Signal: h.Signal, Verdict: verdict(h)}
+				Status: h.Status, Signal: h.Signal, Verdict: verdict(h), Size: h.Size}
+			g.Bigger = h.Size != nil && engine.SaysBigger(h.Size.PBigger, h.Size.Base, h.Size.Tested)
 		}
 		r.Ranges = append(r.Ranges, g)
 	}
 	return r
+}
+
+// markedDays is how old a result may be and still count as news.
+const markedDays = 7
+
+// marked says how each asset's latest day-ahead forecast turned out, in the
+// order of the list.
+func marked(in Input) []Marked {
+	out := []Marked{}
+	since := in.Now.AddDate(0, 0, -markedDays).Format(time.DateOnly)
+	for _, a := range in.Assets {
+		for _, s := range in.Scored {
+			if s.Symbol != a.Symbol || s.Date < since {
+				continue
+			}
+			m := Marked{Symbol: a.Symbol, Name: display(a), Date: s.Date, Return: s.Return}
+			switch z := s.Size; {
+			// The first method leaned up or down every time; later ones call only with a tested model.
+			case strings.Contains(s.Signal, "BUY"), s.Method < 2 && !engine.Called(s.Signal) && s.PUp > 0.5:
+				m.Said, m.Chance, m.Right = "up", s.PUp, s.Return > 0
+			case strings.Contains(s.Signal, "SELL"), s.Method < 2:
+				m.Said, m.Chance, m.Right = "down", 1-s.PUp, s.Return <= 0
+			case z != nil && engine.SaysBigger(z.PBigger, z.Base, z.Tested):
+				m.Said, m.Chance, m.Right = "bigger", z.PBigger, math.Abs(math.Log1p(s.Return)) > z.Usual
+			}
+			out = append(out, m)
+			break
+		}
+	}
+	return out
 }
 
 func verdict(h engine.HorizonForecast) string {

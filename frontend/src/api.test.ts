@@ -52,9 +52,9 @@ describe('failures', () => {
     expect(e).toMatchObject({ status: 409, message: 'a scan is already running' })
   })
 
-  it('fall back to the status text', async () => {
+  it('say something plain when the server gives no reason', async () => {
     reply(500, '', 'Internal Server Error')
-    expect(await failure(api.status())).toMatchObject({ status: 500, message: 'Internal Server Error' })
+    expect(await failure(api.status())).toMatchObject({ status: 500, message: 'The server isn’t answering. Try again in a minute.' })
   })
 
   it('explain an unreachable server', async () => {
@@ -64,11 +64,14 @@ describe('failures', () => {
     expect(e.message).toMatch(/Can’t reach the server/)
   })
 
-  it('show the start of a reply that is not JSON', async () => {
+  it('never show a proxy’s own page', async () => {
     reply(502, '<html>' + 'x'.repeat(1000))
-    const e = await failure(api.status())
-    expect(e.message).toMatch(/^Bad response \(502\): <html>/)
-    expect(e.message.length).toBeLessThan(250)
+    expect(await failure(api.status())).toMatchObject({ status: 502, message: 'The server isn’t answering. Try again in a minute.' })
+  })
+
+  it('carry what is wrong with each field', async () => {
+    reply(400, '{"error":"check the form","problems":{"email":"that address looks wrong"}}')
+    expect(await failure(auth.login('x', 'y'))).toMatchObject({ problems: { email: 'that address looks wrong' } })
   })
 
   it('announce an ended session, but not a wrong password', async () => {

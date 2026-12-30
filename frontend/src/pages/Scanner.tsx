@@ -54,7 +54,7 @@ export default function Scanner() {
     <div className="stack" style={{ gap: 20 }}>
       <header style={{ maxWidth: 760 }}>
         <h1 style={{ fontSize: 36 }}>Opportunities</h1>
-        <p className="answer-more" style={{ marginTop: 8 }}>Where the models see an edge today, and where they don’t. Only a tested edge is worth acting on.</p>
+        <p className="answer-more" style={{ marginTop: 8 }}>Where the models see an edge today, and where they don’t. Only a tested edge has beaten guessing on past prices.</p>
       </header>
 
       {err && <div className="callout bad">{err}</div>}
@@ -120,7 +120,7 @@ function ShortAnswer({ models, scan, strat }: { models: RankModel[]; scan: ScanR
     : `${tested.size > 0 ? 'Out of sample and after costs, it has picked which assets beat the others better than chance. ' : ''}${notProven.length ? `${joinAnd(notProven).replace(/^./, (c) => c.toUpperCase())} ${notProven.length > 1 || notProven[0].endsWith('s') ? 'are' : 'is'} not proven, so ${notProven.length > 1 ? 'they are' : 'it is'} shown for interest only.` : ''}`
   return (
     <div style={{ maxWidth: 640 }}>
-      <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>The short answer</p>
+      <p className="tag" style={{ marginBottom: 8 }}>The short answer</p>
       <h2 className="answer-say">{say}</h2>
       <p className="answer-more">{more}</p>
     </div>

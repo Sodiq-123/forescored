@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { auth } from '../api'
+import { examples } from '../forecasts/examples'
+import { ForecastList } from '../forecasts/ForecastList'
+import { names } from '../forecasts/headline'
+import { Logo } from '../Logo'
 import { usePageTitle } from '../pageTitle'
+import type { HorizonKey } from '../stage/forecast'
+import { Hero } from './Hero'
 import { InviteForm } from './InviteForm'
 import { PublicLayout } from './PublicLayout'
+import { Trip } from './Trip'
 
 export default function Landing() {
-  usePageTitle('Forescored: forecasts that show their working, and their misses')
+  usePageTitle('Forescored: forecasts the price can cross out')
   // A new install has no accounts: whoever opens it is there to set it up.
   const [needsSetup, setNeedsSetup] = useState(false)
   useEffect(() => {
@@ -15,93 +22,67 @@ export default function Landing() {
   if (needsSetup) return <Navigate to="/signup" replace />
 
   return (
-    <PublicLayout>
-      <section className="pub-wrap pub-hero">
-        <div className="pub-hero-text">
-          <p className="pub-eyebrow">Stocks · ETFs · Crypto</p>
-          <h1>Forecasts that show their working, and their misses.</h1>
-          <p className="pub-lead">Forescored looks at where a stock, fund or coin may be heading. Every model is tested on the past before you see it, every forecast says why, and every one is scored in public once the outcome is known.</p>
-          <div className="pub-actions">
-            <Link to="/#invite" className="btn primary pub-btn">Request an invite</Link>
-            <Link to="/track-record" className="btn pub-btn">See the track record</Link>
-          </div>
-          <p className="pub-note">By invitation. Not financial advice.</p>
-        </div>
-        <figure className="pub-example">
-          <div className="pub-card pub-example-card">
-            <div className="pub-example-top">
-              <div>
-                <p className="pub-example-name">A stock you follow</p>
-                <p className="pub-note">Looking a month ahead</p>
-              </div>
-              <span className="pub-pill">No edge</span>
+    <PublicLayout light closing={<Invite />} footer={<div><Link to="/track-record">Track record</Link><Link to="/login">Sign in</Link></div>}>
+      <section className="sky hero">
+        <div className="wrap">
+          <div className="hero-inner">
+            <div className="hero-text">
+              <h1>Forecasts the price can cross out.</h1>
+              <p>Forescored forecasts stocks, funds and crypto. It writes each forecast where the price would have to go to prove it wrong. If the price goes there, it runs straight through the words.</p>
+              <Link className="btn primary lg" to="/#invite">Ask for an invite</Link>
             </div>
-            <p className="pub-example-say">Leans up, slightly</p>
-            <div className="pub-lean" aria-hidden="true"><i /><b /></div>
-            <div className="pub-lean-ends" aria-hidden="true"><span>Likely lower</span><span>Even</span><span>Likely higher</span></div>
-            <p className="pub-example-why"><strong>Why it says "no edge":</strong> on past prices, this model wasn't reliably better than guessing for this stock. Forescored shows you the lean, and tells you not to rely on it.</p>
-            <p className="pub-example-foot">Scored once the month is up</p>
-          </div>
-          <figcaption>An example of how a forecast looks.</figcaption>
-        </figure>
-      </section>
-
-      <section className="pub-band" aria-labelledby="score-title">
-        <div className="pub-wrap">
-          <div className="pub-band-text">
-            <h2 id="score-title">We keep score, and you can see it.</h2>
-            <p>A forecast you can't check isn't worth much. Ours are all on the record, the wrong ones included.</p>
-            <Link to="/track-record">See the track record</Link>
-          </div>
-          <div className="pub-band-points">
-            <div><h3>Nothing removed</h3><p>Misses stay on the page next to the hits.</p></div>
-            <div><h3>No second tries</h3><p>The first forecast of the day is the one that counts.</p></div>
-            <div><h3>Compared with guessing</h3><p>Being right only matters if it beats a coin flip.</p></div>
+            <Hero />
           </div>
         </div>
       </section>
 
-      <section id="how" tabIndex={-1} className="pub-wrap pub-how" aria-labelledby="how-title">
-        <h2 id="how-title">How it works</h2>
-        <div className="pub-steps">
-          <div className="pub-card">
-            <p className="pub-step" aria-hidden="true">01</p>
-            <h3>Tested on the past first</h3>
-            <p>Each model is trained on old prices and checked on later ones it never saw. If it can't beat simply guessing, it's labelled "no edge", and stays that way until it can.</p>
-          </div>
-          <div className="pub-card">
-            <p className="pub-step" aria-hidden="true">02</p>
-            <h3>A forecast with its reasons</h3>
-            <p>A chance of going up, how sure the model is, what the news is doing to it and what the business looks like underneath, in plain words or in full detail.</p>
-          </div>
-          <div className="pub-card">
-            <p className="pub-step" aria-hidden="true">03</p>
-            <h3>Scored in public</h3>
-            <p>When a forecast's day comes, it's marked right or wrong against the real price. Right or wrong, it stays on the record.</p>
-          </div>
+      <section className="wrap landing-section">
+        <div className="landing-intro">
+          <h2>One page a day.</h2>
+          <p>What moved, what to expect, and where each forecast would be wrong. When we can’t tell which way a price will go, we say so. That’s most days.</p>
         </div>
+        <ExampleDay />
+        <p className="soft sm caption">Example. Made-up assets and prices. Point at a row, or tap it, to try a price.</p>
       </section>
 
-      <div className="pub-wrap pub-who">
-        <section className="pub-card tinted" aria-labelledby="new-title">
-          <h2 id="new-title">New to this? It starts simple.</h2>
-          <p>Everyone starts with plain words and the few numbers that matter. As you use it, Forescored notices what you open and offers more, and asks before it changes anything. Practice rounds on old charts let you try your own calls with nothing at stake.</p>
-        </section>
-        <section className="pub-card" aria-labelledby="expert-title">
-          <h2 id="expert-title">Know your way around? Open it all.</h2>
-          <p>Calibration charts, walk-forward results, volatility, earnings effects, SEC fundamentals, and a paper journal that counts the fees.</p>
-        </section>
-      </div>
-
-      <section id="invite" tabIndex={-1} className="pub-wrap pub-invite" aria-labelledby="invite-title">
-        <div className="pub-card">
-          <div className="pub-invite-text">
-            <h2 id="invite-title">Ask for an invite</h2>
-            <p>Forescored is open by invitation. Leave your email and we'll write when there's a place for you.</p>
-          </div>
-          <InviteForm />
+      <section className="wrap landing-section">
+        <div className="landing-intro">
+          <h2>Crossed out stays up.</h2>
+          <p>When a forecast is wrong, we don’t tidy it away. The words stay where the price went through them, and running it again can’t replace them.</p>
         </div>
       </section>
+      <Trip />
+      <p className="wrap soft sm caption">Example. One made-up price that proves us wrong three times.</p>
     </PublicLayout>
+  )
+}
+
+const WHEN: Record<HorizonKey, string> = { '1d': 'Tomorrow', '1w': 'Over the next week', '1m': 'Over the next month', '1y': '' }
+
+/** The Today page as a member sees it, with made-up assets. */
+function ExampleDay() {
+  const [horizon, setHorizon] = useState<HorizonKey>('1d')
+  const bigger = examples.filter((s) => s.outlooks[horizon]?.bigger).map((s) => s.name.replace(/^An? /, 'the '))
+  return (
+    <div className="example-app" data-theme="dark">
+      <div className="sky">
+        <div className="example-bar" aria-hidden="true"><span className="brand"><Logo />Forescored</span><b>Today</b><span>Watchlist</span><span>Opportunities</span><span>Research</span></div>
+        <h3>
+          The chip maker fell hard. Nothing else moved much.{' '}
+          <span className="soft">We can’t say which way next{horizon === '1y' && ', or how big a year’s move will be'}.</span>
+          {bigger.length > 0 && ` ${WHEN[horizon]}, expect a bigger move than usual from ${names(bigger)}.`}
+        </h3>
+      </div>
+      <ForecastList label="Example list" rows={examples.map((subject) => ({ subject }))} horizon={horizon} onHorizon={setHorizon} day="Tomorrow" />
+    </div>
+  )
+}
+
+function Invite() {
+  return (
+    <section id="invite" tabIndex={-1} className="wrap landing-invite" aria-labelledby="invite-title">
+      <h2 id="invite-title">Forescored is by invitation.</h2>
+      <InviteForm />
+    </section>
   )
 }

@@ -152,9 +152,14 @@ func handlePublicRecordCSV(log *slog.Logger, cfg Config, trk *tracker.Tracker, l
 		num := func(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 		var buf bytes.Buffer
 		out := csv.NewWriter(&buf)
-		_ = out.Write([]string{"symbol", "horizon", "madeOn", "scoredOn", "signal", "status", "pUp", "return", "right"})
+		_ = out.Write([]string{"symbol", "horizon", "madeOn", "scoredOn", "signal", "status", "pUp", "return", "right", "method", "called", "pBigger", "usualMove", "sizeRight"})
 		for _, f := range rec.Scored {
-			_ = out.Write([]string{f.Symbol, f.Horizon, f.MadeOn, f.ScoredOn, f.Signal, f.Status, num(f.PUp), num(f.Return), strconv.FormatBool(f.Right)})
+			bigger, usual, sizeRight := "", "", "" // left empty without a size forecast
+			if f.SizeRight != nil {
+				bigger, usual, sizeRight = num(*f.PBigger), num(*f.UsualMove), strconv.FormatBool(*f.SizeRight)
+			}
+			_ = out.Write([]string{f.Symbol, f.Horizon, f.MadeOn, f.ScoredOn, f.Signal, f.Status, num(f.PUp), num(f.Return), strconv.FormatBool(f.Right),
+				strconv.Itoa(f.Method), strconv.FormatBool(f.Called), bigger, usual, sizeRight})
 		}
 		out.Flush()
 		if err := out.Error(); err != nil {

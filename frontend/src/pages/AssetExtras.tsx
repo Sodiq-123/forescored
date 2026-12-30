@@ -45,17 +45,19 @@ export function BusinessPanel({ symbol }: { symbol: string }) {
               <Stat label="Operating profit since then" value={spct(c.opIncomeChange)} tone={tone(c.opIncomeChange ?? 0)} hint={`net profit ${spct(c.netIncomeChange)}`} />
               <Stat label="P/E then → now" value={c.peThen != null && c.peNow != null ? `${c.peThen.toFixed(0)} → ${c.peNow.toFixed(0)}` : '—'} hint="using today's share count for both" />
             </div>
-            <table>
-              <tbody>
-                {c.checks.map((ch) => (
-                  <tr key={ch.name}>
-                    <td style={{ width: 24 }}>{ch.pass ? <span className="up">✓</span> : <span className="down">✗</span>}</td>
-                    <td>{ch.name}</td>
-                    <td className="small muted">{ch.detail}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="table-wrap">
+              <table>
+                <tbody>
+                  {c.checks.map((ch) => (
+                    <tr key={ch.name}>
+                      <td style={{ width: 24 }}>{ch.pass ? <span className="up">✓</span> : <span className="down">✗</span>}</td>
+                      <td>{ch.name}</td>
+                      <td className="small muted">{ch.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
         <BusinessChart quarters={qs} />
@@ -154,23 +156,25 @@ export function LevelsPanel({ report }: { report: Report }) {
         {hist.length > 0 && (
           <details>
             <summary className="small muted">This stock's past 0.618 touches</summary>
-            <table>
-              <thead><tr><th>Week</th><th className="r">Entry</th><th className="r">Target (0.382)</th><th className="r">Stop (0.786)</th><th>What happened</th><th className="r">13 weeks later</th></tr></thead>
-              <tbody>
-                {hist.map((e) => (
-                  <tr key={e.date}>
-                    <td className="small">{e.date}</td>
-                    <td className="num r">{price(e.entry)}</td>
-                    <td className="num r">{price(e.target)}</td>
-                    <td className="num r">{price(e.stop)}</td>
-                    <td className={`small ${e.outcome === 'bounce' ? 'up' : e.outcome === 'stopped' ? 'down' : 'muted'}`}>
-                      {e.outcome === 'bounce' ? `bounced in ${e.weeks} weeks` : e.outcome === 'stopped' ? `broke down in ${e.weeks} weeks` : 'neither within a year'}
-                    </td>
-                    <td className={`num r ${tone(e.ret13w ?? 0)}`}>{spct(e.ret13w)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Week</th><th className="r">Entry</th><th className="r">Target (0.382)</th><th className="r">Stop (0.786)</th><th>What happened</th><th className="r">13 weeks later</th></tr></thead>
+                <tbody>
+                  {hist.map((e) => (
+                    <tr key={e.date}>
+                      <td className="small">{e.date}</td>
+                      <td className="num r">{price(e.entry)}</td>
+                      <td className="num r">{price(e.target)}</td>
+                      <td className="num r">{price(e.stop)}</td>
+                      <td className={`small ${e.outcome === 'bounce' ? 'up' : e.outcome === 'stopped' ? 'down' : 'muted'}`}>
+                        {e.outcome === 'bounce' ? `bounced in ${e.weeks} weeks` : e.outcome === 'stopped' ? `broke down in ${e.weeks} weeks` : 'neither within a year'}
+                      </td>
+                      <td className={`num r ${tone(e.ret13w ?? 0)}`}>{spct(e.ret13w)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </details>
         )}
       </div>

@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Driver, type SearchResult } from './api'
-import { DriverList, SearchBox, type SearchPick } from './components'
+import { DriverList, SearchBox } from './components'
+import type { SearchPick } from './search'
 
 afterEach(cleanup)
 

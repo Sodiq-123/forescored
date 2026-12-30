@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type ResearchFinding, type ResearchOverview, type ResearchReport, type ResearchSubject, type ResearchView, type TokenReport } from '../api'
-import { BackLink, Change, Loading, SearchBox, type SearchPick } from '../components'
+import { BackLink, Change, Loading, SearchBox } from '../components'
+import type { SearchPick } from '../search'
 import { ago, isTokenAddress as isAddr, longDate, money as inCurrency, price, shortDate as day } from '../format'
 import { useLatest } from '../hooks'
 
@@ -271,7 +272,7 @@ function ConfirmRun({ v, name, hasReport, copycat, onStart, onCancel }: { v: Res
   const budgetLeft = (v.budget ?? 0) - (v.spent ?? 0)
   return (
     <section className="panel pad-card stack research-confirm" style={{ gap: 10 }}>
-      <p className="tag" style={{ color: 'var(--accent-ink)' }}>{hasReport ? 'New research' : 'Research'}</p>
+      <p className="tag">{hasReport ? 'New research' : 'Research'}</p>
       <h2 className="display" style={{ fontSize: 22 }}>{hasReport ? `Run new research on ${name}?` : `Research ${name}?`}</h2>
       <p className="muted" style={{ fontSize: 15, lineHeight: 1.6 }}>
         Claude searches and reads the web for a few minutes, then writes a report with sources.
@@ -306,7 +307,7 @@ function Progress({ stage, started, name }: { stage: string; started: string; na
   const at = Math.max(0, STAGES.findIndex(([k]) => stage.startsWith(k)))
   return (
     <section className="panel pad-card stack" style={{ gap: 14 }} aria-live="polite">
-      <p className="tag" style={{ color: 'var(--accent-ink)' }}>Researching {name} · started {ago(started)}</p>
+      <p className="tag">Researching {name} · started {ago(started)}</p>
       {STAGES.map(([k, label, hint], i) => (
         <div key={k} className="rstep">
           <span className={`rdot ${i < at ? 'done' : i === at ? 'now' : ''}`}>{i < at ? '✓' : i + 1}</span>
@@ -380,7 +381,7 @@ function ReportView({ r, v }: { r: ResearchReport; v: ResearchView }) {
     <>
       {r.changes && r.changes.length > 0 && (
         <section className="panel pad-card stack" style={{ gap: 6 }}>
-          <p className="tag" style={{ color: 'var(--accent-ink)' }}>What changed since {r.previousAt ? day(r.previousAt) : 'the last report'}</p>
+          <p className="tag">What changed since {r.previousAt ? day(r.previousAt) : 'the last report'}</p>
           {r.changes.map((f, i) => <Finding key={i} f={f} src={src} />)}
         </section>
       )}
@@ -388,7 +389,7 @@ function ReportView({ r, v }: { r: ResearchReport; v: ResearchView }) {
       <section className="panel answer">
         <div className="answer-top">
           <div style={{ maxWidth: 820 }}>
-            <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>The short answer</p>
+            <p className="tag" style={{ marginBottom: 8 }}>The short answer</p>
             <h2 className="answer-say">{r.headline || FALLBACK[r.fundamentals] || r.fundamentals}</h2>
             <p className="answer-more">{r.overview}</p>
             <p className="small faint" style={{ marginTop: 10 }}>{NOT_PRICE}</p>
@@ -497,8 +498,8 @@ function Sections({ sections, src }: { sections: NonNullable<ResearchReport['sec
               <span className="rsec-tone">
                 <span className="tone-bar" aria-hidden="true">
                   {n.positive > 0 && <i style={{ flex: n.positive, background: 'var(--up)' }} />}
-                  {n.neutral > 0 && <i style={{ flex: n.neutral, background: 'var(--border-strong)' }} />}
-                  {n.negative > 0 && <i style={{ flex: n.negative, background: 'var(--down)' }} />}
+                  {n.neutral > 0 && <i style={{ flex: n.neutral, background: 'var(--edge)', opacity: 0.4 }} />}
+                  {n.negative > 0 && <i style={{ flex: n.negative, boxShadow: 'inset 0 0 0 1.5px var(--ink)' }} />}
                 </span>
                 <span className="small faint">{words || 'Nothing found'}</span>
               </span>

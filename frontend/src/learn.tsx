@@ -43,31 +43,29 @@ export function SuggestionCard() {
   if (phase !== 'ask') {
     const text = phase === 'done' ? s.card.done : phase === 'undone' ? s.card.undo : 'Got it. It won’t ask about this again for a while. Everything it has asked is on About you.'
     return (
-      <section className="panel sug-done" aria-live="polite">
-        <p>{phase === 'done' && <span className="up" aria-hidden="true">✓ </span>}{text}{' '}
-          {phase === 'done' && <button className="linkish" disabled={busy} onClick={() => answer('undo')}>Undo</button>}
-        </p>
-        {err && <p className="small down">{err}</p>}
+      <section className="suggestion" aria-live="polite">
+        <p>{text}{phase === 'done' && <> <button className="txt" disabled={busy} onClick={() => answer('undo')}>Undo</button></>}</p>
+        {err && <p className="sm">{err}</p>}
       </section>
     )
   }
   return (
-    <section className="panel sug" aria-labelledby="sug-say">
-      <p className="tag sug-tag">✦ A suggestion, from what you do</p>
-      <h2 id="sug-say" className="sug-say">{s.card.say}</h2>
-      <p className="sug-more">{s.card.more}</p>
-      <div className="row sug-actions">
+    <section className="suggestion" aria-labelledby="suggestion">
+      <p className="sm soft">A suggestion, from what you do</p>
+      <h2 id="suggestion">{s.card.say}</h2>
+      <p className="soft">{s.card.more}</p>
+      <div className="suggestion-answers">
         <button className="primary" disabled={busy} onClick={() => answer('yes')}>{s.card.yes}</button>
-        <button disabled={busy} onClick={() => answer('no')}>{s.card.no}</button>
-        <button className="linkish" onClick={() => setWhy(!why)} aria-expanded={why}>{why ? 'Hide why' : 'Why this?'}</button>
+        <button className="txt" disabled={busy} onClick={() => answer('no')}>{s.card.no}</button>
+        <button className="txt" onClick={() => setWhy(!why)} aria-expanded={why}>{why ? 'Hide why' : 'Why this?'}</button>
       </div>
       {why && (
-        <ul className="sug-why">
+        <ul className="sm soft">
           {s.card.why.map((w) => <li key={w}>{w}</li>)}
           <li>“{s.card.no}” waits {s.kind === 'remove' ? '90' : '30'} days before asking again. Everything it learns is listed on About you, where you can pause it or make it forget.</li>
         </ul>
       )}
-      {err && <p className="small down">{err}</p>}
+      {err && <p className="sm">{err}</p>}
     </section>
   )
 }
@@ -177,7 +175,7 @@ export function LearnedSection() {
       <section className="panel answer learn-intro">
         <div className="answer-top">
           <div style={{ maxWidth: 760 }}>
-            <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>What the app has learned</p>
+            <p className="tag" style={{ marginBottom: 8 }}>What the app has learned</p>
             <h2 className="answer-say">It asks before it changes anything, and you can make it forget.</h2>
             <p className="answer-more">It learns only from what you do here. It never changes a forecast, a test result or a warning. The only thing pooled with other people is how often each kind of suggestion gets a yes, as everyone’s starting point.</p>
             <div className="row" style={{ gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
@@ -265,7 +263,7 @@ export function LearnedSection() {
         <p className="small muted learn-sub">From your closed paper trades. Facts appear straight away; patterns only once your record clearly shows them.</p>
         <div className="learn-habits">
           <div>
-            <p className="tag" style={{ color: 'var(--accent-ink)' }}>Facts it can state now</p>
+            <p className="tag">Facts it can state now</p>
             {h.facts.length === 0 ? <p className="small muted learn-empty">None yet: close a few paper trades first.</p>
               : h.facts.map((f) => <div key={f.key} className="learn-fact"><span>{f.title}</span><span className="mono tiny faint">{f.count}</span></div>)}
           </div>
@@ -274,7 +272,7 @@ export function LearnedSection() {
             {h.patterns.map((p) => (
               <div key={p.key} className="learn-pattern">
                 {p.found ? (
-                  <p><strong>{p.text}</strong>{p.detail}</p>
+                  <p><strong>{p.text}</strong> {p.detail}</p>
                 ) : (
                   <>
                     <p>{p.title}{p.ready && <span className="small muted"> · checked: no clear pattern</span>}</p>

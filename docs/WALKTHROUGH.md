@@ -68,8 +68,6 @@ Press **Run full analysis**. It takes about 10 seconds (a minute or two with the
 - re-tests its own method on every past day; and
 - reads the latest news.
 
-![AAPL analysis](img/asset-aapl.png)
-
 ### Step 3. The header
 
 **Apple Inc. · 333.69 USD · +1.02%**: the last price, and the change on the last trading day (2 October; the market
@@ -126,10 +124,10 @@ Click a card to open its explanation. For **Next trading day**:
    together also failed its test for this horizon, so it gets no vote.
 7. *Model components … they agree.* The two internal models give similar numbers. Agreement raises confidence only
    when there is an edge in the first place.
-8. *News shifts the forecast by +0.6 pp.* News moved the probability by 0.6 percentage points. The effect is capped,
-   because news alone is a weak predictor.
-9. *Expected range −1.9% to +1.6%; suggested stop 327.45, target 336.37.* A "stop" is the price at which you'd sell
-   to cap a loss (see step 8).
+8. *News shifts the forecast by +0.6 pp.* On the day of this example, news moved the probability by 0.6 percentage
+   points. Since 28 December 2026 the shift is worked out and recorded but not counted, until its record shows it helps.
+9. *Expected range −1.9% to +1.6%; poor-case price 327.45, good-case price 336.37.* Only 1 in 10 similar
+   cases ended below the first, and 1 in 4 above the second (see step 8).
 10. *Volatility forecast: about ±1.9% a day …* How much Apple typically moves in a day (more in step 8).
 11. *Options market: … ±1.4% by tomorrow.* The options market's view of tomorrow's move.
 
@@ -163,11 +161,11 @@ Open the **Risk plan** tab. Using the **Next month** horizon:
 
 | Item | Value | Meaning |
 |---|---|---|
-| Entry | 333.69 | Today's price. |
-| Stop loss | **296.00** (−11.3%) | The 10th-percentile outcome. If the price gets here, things are going worse than 9 in 10 similar cases. A sensible "I was wrong" exit. |
-| Take profit | 378.65 (+13.5%) | The 75th-percentile outcome. |
-| Size that risks 1% of your account | **8.9%** | The **1% rule**: if the stop is hit you lose only 1% of your account. Size = 1% ÷ 11.3% = 8.9% of the account. |
-| Suggested position size | 0% | The platform suggests a size only for a tested lean up. Here there is no edge. |
+| Last price | 333.69 | Today's price. |
+| Poor-case price | **296.00** (−11.3%) | The 10th-percentile outcome. If the price gets here, things are going worse than 9 in 10 similar cases. Some people use a level like this as their stop. |
+| Good-case price | 378.65 (+13.5%) | The 75th-percentile outcome. |
+| Size where the poor case costs 1% | **8.9%** | The **1% rule**: if you sell at that price you lose only 1% of your account. Size = 1% ÷ 11.3% = 8.9% of the account. |
+| Quarter-Kelly figure | — | A textbook sizing sum, not a recommendation. It is worked out only for a tested lean up, and here there is no edge. |
 | Forecast daily move | ±1.98% | The volatility model's forecast: how big a normal day is likely to be over the next month. |
 | Volatility model | **In use** | For 1-month Apple forecasts, the volatility model beat the old method in testing, so the 80% range is based on it. |
 
@@ -175,7 +173,7 @@ Open the **Risk plan** tab. Using the **Next month** horizon:
 $296 stop, you lose about $100 (1% of the account). That small loss is the point: you can be wrong ten times in a
 row and still have 90% of your money.
 
-At the bottom, **"Record a paper trade with this plan"** copies the stop and target into the Journal (Part 5).
+At the bottom, **"Record a paper trade with these levels"** copies the two prices, as stop and target, into the Journal (Part 5).
 
 ### Step 9. Rankings: "is Apple better than other stocks right now?"
 
@@ -195,8 +193,8 @@ model doesn't weight them heavily.
 
 Each headline gets a direction score (green up, red down), its relevance, and the words that drove the score. A
 headline about a "worst single-day fall in over a year" scored −0.62; "52-week highs" scored +0.66. Together they
-shifted the 1-day forecast by only +0.6 points. News matters, but its effect on a probability is small and quickly
-fades.
+shifted the 1-day forecast by only +0.6 points. Newer
+reports show the shift but don't count it: news hasn't been shown to improve the forecasts yet.
 
 ### Decision: Apple
 
@@ -225,8 +223,6 @@ A reasonable beginner's decision would be one of these:
 Search `bitcoin` and pick **BTC-USD · Bitcoin USD**. Ignore wrapped and bridged versions (WBTC, BTCB…) and the
 "DEX tokens" section for now. Run the analysis.
 
-![BTC analysis](img/asset-btc.png)
-
 ### Step 2. The header badges
 
 **#1/16 crypto · 1w** (green) and **#1/16 crypto · 1m**: Bitcoin tops the 16-coin ranking for both the week and the
@@ -242,7 +238,7 @@ month. The green badge means the 1-week ranking is **validated** (step 5). The m
 | Next year | 66.8% | 65.6% | **Weak lean up** · weak evidence | Slightly above normal, but judged on only **3 independent test years**. Far too few to trust. |
 
 **Signal labels, from strongest to weakest:** Leans strongly up or down / Leans up or down (validated, sizeable
-edge) → Weak lean up or down (some evidence, not enough to trade on) → No clear lean (evidence exists but points
+edge) → Weak lean up or down (some evidence, not enough to trade on; only on reports from before 28 December 2026) → No clear lean (evidence exists but points
 nowhere) → No proven edge (failed the test). As a beginner, **count only a tested "Leans up" or "Leans down"** and treat
 everything else as information.
 
@@ -256,8 +252,6 @@ everything else as information.
 ### Step 5. The crypto ranking: the strongest result on the platform
 
 Open **Opportunities → Crypto → Next week** (or go straight to `/scanner?universe=crypto&h=1w`).
-
-![Crypto ranking](img/opportunities.png)
 
 This isn't "will Bitcoin go up?". It's **"which of these 16 coins is likely to do better than the others next week?"**
 That question turned out to be predictable:
@@ -341,8 +335,6 @@ address into the search box opens its report directly, and the report repeats th
 
 ### Step 2. The safety report
 
-![PUMP safety report](img/token-pump.png)
-
 First, the green banner at the top: **"✓ This is the original PUMP. CoinGecko lists this exact address as Pump.fun
 (#39 by market cap)."** You're looking at the right token. Being listed tells you *which* token it is, not whether
 it's safe; the rest of the page covers that.
@@ -416,8 +408,6 @@ means you treat the rank as background, not a signal.
 Suppose someone sends you `AjFPXaThCi9fBBQHp9mcCjbzd4VWudnyxwXYymHmpump`, calling it the pump.fun coin. Its
 on-chain name is literally **"PUMP.FUN"**. Paste it:
 
-![Copycat report](img/token-copycat.png)
-
 The red banner at the top catches it first: **"⚠ This is NOT the listed PUMP. It copies the ticker at a different
 address. CoinGecko's PUMP is Pump.fun (#39) at pumpCmXq…H9Dfn on Solana. Open the original →"**. The link takes you to
 the real token.
@@ -455,8 +445,6 @@ Before using real money, record each idea in the **Journal** (the **"Record a pa
 and token pages fill in the details). Here is what happens if you record the three ideas above, plus a Microsoft
 position, on a $10,000 pretend account:
 
-![Journal](img/journal.png)
-
 The journal immediately flags:
 
 - 🔴 **Total risk 11.3% of the account.** If every position hit its stop at once you'd lose 11.3%, over the 6% limit.
@@ -467,7 +455,7 @@ The journal immediately flags:
 
 It would also warn if two positions **move together** (for example two crypto coins, or two big tech stocks): in a
 sell-off both stops get hit at once, so they're really one bet. After **three losing trades in a row**, the
-circuit-breaker tells you to halve your sizes.
+circuit-breaker halves the sizes the journal works out.
 
 Use the **"Size it with the 1% rule"** button: enter the symbol and your stop, and it calculates the amount for you.
 Like a real broker, the journal charges **fees** on every buy and sell: 0.1% for stocks, 0.2% for crypto and 1% for

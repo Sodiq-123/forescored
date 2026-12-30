@@ -36,9 +36,10 @@ func TestPublicRecord(t *testing.T) {
 	}
 
 	made := time.Date(2024, 1, 2, 22, 0, 0, 0, time.UTC)
+	sym := "SPY"
 	save := func(day int, at time.Time, key, target, signal, status string, pUp float64) {
 		t.Helper()
-		if err := st.SaveReport(ctx, &engine.Report{Symbol: "X", AsOf: made.AddDate(0, 0, day).Format(time.DateOnly), GeneratedAt: at, Price: 123.45,
+		if err := st.SaveReport(ctx, &engine.Report{Symbol: sym, AsOf: made.AddDate(0, 0, day).Format(time.DateOnly), GeneratedAt: at, Price: 123.45,
 			Horizons: []engine.HorizonForecast{{Key: key, Bars: 1, TargetDate: target, Available: true, PUp: pUp, Signal: signal, Status: status}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -50,6 +51,9 @@ func TestPublicRecord(t *testing.T) {
 		save(d, at, "1d", at.AddDate(0, 0, 1).Format(time.DateOnly), "NO EDGE", "no_edge", 0.55)
 	}
 	save(0, made, "1m", "2099-01-01", "BUY", "validated", 0.6) // still open
+	sym = "IREN"                                               // one member's own pick: scored and open, but never public
+	save(0, made, "1w", "2024-01-09", "BUY", "validated", 0.6)
+	save(0, made, "1m", "2099-01-01", "BUY", "validated", 0.6)
 	due, err := st.DuePredictions(ctx, "2024-12-31")
 	if err != nil {
 		t.Fatal(err)
@@ -82,8 +86,14 @@ func TestPublicRecord(t *testing.T) {
 	if len(rec.Recent) != publicRecent || len(rec.Scored) != 36 || rec.Recent[0].ScoredOn != rec.LastScored {
 		t.Errorf("recent %d, scored %d, first %+v", len(rec.Recent), len(rec.Scored), rec.Recent[0])
 	}
+	if full, err := tr.Summary(ctx); err != nil || full.Total != 37 || full.Open != 2 {
+		t.Errorf("the record in the app covers everything: %+v %v", full, err)
+	}
 	hits := 0
 	for i, f := range rec.Scored {
+		if f.Symbol != "SPY" {
+			t.Errorf("%s is not on the public list", f.Symbol)
+		}
 		if i > 0 && f.ScoredOn > rec.Scored[i-1].ScoredOn {
 			t.Errorf("not newest scored first at %d", i)
 		}

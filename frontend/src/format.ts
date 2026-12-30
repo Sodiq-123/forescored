@@ -7,9 +7,11 @@ export const spct = (x: number | undefined | null, digits = 1) =>
 export const pp = (x: number | undefined | null, digits = 1) =>
   x == null || !Number.isFinite(x) ? '—' : `${x >= 0 ? '+' : ''}${(x * 100).toFixed(digits)} pp`
 
-export function price(x: number | undefined | null, currency?: string) {
+/** Decimals a price is quoted with: more for smaller prices. */
+export const priceDigits = (x: number) => (x >= 1 ? 2 : x >= 0.01 ? 4 : x > 0 ? Math.min(12, Math.max(6, 3 - Math.floor(Math.log10(x)))) : 6)
+
+export function price(x: number | undefined | null, currency?: string, digits = priceDigits(x ?? 0)) {
   if (x == null || !Number.isFinite(x)) return '—'
-  const digits = x >= 1 ? 2 : x >= 0.01 ? 4 : x > 0 ? Math.min(12, Math.max(6, 3 - Math.floor(Math.log10(x)))) : 6
   const s = x.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })
   return currency ? `${s} ${currency}` : s
 }
@@ -52,7 +54,7 @@ export function shortName(name: string | undefined, sym: string) {
 }
 
 /** An amount in the asset's own currency: $12.30 or 12.30 GBP. */
-export const money = (x: number, cur?: string) => (cur === 'USD' || !cur ? `$${price(x)}` : `${price(x)} ${cur}`)
+export const money = (x: number, cur?: string, digits?: number) => (cur === 'USD' || !cur ? `$${price(x, undefined, digits)}` : `${price(x, undefined, digits)} ${cur}`)
 
 const evmAddr = /^0x[0-9a-fA-F]{40}$/
 const solAddr = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
@@ -114,3 +116,9 @@ export const statusLabel: Record<string, string> = {
 }
 
 export const tone = (x: number) => (x > 0 ? 'up' : x < 0 ? 'down' : '')
+
+/** Enough to catch a slip; only the server can say whether an address is real. */
+export const looksLikeEmail = (s: string) => /^\S+@\S+\.\S+$/.test(s.trim())
+
+/** A message from the server as a sentence: some come without a capital or a full stop. */
+export const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? '' : '.') : s)

@@ -3,6 +3,7 @@ package market
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -274,7 +275,36 @@ func (t *TwelveData) Fetch(ctx context.Context, symbol string) (*Series, error) 
 // It serves ten years of split-adjusted (not dividend-adjusted) daily bars.
 // Major US indices are proxied by their ETFs (^GSPC → SPY).
 type NasdaqPrices struct {
-	c *politeClient
+	c     *politeClient
+	mu    sync.Mutex
+	fails int       // in a row, not counting "not found"
+	rest  time.Time // don't ask again before this
+}
+
+// Nasdaq sometimes refuses a connection for hours. Retrying takes about 12
+// seconds a symbol, which on the hundreds of delisted ones only it might know
+// held the daily run up by an hour.
+const (
+	nasdaqMaxFails = 3
+	nasdaqRest     = 10 * time.Minute
+)
+
+func (n *NasdaqPrices) resting() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return time.Now().Before(n.rest)
+}
+
+func (n *NasdaqPrices) answered(ok bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if ok {
+		n.fails = 0
+		return
+	}
+	if n.fails++; n.fails >= nasdaqMaxFails {
+		n.fails, n.rest = 0, time.Now().Add(nasdaqRest)
+	}
 }
 
 func NewNasdaqPrices() *NasdaqPrices {
@@ -295,6 +325,9 @@ func (n *NasdaqPrices) Fetch(ctx context.Context, symbol string) (*Series, error
 	if strings.ContainsAny(sym, "^=.") || IsCrypto(sym) {
 		return nil, ErrNotFound
 	}
+	if n.resting() {
+		return nil, fmt.Errorf("nasdaq %s: skipped, it has stopped answering", symbol)
+	}
 	to := time.Now().UTC()
 	from := to.AddDate(-10, 0, 0)
 	var rows []map[string]string
@@ -303,6 +336,9 @@ func (n *NasdaqPrices) Fetch(ctx context.Context, symbol string) (*Series, error
 		u := fmt.Sprintf("https://api.nasdaq.com/api/quote/%s/historical?assetclass=%s&fromdate=%s&todate=%s&limit=9999",
 			url.PathEscape(strings.ReplaceAll(sym, "-", ".")), ac, from.Format("2006-01-02"), to.Format("2006-01-02"))
 		body, err := n.c.get(ctx, u, map[string]string{"Accept": "application/json"})
+		if ctx.Err() == nil {
+			n.answered(err == nil || errors.Is(err, ErrNotFound))
+		}
 		if err != nil {
 			return nil, fmt.Errorf("nasdaq %s: %w", symbol, err)
 		}

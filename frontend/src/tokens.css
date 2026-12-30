@@ -1,0 +1,67 @@
+/* The look, as tokens. theme.tsx sets data-theme on <html>; a part of a page
+   can carry its own (the landing page is always light, its example dark). */
+@import '@fontsource-variable/special-gothic/wght.css';
+
+:root {
+  --sans: 'Special Gothic Variable', system-ui, sans-serif;
+  --margin: 48px; /* the page's side margin */
+  --radius: 4px;
+}
+@media (max-width: 1180px) { :root { --margin: 32px; } }
+@media (max-width: 760px) { :root { --margin: 16px; } }
+
+:root, [data-theme='light'] {
+  color-scheme: light;
+  --paper: #fff;
+  --ink: #14151a;
+  --soft: #5b5e69; /* second-rank text */
+  --gone: #737681; /* words that were crossed out */
+  --hair: #dcdfe7; /* hairlines */
+  --edge: #8a8d98; /* outlines of controls */
+  --tint: #e4eafb; /* chosen, or under the pointer */
+  --wash: #f5f7fc; /* a quiet block */
+  --line: #e2330b; /* the price line, and nothing else */
+  --on-ink: #fff;
+  --sky: #cbd6f8;
+  --veil: #14151a4d;
+  --strike: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='10'%3E%3Cpath d='M-6 6L0 4 7 6 13 3 20 5.5 26 4 33 7 40 3.5 47 5 53 3 60 6.5 66 5 72 4 79 6' fill='none' stroke='%23e2330b' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #141414;
+  --ink: #ededed;
+  --soft: #a5a5a8;
+  --gone: #8b8b90;
+  --hair: #303033;
+  --edge: #77777c;
+  --tint: #2c2d33;
+  --wash: #1c1c1e;
+  --line: #ff5b35;
+  --on-ink: #141414;
+  --sky: #29284a;
+  --veil: #000000a6;
+  --strike: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='10'%3E%3Cpath d='M-6 6L0 4 7 6 13 3 20 5.5 26 4 33 7 40 3.5 47 5 53 3 60 6.5 66 5 72 4 79 6' fill='none' stroke='%23ff5b35' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* The coloured field behind the top of a page. */
+.sky { background: var(--sky); color: var(--ink); --field: var(--sky); --soft: #3d4358; --gone: #525b7e; --edge: #4c5470; --hair: #a3b1dd; --tint: #b3c2ef; }
+[data-theme='dark'] .sky:not([data-theme='light'] *), [data-theme='light'] [data-theme='dark'] .sky { --soft: #b9bad3; --gone: #9191b4; --edge: #9696bb; --hair: #47466f; --tint: #3d3c68; }
+
+/* The names the older pages use for the same things. Up and down are ink:
+   ▲ and ▼ carry the direction, and the price line is the only colour. */
+:root, [data-theme], .sky {
+  --bg: var(--paper);
+  --panel: var(--paper);
+  --panel-2: var(--wash);
+  --border: var(--hair);
+  --border-strong: var(--edge);
+  --text: var(--ink);
+  --muted: var(--soft);
+  --faint: var(--soft);
+  --up: var(--ink);
+  --down: var(--ink);
+  --hold: var(--ink);
+  --none: var(--soft);
+  --band: color-mix(in srgb, var(--sky) 60%, transparent);
+}

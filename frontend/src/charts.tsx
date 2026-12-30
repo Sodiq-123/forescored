@@ -16,14 +16,18 @@ import { cssColor, useLookVersion, withAlpha } from './theme'
 function palette() {
   return {
     text: cssColor('--muted'), grid: cssColor('--border'), axis: cssColor('--border-strong'),
-    up: cssColor('--up'), down: cssColor('--down'), accent: cssColor('--accent-ink'), hold: cssColor('--hold'), ink: cssColor('--text'),
+    paper: cssColor('--panel'), soft: cssColor('--soft'), ink: cssColor('--ink'),
   }
 }
 const alpha = withAlpha
+/** Up days are hollow and down days filled, so they differ without colour. */
+const candleLook = (p: ReturnType<typeof palette>) => ({
+  upColor: p.paper, downColor: p.ink, borderUpColor: p.ink, borderDownColor: p.ink, wickUpColor: p.ink, wickDownColor: p.ink,
+})
 function baseOptions(p: ReturnType<typeof palette>) {
   return {
     autoSize: true,
-    layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: p.text, fontSize: 11, fontFamily: "'JetBrains Mono Variable', ui-monospace, monospace" },
+    layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: p.text, fontSize: 12, fontFamily: cssColor('--sans') },
     grid: { vertLines: { color: alpha(p.grid, 0.6) }, horzLines: { color: alpha(p.grid, 0.6) } },
     rightPriceScale: { borderColor: p.axis },
     timeScale: { borderColor: p.axis },
@@ -45,29 +49,22 @@ export function PriceChart({ report, targets }: { report: Report; targets?: Reco
       ...baseOptions(p),
       crosshair: { mode: 0 },
     })
-    const candles = chart.addSeries(CandlestickSeries, {
-      upColor: p.up, downColor: p.down, borderVisible: false, wickUpColor: p.up, wickDownColor: p.down,
-    })
+    const candles = chart.addSeries(CandlestickSeries, candleLook(p))
     candles.setData(c.dates.map((d, i) => ({ time: ts(d), open: c.open[i], high: c.high[i], low: c.low[i], close: c.close[i] })))
-    const line = (vals: (number | null)[], color: string, title: string) => {
-      const s = chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, title })
+    const line = (vals: (number | null)[], lineStyle: LineStyle, title: string) => {
+      const s = chart.addSeries(LineSeries, { color: p.soft, lineStyle, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, title })
       s.setData(c.dates.flatMap((d, i) => (vals[i] == null ? [] : [{ time: ts(d), value: vals[i] as number }])))
     }
-    line(c.sma50, p.accent, 'SMA 50')
-    line(c.sma200, p.hold, 'SMA 200')
+    line(c.sma50, LineStyle.Solid, '50-day average')
+    line(c.sma200, LineStyle.Dotted, '200-day average')
     if (c.volume.some((v) => v > 0)) {
       const vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false })
       chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
-      vol.setData(c.dates.map((d, i) => ({ time: ts(d), value: c.volume[i], color: c.close[i] >= c.open[i] ? alpha(p.up, 0.3) : alpha(p.down, 0.3) })))
+      vol.setData(c.dates.map((d, i) => ({ time: ts(d), value: c.volume[i], color: alpha(p.ink, c.close[i] >= c.open[i] ? 0.14 : 0.32) })))
     }
     if (targets) {
-      const lines: [string, string, string][] = [
-        ['p90', p.up, '90th pct'],
-        ['p50', p.ink, 'median'],
-        ['p10', p.down, '10th pct'],
-      ]
-      for (const [k, color, title] of lines) {
-        if (targets[k]) candles.createPriceLine({ price: targets[k], color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title })
+      for (const [k, title] of [['p90', '1 in 10 above'], ['p50', 'middle'], ['p10', '1 in 10 below']]) {
+        if (targets[k]) candles.createPriceLine({ price: targets[k], color: p.ink, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title })
       }
     }
     const n = c.dates.length
@@ -82,7 +79,7 @@ export function PriceChart({ report, targets }: { report: Report; targets?: Reco
 
 /** Reliability diagram: predicted probability (x) vs realised up-rate (y). */
 export function CalibrationChart({ buckets }: { buckets: Bucket[] }) {
-  const W = 360, H = 260, P = 36
+  const W = 360, H = 268, P = 48
   const x = (v: number) => P + ((v - 0.2) / 0.6) * (W - 2 * P)
   const y = (v: number) => H - P - v * (H - 2 * P)
   const used = buckets.filter((b) => b.n > 0)
@@ -104,13 +101,13 @@ export function CalibrationChart({ buckets }: { buckets: Bucket[] }) {
         const r = 3 + 9 * Math.sqrt(b.n / maxN)
         return (
           <g key={b.lo}>
-            <circle cx={cx} cy={y(b.upRate)} r={r} style={{ fill: 'var(--band)', stroke: 'var(--accent-ink)' }} />
-            <title>{`Predicted ${pct(b.meanPred)} → actually up ${pct(b.upRate)} (n=${b.n})`}</title>
+            <circle cx={cx} cy={y(b.upRate)} r={r} style={{ fill: 'var(--band)', stroke: 'var(--ink)' }} />
+            <title>{`We gave a ${pct(b.meanPred)} chance, and it rose ${pct(b.upRate)} of ${b.n} times`}</title>
           </g>
         )
       })}
-      <text x={W / 2} y={H - 4} textAnchor="middle">predicted P(up)</text>
-      <text x={10} y={H / 2} textAnchor="middle" transform={`rotate(-90 10 ${H / 2})`}>actual up-rate</text>
+      <text x={W / 2} y={H - 4} textAnchor="middle">chance we gave of rising</text>
+      <text x={10} y={H / 2} textAnchor="middle" transform={`rotate(-90 10 ${H / 2})`}>how often it rose</text>
     </svg>
   )
 }
@@ -134,8 +131,8 @@ export function EquityChart({ equity, buyHold, dates }: { equity: number[]; buyH
           <text x={P - 6} y={y(t) + 4} textAnchor="end">{t >= 10 ? t.toFixed(0) : t.toFixed(2)}×</text>
         </g>
       ))}
-      <path d={path(buyHold)} fill="none" style={{ stroke: 'var(--faint)' }} strokeWidth={1.5} />
-      <path d={path(equity)} fill="none" style={{ stroke: 'var(--accent-ink)' }} strokeWidth={2} />
+      <path d={path(buyHold)} fill="none" style={{ stroke: 'var(--soft)' }} strokeWidth={1.5} strokeDasharray="6 4" />
+      <path d={path(equity)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth={2} />
       <text x={P} y={H - 6}>{dates[0]}</text>
       <text x={W - 10} y={H - 6} textAnchor="end">{dates[dates.length - 1]}</text>
     </svg>
@@ -154,11 +151,11 @@ export function TokenChart({ candles }: { candles: { time: number; open: number;
       timeScale: { borderColor: p.axis, timeVisible: true },
       localization: { priceFormatter: (p: number) => (p >= 1 ? p.toFixed(2) : p <= 0 ? '0' : p.toFixed(Math.min(20, 2 - Math.floor(Math.log10(p))))) },
     })
-    const s = chart.addSeries(CandlestickSeries, { upColor: p.up, downColor: p.down, borderVisible: false, wickUpColor: p.up, wickDownColor: p.down, priceFormat: { type: 'price', precision: 10, minMove: 1e-10 } })
+    const s = chart.addSeries(CandlestickSeries, { ...candleLook(p), priceFormat: { type: 'price', precision: 10, minMove: 1e-10 } })
     s.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close })))
     const vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false })
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
-    vol.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.volume, color: c.close >= c.open ? alpha(p.up, 0.3) : alpha(p.down, 0.3) })))
+    vol.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, value: c.volume, color: alpha(p.ink, c.close >= c.open ? 0.14 : 0.32) })))
     chart.timeScale().fitContent()
     return () => chart.remove()
   }, [candles, look])
@@ -176,7 +173,7 @@ export function LevelsChart({ report, lines }: { report: Report; lines: { price:
     const chart = createChart(el.current, {
       ...baseOptions(p),
     })
-    const candles = chart.addSeries(CandlestickSeries, { upColor: p.up, downColor: p.down, borderVisible: false, wickUpColor: p.up, wickDownColor: p.down })
+    const candles = chart.addSeries(CandlestickSeries, candleLook(p))
     candles.setData(c.dates.map((d, i) => ({ time: ts(d), open: c.open[i], high: c.high[i], low: c.low[i], close: c.close[i] })))
     for (const l of lines) {
       candles.createPriceLine({ price: l.price, color: l.color.startsWith('--') ? cssColor(l.color) : l.color, lineWidth: 1, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: l.title })
@@ -199,14 +196,14 @@ export function BusinessChart({ quarters }: { quarters: { end: string; revenue: 
       leftPriceScale: { visible: true, borderColor: p.axis },
       localization: { priceFormatter: (p: number) => (Math.abs(p) >= 1e9 ? `${(p / 1e9).toFixed(1)}B` : Math.abs(p) >= 1e6 ? `${(p / 1e6).toFixed(0)}M` : p.toFixed(2)) },
     })
-    const add = (key: 'revenue' | 'opIncome' | 'fcf', color: string, title: string) => {
-      const s = chart.addSeries(LineSeries, { color, lineWidth: 2, priceScaleId: 'left', title, lastValueVisible: false, priceLineVisible: false })
+    const add = (key: 'revenue' | 'opIncome' | 'fcf', lineStyle: LineStyle, title: string) => {
+      const s = chart.addSeries(LineSeries, { color: p.ink, lineStyle, lineWidth: 2, priceScaleId: 'left', title, lastValueVisible: false, priceLineVisible: false })
       s.setData(quarters.flatMap((q) => (q[key] == null ? [] : [{ time: ts(q.end), value: q[key] as number }])))
     }
-    add('revenue', p.accent, 'Revenue (12m)')
-    add('opIncome', p.up, 'Operating profit (12m)')
-    add('fcf', p.hold, 'Free cash flow (12m)')
-    const price = chart.addSeries(LineSeries, { color: p.ink, lineWidth: 1, lineStyle: LineStyle.Dashed, priceScaleId: 'right', title: 'Share price' })
+    add('revenue', LineStyle.Solid, 'Revenue (12m)')
+    add('opIncome', LineStyle.Dashed, 'Operating profit (12m)')
+    add('fcf', LineStyle.Dotted, 'Free cash flow (12m)')
+    const price = chart.addSeries(LineSeries, { color: cssColor('--line'), lineWidth: 2, priceScaleId: 'right', title: 'Share price' })
     // The price is plotted on the day the figures became public.
     // Filings can become public out of order (amendments), so sort by date.
     const seen = new Set<string>()

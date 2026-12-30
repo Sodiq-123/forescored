@@ -172,10 +172,10 @@ flatter them.
 | Status | Rule |
 |---|---|
 | **validated** | Brier skill > 0 **and** AUC ≥ 0.52 **and** p < 0.10 **and** ≥ 20 independent test periods |
-| **weak** | Brier skill > 0 but one of the above fails → **LEAN UP / LEAN DOWN** only, never BUY/SELL (since round 3: replays showed weak "BUY"s were mostly the base rate, e.g. BTC 1-year right 21% of 14 times), conviction halved |
+| **weak** | Brier skill > 0 but one of the above fails → no call (since forecast method 2, §8.25; before that it showed LEAN UP / LEAN DOWN, and before round 3 a BUY/SELL), conviction halved |
 | **no_edge** | Brier skill ≤ 0 → signal is always NO EDGE |
 
-Signals (validated): |P − base rate| ≥ 10 pp → STRONG; ≥ 4 pp → BUY/SELL; else HOLD. Weak: ≥ 6 pp → LEAN UP/DOWN (not a trade signal).
+Signals (validated): |P − base rate| ≥ 10 pp → STRONG; ≥ 4 pp → BUY/SELL; else HOLD. Weak: always HOLD (§8.25).
 The base rate is how often that asset rises over the horizon, and P must also be on the same side of 50% (§8.22; it was
 a flat 50% before, which called an ordinary drift a BUY).
 **Consistency rule:** a BUY with a negative expected return (or a SELL with a positive one) is downgraded to HOLD,
@@ -224,7 +224,9 @@ sanity-check the model with plain counts.
 - **Lexicon fallback:** a finance-specific word and phrase list ("cuts guidance", "beats estimates", "chapter 11" …) with
   negation handling. It's crude. In testing it rated an iPhone bug-recall headline positive because of the word
   "upgraded". Use the Claude analyst for anything real.
-- **News is a bounded overlay, not a model input.** There is no free historical news archive here, so news can't go
+- **News is a bounded overlay, not a model input, and since forecast method 2 it isn't counted at all (§8.25).** The shift
+  is still worked out and stored next to the forecast, so its record keeps growing. The rest of this point is how it's
+  worked out. There is no free historical news archive here, so news can't go
   through walk-forward validation. It therefore shifts the log-odds by at most 0.30 (next day), 0.22 (week), 0.12
   (month) or 0.05 (year), roughly ±7 pp at most for next day. The weight decays with half-lives of 1, 3, 10 and 30
   days. Every prediction stores both the pre-news and post-news probability, and the Track record page compares them,
@@ -1248,14 +1250,54 @@ The user asked what it would take to run Hindcast as a public app, then asked fo
 - **The landing page has no figures, dates, "free", "beta" or source-code mentions.** The user's choice.
 - **The public track record shows real results, good or bad.** It uses the same counting rules as the page in the app and
   compares the hit rate with the better of always saying up or always saying down. "Ahead" needs a lead of over 2
-  points and over 1/√n, and a Brier score under 0.25. It lists every symbol with a scored forecast, including ones only
-  one person follows, without saying who. Prices, open forecasts and report ids stay private.
+  points and over 1/√n, and a Brier score under 0.25. Prices, open forecasts and report ids stay private.
+- **It covers a fixed list of 106 well-known assets** (`tracker/public_assets.go`), so it never shows what one member
+  follows. The list is a copy of the scanner's lists, which were written for another purpose, so results had no say in
+  it. Never remove an asset, and add one only before it has scored forecasts. The page in the app still covers everything.
+- **Sizes and levels are described, not suggested.** "Suggested position size", "Stop loss" and "Take profit" on the
+  asset page became "Quarter-Kelly figure", "Poor-case price" and "Good-case price", and alerts say "the exit you set".
+  The sums are unchanged. Reports saved before this keep their old wording.
 - **Asking for an invite** gives the same answer whether or not the address is known, 10 times an hour per IP address, with
   at most 500 waiting. The admin page sends a single-use link that lasts 14 days. The request is deleted when the person
-  signs up with that address.
+  signs up with that address, or six months after they asked or were last invited.
 - **"Buy" and "Sell" became "Leans up" and "Leans down".** The codes in the engine, the database and the API are
   unchanged; only the display is worded. An untested lean always says "weak". Weak leans used to show as "Too close to
   call" in lists; they now show as "Leaning higher" or "Leaning lower".
+
+### 8.25 Forecast method 2 (28 Dec 2026)
+
+Four changes to what a forecast is. Each stored forecast now carries the number of the method that made it, and the track
+record scores each method separately, so the old results stay as they were and stay visible.
+
+1. **News is no longer counted.** The shift is still worked out and stored, and the track record keeps comparing the
+   forecast with and without it. It comes back only if that record shows it helps.
+2. **Only a tested model calls up or down.** Weak evidence used to show a lean; now it is "no call". Forecasts without a
+   call are still stored, scored on their probability and shown, in their own column. Hiding them would flatter the
+   record.
+3. **A new forecast: will the move be bigger or smaller than usual?** Direction is close to a coin toss, but the size of
+   moves comes in spells. "Usual" is the asset's own middle move over that horizon in the past year. One small logistic
+   model per asset class and horizon, tested walk-forward (`pooled/size.go`).
+4. **The same 106 assets every day** (`scheduler.forecastPublic`). Before, an asset was forecast only when someone
+   followed it or a scan ran, so the mix changed with use. These forecasts are saved without a report and without news.
+   A day the server is off is a day with no forecasts: they're never filled in afterwards.
+
+**The yardstick for size matters more than the model.** Always guessing "smaller" is too easy to beat, because "usual" is a
+median taken over one year and drifts: a model could beat it on pure noise. So the model is compared with a second
+model that knows only how unusual that median is. On noise it then shows no edge, which a test checks.
+
+| Right / yardstick | Day | Week | Month |
+|---|---|---|---|
+| Stocks and funds | 56.7% / 50.9% | 56.0% / 51.7% | 56.6% / 54.9% |
+| Crypto | 57.5% / 52.4% | 54.4% / 52.8% | 50.9% / 50.5% (not used) |
+| Commodities | 55.1% / 52.0% | 54.6% / 52.0% | 55.1% / 54.2% (not used) |
+
+**Two things a full test run turned up.** The daily run now waits for a training that is already going (the server starts
+one when it starts), so the first day after an upgrade isn't forecast without the new models. And when Nasdaq stops
+answering three times in a row it is left alone for ten minutes: retrying it for every delisted stock held the run up by
+about an hour.
+
+It says nothing about direction, so it helps with how much to risk, not with what to buy. It isn't shown in replays,
+because the model has seen what came after a past day.
 
 ## 9. Where to change things
 
@@ -1268,7 +1310,10 @@ The user asked what it would take to run Hindcast as a public app, then asked fo
 | Settings and their defaults | `backend/internal/config/config.go` |
 | Database tables | `backend/internal/store/schema/*.sql` (one file per area, applied in order) |
 | Validation thresholds / signal cut-offs | `backend/internal/engine/explain.go` → `classify` |
-| News influence caps and decay | `backend/internal/news/lexicon.go` → `horizonNews` |
+| News influence caps and decay (recorded, not counted) | `backend/internal/news/lexicon.go` → `horizonNews` |
+| The forecast method's number: raise it when the rules change | `backend/internal/engine/method.go` → `Method` |
+| "Bigger or smaller move than usual": inputs, gate | `backend/internal/pooled/size.go` → `newSizeInputs`, `Skilled` |
+| Assets scored in public every day | `backend/internal/tracker/public_assets.go` |
 | Claude prompt / schema | `backend/internal/news/llm.go` |
 | Model inputs | `backend/internal/features/features.go` |
 | Walk-forward settings, trade cost | `backend/internal/model/walkforward.go` → `DefaultConfig` |

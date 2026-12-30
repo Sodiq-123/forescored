@@ -107,6 +107,34 @@ func TestSoftFailureKeepsResults(t *testing.T) {
 	}
 }
 
+// The day's forecasts wait for this, so a calendar that never answers can't hold them up for long.
+func TestUpcomingGivesUp(t *testing.T) {
+	defer earnings.SetUpcomingLimit(100 * time.Millisecond)()
+	s, _, _ := open(t, weekdayAgo(3))
+	var mu sync.Mutex
+	first := ""
+	s.SetGet(func(ctx context.Context, url string) ([]byte, error) {
+		day := url[strings.Index(url, "date=")+5:]
+		mu.Lock()
+		if first == "" || day < first {
+			first = day
+		}
+		mu.Unlock()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	start := time.Now()
+	if err := s.RefreshUpcoming(context.Background(), 45); err == nil {
+		t.Error("the failure must be reported")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("gave up after %s", took)
+	}
+	if today := time.Now().UTC().Format("2006-01-02"); first >= today {
+		t.Errorf("started at %s, not with the past week", first)
+	}
+}
+
 // "Covered, with no reports" is a real model input; a failed read isn't that.
 func TestEventsReadFailureIsNotCovered(t *testing.T) {
 	s, _, _ := open(t, weekdayAgo(3))

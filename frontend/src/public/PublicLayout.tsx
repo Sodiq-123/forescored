@@ -1,10 +1,17 @@
 import { useEffect, type ReactNode } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Brand } from '../components'
 import './public.css'
 
+interface Props {
+  children: ReactNode
+  footer?: ReactNode // links and notes beside the disclaimer
+  closing?: ReactNode // a last coloured section that the footer belongs to
+  light?: boolean // whatever the visitor's own setting
+}
+
 /** Header, footer and scrolling shared by the pages anyone can open. */
-export function PublicLayout({ children }: { children: ReactNode }) {
+export function PublicLayout({ children, footer, closing, light }: Props) {
   const { pathname, hash, key } = useLocation()
   // The router doesn't scroll by itself: go to the part the link names, or the top.
   useEffect(() => {
@@ -18,23 +25,23 @@ export function PublicLayout({ children }: { children: ReactNode }) {
   }, [pathname, hash, key])
 
   return (
-    <div className="pub">
-      <a className="pub-skip" href="#main">Skip to the content</a>
-      <header className="pub-header">
-        <nav aria-label="Main" className="pub-nav">
+    <div className="public" data-theme={light ? 'light' : undefined}>
+      <a className="skip" href="#main">Skip to the content</a>
+      <header className="sky">
+        <div className="wrap public-bar">
           <Brand />
-          <div className="pub-links">
-            <NavLink to="/track-record">Track record</NavLink>
-            <Link to="/#how">How it works</Link>
-          </div>
-          <Link to="/login" className="pub-signin">Sign in</Link>
-          <Link to="/#invite" className="btn primary pub-btn small">Request an invite</Link>
-        </nav>
+          <Link className="txt" to="/login">Sign in</Link>
+          {pathname !== '/' && <Link className="btn primary" to="/#invite">Ask for an invite</Link>}
+        </div>
       </header>
       <main id="main" tabIndex={-1}>{children}</main>
-      <footer className="pub-footer">
-        <p>Forescored shows probabilities, not promises. Nothing here is financial advice; past accuracy doesn't predict future accuracy.</p>
-      </footer>
+      <div className={closing ? 'sky public-closing' : undefined}>
+        {closing}
+        <footer className="wrap foot">
+          <span>Forescored shows probabilities, not promises. Nothing here is financial advice.</span>
+          {footer}
+        </footer>
+      </div>
     </div>
   )
 }

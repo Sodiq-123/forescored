@@ -182,6 +182,8 @@ type dsPair struct {
 	MarketCap   float64               `json:"marketCap"`
 	PairCreated int64                 `json:"pairCreatedAt"`
 	Labels      []string              `json:"labels"`
+
+	mispriced bool // far from what the token trades at elsewhere; see flagMispriced
 }
 
 // SearchResult is one token from a name/symbol search.
@@ -321,7 +323,8 @@ func firstPositive(xs ...float64) float64 {
 
 var ErrNotFound = errors.New("token not found on Solana, Ethereum or Base")
 
-// pairs returns the token's pools on supported chains, most liquid first.
+// pairs returns the token's pools on supported chains, most liquid first and
+// mispriced ones last.
 func (s *Service) pairs(ctx context.Context, address string) ([]dsPair, error) {
 	if !LooksLikeAddress(address) {
 		return nil, fmt.Errorf("%q is not a Solana or EVM (0x…) contract address", address)
@@ -345,8 +348,48 @@ func (s *Service) pairs(ctx context.Context, address string) ([]dsPair, error) {
 	if len(pairs) == 0 {
 		return nil, ErrNotFound
 	}
-	sort.Slice(pairs, func(i, j int) bool { return pairs[i].Liquidity.USD > pairs[j].Liquidity.USD })
+	flagMispriced(pairs)
+	sort.SliceStable(pairs, func(i, j int) bool {
+		if pairs[i].mispriced != pairs[j].mispriced {
+			return pairs[j].mispriced
+		}
+		return pairs[i].Liquidity.USD > pairs[j].Liquidity.USD
+	})
 	return pairs, nil
+}
+
+// offPrice is how many times above or below the usual price a pool may be.
+const offPrice = 3
+
+// flagMispriced marks pools whose price is far from the price most of the
+// trading happens at. A pool priced against a coin with a wrong price itself can
+// be thousands of times out, and its liquidity is then overstated just as much,
+// so it would otherwise pass for the main pool.
+func flagMispriced(pairs []dsPair) {
+	type trade struct{ price, volume float64 }
+	var ts []trade
+	total := 0.0
+	for _, p := range pairs {
+		if x, err := strconv.ParseFloat(p.PriceUSD, 64); err == nil && x > 0 {
+			ts = append(ts, trade{x, p.Volume.H24})
+			total += p.Volume.H24
+		}
+	}
+	if len(ts) < 2 || total <= 0 {
+		return
+	}
+	sort.Slice(ts, func(i, j int) bool { return ts[i].price < ts[j].price })
+	usual, seen := 0.0, 0.0
+	for _, t := range ts { // the median, counting each dollar traded
+		usual = t.price
+		if seen += t.volume; seen >= total/2 {
+			break
+		}
+	}
+	for i := range pairs {
+		x, err := strconv.ParseFloat(pairs[i].PriceUSD, 64)
+		pairs[i].mispriced = err != nil || x > usual*offPrice || x < usual/offPrice
+	}
 }
 
 // Quote is a token's current price from its most liquid pool.
@@ -390,8 +433,10 @@ func (s *Service) Report(ctx context.Context, address string) (*Report, error) {
 	oldest := int64(0)
 	poolIDs := map[string]bool{}
 	for _, p := range pairs {
-		rep.TotalLiq += p.Liquidity.USD
-		rep.Volume24h += p.Volume.H24
+		if !p.mispriced { // its dollar figures are as wrong as its price
+			rep.TotalLiq += p.Liquidity.USD
+			rep.Volume24h += p.Volume.H24
+		}
 		poolIDs[strings.ToLower(p.PairAddress)] = true
 		if p.PairCreated > 0 && (oldest == 0 || p.PairCreated < oldest) {
 			oldest = p.PairCreated

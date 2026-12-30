@@ -19,7 +19,7 @@ rounds** on real past days, plus a personal model that learns from your own trad
 
 <!-- Demo video: on GitHub, edit this file and drag the video onto this line to embed it. -->
 
-![Today: one page for the day, with a suggestion learned from what you do](docs/screenshots/today.png)
+![Today: each forecast is written at the price that would prove it wrong](docs/screenshots/today.png)
 
 ## Features
 
@@ -27,6 +27,8 @@ rounds** on real past days, plus a personal model that learns from your own trad
   often it usually rises, plus the likely price range (10th to 90th percentile).
 - **Tested before trusted.** Walk-forward validation with purged training windows. Every signal is marked ✓ tested
   edge, ◐ weak evidence or ○ not proven.
+- **How big a move to expect.** Each forecast also says whether the move should be bigger or smaller than usual, which
+  is easier to forecast than direction, and only where that model passed its test.
 - **An honest track record.** Every forecast is stored unchanged and scored when its time is up, with calibration
   charts and a drift monitor that demotes models doing worse live.
 - **Plain-English explanations.** Every forecast is explained, from the drivers and similar past days to the news
@@ -49,12 +51,12 @@ rounds** on real past days, plus a personal model that learns from your own trad
 
 | | |
 |---|---|
-| ![Asset page: the answer first, in plain words](docs/screenshots/asset.png) | ![Meme-coin safety report](docs/screenshots/token.png) |
-| **Asset page:** the short answer, likely ranges for every horizon, and why | **Meme-coin safety:** is it the real token, and how could you lose money? |
+| ![Asset page: the price line and the words it would have to cross](docs/screenshots/asset.png) | ![Meme-coin safety report](docs/screenshots/token.png) |
+| **Asset page:** drag the price to see which forecasts it would cross out, and what backs each one | **Meme-coin safety:** is it the real token, and how could you lose money? |
 | ![Practice rounds on a hidden real past day](docs/screenshots/practice.png) | ![Opportunities that passed testing](docs/screenshots/opportunities.png) |
 | **Practice rounds:** decide, then see the month that followed | **Opportunities:** only what passed its tests |
-| ![Track record and calibration](docs/screenshots/track-record.png) | ![Sourced AI research report](docs/screenshots/research.png) |
-| **Track record:** every forecast scored, calibration checked | **Research:** a sourced due-diligence report |
+| ![Track record: every forecast, with the wrong ones crossed out](docs/screenshots/track-record.png) | ![Sourced AI research report](docs/screenshots/research.png) |
+| **Track record:** every forecast stays up, and the wrong ones are crossed out | **Research:** a sourced due-diligence report |
 
 ## How it's built
 
@@ -135,16 +137,21 @@ reverse proxies in front (0 if none). Visitors must not be able to reach the ser
 
 ## Today and your look
 
-The home screen (`/`) is **Today**: a short briefing (earnings in the next week, risky tokens, the day's moves, any tested
-signals, stale data), **one thing to do today**, and a chart of where each watched asset could be at a chosen horizon
-(the shaded span covers 8 in 10 similar past cases). The full watchlist table moved to `/watchlist`.
+**Each forecast is written at the price that would prove it wrong.** One orange line is the price. If it goes through the
+words, they're crossed out, and they stay up. "Not this calm" means the app expects a bigger move than usual, up or down;
+it's written only where that model passed its test and the chance stands at least ten points above usual. Drag the line,
+or use the arrow keys, to see what a price would cross out.
+
+The home screen (`/`) is **Today**: what moved, what to expect, your list with a line and words for each asset at a chosen
+horizon, how the last forecasts turned out, and **one suggestion**. The full watchlist table is at `/watchlist`.
 
 - The suggestion is chosen by rules in `backend/internal/today` (earnings within two days, depending on whether you hold
   the stock; a very-high-risk token falling 10% or more; a trade without a stop; unfinished setup; one beginner read).
   **Not today** hides it until tomorrow (with Undo); acting on it means it isn't suggested again.
-- Each person picks **light / dark / auto** and an **accent colour** on About you. It's saved to the account
-  (`PUT /api/account/prefs`) and cached on the device so pages don't flash. Green and red always come with ▲ ▼.
-- Fonts (Space Grotesk, Inter, JetBrains Mono) are bundled with the app; no third-party font requests.
+- Each person picks **light / dark / same as device** in the menu. It's saved to the account (`PUT /api/account/prefs`)
+  and cached on the device so pages don't flash. Up and down are shown by ▲ ▼, never by colour alone.
+- A range that contradicts the chance of a rise isn't shown (`rangeStands` in `frontend/src/forecasts/subject.ts`).
+- The font (Special Gothic) is bundled with the app; no third-party font requests.
 
 ## Symbols
 

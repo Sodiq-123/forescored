@@ -1,0 +1,75 @@
+/* The track record: the running share, the wall of words and the list. */
+.record-top { overflow: hidden; padding: 24px 0 32px; }
+.record-split { display: grid; grid-template-columns: 47% minmax(0, 1fr); align-items: start; }
+.record-top h1 { font-size: 44px; line-height: 46px; letter-spacing: -.024em; max-width: 9.5em; }
+.record-top .record-split p { font-size: 18px; line-height: 27px; max-width: 32em; text-wrap: pretty; }
+
+.running { --dot: 22px; margin-top: 16px; }
+.running .stage-words.tested { letter-spacing: -.034em; }
+.running .coin-toss { stroke: var(--edge); stroke-dasharray: 2 5; }
+.running .stage-label b { color: var(--ink); }
+.running-reading { min-height: 24px; }
+
+.record section { margin-top: 80px; }
+.record h2 { font-size: 28px; line-height: 32px; }
+.record-split > h2 { padding-right: 32px; }
+.record .record-split p { max-width: 36em; }
+.record .record-split p + p { margin-top: 12px; }
+.plain-table + p { margin-top: 12px; }
+.record-note { margin-top: 16px; max-width: 52em; }
+
+.wall-list { margin-top: 48px; }
+.wall-list tbody th { font-weight: 500; }
+.wall-list .wide-only { font-weight: 400; margin-left: 2px; }
+.wall-list tr.on > * { background: var(--tint); }
+.wall-more { margin-top: 16px; }
+
+.wall-filters { display: flex; gap: 8px 24px; align-items: center; flex-wrap: wrap; margin: 32px 0 8px; }
+.wall-filters .switch { margin-left: -12px; gap: 4px; }
+.wall-filters .switch button { padding: 0 12px; }
+.wall-filters input { height: 40px; width: 200px; }
+.wall-count { margin-left: auto; }
+
+/* What the chosen word says, kept in view while the words scroll under it. */
+.wall-detail { position: sticky; top: 0; z-index: 3; background: var(--paper); box-shadow: -10px 0 var(--paper), 10px 0 var(--paper); display: flex; justify-content: space-between; align-items: center; gap: 4px 24px; min-height: 56px; padding: 9px 0; margin-bottom: 20px; border: solid var(--hair); border-width: 1px 0; }
+.wall-detail .txt { flex: none; }
+
+.wall { font-weight: 500; font-size: 30px; line-height: 43px; letter-spacing: -.02em; text-align: justify; outline-offset: 8px; }
+.wall > span { cursor: pointer; border-radius: 3px; }
+.wall > .on { background: var(--ink); color: var(--paper); box-shadow: 0 0 0 5px var(--ink); }
+.wall > .on s { color: var(--paper); }
+.wall s::after { background-size: 86px 12px; height: 12px; }
+
+/* Rows of a name and what is known about it. */
+.current-record { margin-top: 20px; }
+.current-record > div { display: grid; grid-template-columns: 11em minmax(0, 1fr); gap: 4px 24px; border-top: 1px solid var(--hair); padding: 10px 0; }
+.current-record > div:last-child { border-bottom: 1px solid var(--hair); }
+.current-record ul { margin: 4px 0 0; padding-left: 20px; }
+
+.insider h3 { font-size: 20px; line-height: 28px; margin-top: 40px; }
+.insider h3:first-child { margin-top: 0; }
+.insider h3 + p { margin-top: 4px; }
+.insider .plain-table { margin-top: 12px; }
+.insider .chart { margin-top: 16px; }
+
+@media (max-width: 900px) {
+  .record-split { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .record-top h1 { font-size: 34px; line-height: 36px; }
+  .record-top .record-split p { font-size: 17px; line-height: 25px; }
+}
+@media (max-width: 760px) {
+  .record section { margin-top: 56px; }
+  .running-reading { min-height: 48px; }
+  .current-record > div { grid-template-columns: minmax(0, 1fr); }
+  .wall { text-align: left; font-size: 21px; line-height: 32px; }
+  .wall s::after { background-size: 72px 10px; height: 10px; }
+  .wall-filters { gap: 8px 16px; }
+  .wall-filters .switch { margin-left: -10px; }
+  .wall-filters .switch button { padding: 0 10px; }
+  .wall-filters input { width: 100%; height: 44px; order: -1; font-size: 16px; }
+  .wall-count { margin: 0; width: 100%; }
+  .wall-detail { flex-direction: column; align-items: flex-start; }
+  .wall-detail .txt { min-height: 44px; }
+  .wall-more .txt { min-height: 44px; }
+}
+@media (max-width: 350px) { .wall-list :is(th, td) { font-size: 14px; } }

@@ -8,22 +8,21 @@ Fill in every [bracketed] item.
 
 Last updated: [date]
 
-These terms cover the Forescored service at [your domain], run by [operator name] ("we"). By creating an account
+These terms cover the Forescored service at forescored.com, run by [operator name] ("we"). By creating an account
 or using the service you agree to them. If you don't agree, please don't use it.
-
-Forescored's source code is open source under the MIT licence. That licence covers the code. These terms cover this
-hosted service.
 
 ## 1. Not financial advice
 
-Forescored is a research and education tool. Nothing in it is financial, investment, tax or legal advice, or a
+Forescored is a research and education tool. We are not a licensed investment adviser, broker or fund manager [lawyer to
+confirm that none is needed]. Nothing in it is financial, investment, tax or legal advice, or a
 recommendation to buy, sell or hold anything.
 
 - **Forecasts are estimates, and many have no proven edge.** The app shows probabilities and likely ranges from
   statistical models, says how each model did in testing, and marks most forecasts "not proven". A model that did well
   in testing can do badly later.
-- **Labels such as "Leans up" and "Leans down" describe what a model sees.** They are not instructions, and they don't take your
-  situation into account.
+- **Labels such as "Leans up" and "Leans down" describe what a model sees.** They are not instructions.
+- **Price levels and sizing figures are sums, not suggestions.** The poor-case and good-case prices come from the forecast
+  range, and figures such as quarter-Kelly come from textbook formulas. None of them takes your situation into account.
 - **The research reports are written by an AI** (Anthropic's Claude) from public web pages. They can be wrong, out of
   date or incomplete, even when they cite sources.
 - **Meme-coin safety checks look for known warning signs.** Passing them does not make a token safe. Most meme coins
@@ -39,19 +38,20 @@ adviser.
 - You must be 18 or older.
 - Keep your password to yourself. You are responsible for what happens under your account.
 - Give a real email address you can receive mail at, so you can reset your password.
-- During the beta, accounts are by invitation. We may limit how many accounts one person has.
+- Accounts are by invitation. We may limit how many accounts one person has.
+- [Optional: for now, the service is offered only to people living in Nigeria.]
 
 ## 3. Fair use
 
 Please don't:
 
 - copy, scrape, resell or republish the service's data, forecasts or reports in bulk, or offer them through another
-  product;
+  product (the track record we publish for download is yours to check and quote, if you say where it came from);
 - try to get round the allowances (for example, AI refreshes per day or research reports per month), rate limits or
   security;
 - use the service to break the law, or to harass or deceive anyone;
 - put unreasonable load on the service, or probe it for vulnerabilities without our written permission. If you find a
-  security problem, please tell us at [security contact].
+  security problem, please tell us at hello@forescored.com.
 
 ## 4. Market data and third-party content
 
@@ -61,9 +61,9 @@ Please don't:
 
 ## 5. Availability and changes
 
-The service is provided as it is, during a beta. Features may change or stop, and there may be interruptions or data
+The service is provided as it is. Features may change or stop, and there may be interruptions or data
 loss. We keep backups but don't guarantee them. We may change these terms; we'll say so on the site and, for
-important changes, by email, at least [14] days before they apply.
+important changes, by email, at least 14 days before they apply.
 
 ## 6. Ending your account
 
@@ -89,4 +89,4 @@ These terms are governed by the laws of [the Federal Republic of Nigeria], and d
 
 ## 9. Contact
 
-[operator name], [contact email].
+[operator name], hello@forescored.com.

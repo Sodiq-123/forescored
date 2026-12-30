@@ -3,7 +3,7 @@ package engine
 // signalText is how each signal code reads to people. The codes themselves are
 // stored in forecasts and matched by code, so only the display is worded as a
 // forecast. LEAN UP and LEAN DOWN rest on weak evidence and must say so,
-// because "Leans up" is reserved for a tested signal.
+// because "Leans up" is reserved for a tested signal. Only method 1 made them.
 // frontend/src/format.ts keeps the same words.
 var signalText = map[string]string{
 	"STRONG BUY":  "Leans strongly up",

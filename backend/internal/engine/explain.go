@@ -530,7 +530,7 @@ func classify(v model.Validation, p, base float64) (status, note, signal string)
 		if e.NEffective < model.MinPeriods {
 			reasons = append(reasons, fmt.Sprintf("only %d independent test periods", e.NEffective))
 		}
-		note = "Some out-of-sample skill, but " + strings.Join(reasons, "; ") + ". Shown as a weak lean, not a tested one."
+		note = "Some out-of-sample skill, but " + strings.Join(reasons, "; ") + ". That isn't enough to call a direction."
 	default:
 		status = "no_edge"
 		note = fmt.Sprintf("Did NOT beat the naive base-rate forecast out-of-sample (Brier skill %+.2f%%). For this asset and horizon the method has no demonstrated edge — the probability is shown for transparency only.", 100*e.BrierSkill)
@@ -556,17 +556,9 @@ func classify(v model.Validation, p, base float64) (status, note, signal string)
 			signal = "HOLD"
 		}
 	default:
-		// Weak evidence never produces a trade signal. Replays showed weak
-		// "BUY"s were mostly the base rate in disguise (BTC 1-year: right 21%
-		// of 14 times), so the lean is shown but not actionable.
-		switch {
-		case edge >= 0.06:
-			signal = "LEAN UP"
-		case edge <= -0.06:
-			signal = "LEAN DOWN"
-		default:
-			signal = "HOLD"
-		}
+		// Weak evidence makes no call. Replays showed weak "BUY"s were mostly
+		// the base rate in disguise (BTC 1-year: right 21% of 14 times).
+		signal = "HOLD"
 	}
 	return
 }
@@ -655,15 +647,15 @@ func riskPlan(price, pUp float64, q map[string]float64, outcomes []float64, sign
 	}
 	if strings.Contains(signal, "BUY") && rp.KellyFraction > 0 {
 		rp.SuggestedSize = math.Min(0.20, rp.KellyFraction/4)
-		rp.Note = "Quarter-Kelly sizing from the average gain and loss in the forecast range shown, capped at 20% of capital. Full Kelly is shown for reference only — it is far too aggressive given estimation error."
+		rp.Note = "The quarter-Kelly figure comes from the average gain and loss in the forecast range shown, capped at 20% of capital. It is a textbook sum, not a recommendation. Full Kelly is shown for comparison only: it is far too aggressive when the inputs are estimates."
 	} else {
-		rp.Note = "No position size is suggested for this forecast."
+		rp.Note = "No quarter-Kelly figure is given: that needs a tested lean up and a positive Kelly result."
 	}
 	if rp.StopLoss == 0 {
-		rp.Note += " No stop is given: even the poor outcomes in the forecast range are above today's price."
+		rp.Note += " No poor-case price is given: even the poor outcomes in the forecast range are above today's price."
 	}
 	if rp.TakeProfit == 0 {
-		rp.Note += " No target is given: even the good outcomes in the forecast range are below today's price."
+		rp.Note += " No good-case price is given: even the good outcomes in the forecast range are below today's price."
 	}
 	return rp
 }

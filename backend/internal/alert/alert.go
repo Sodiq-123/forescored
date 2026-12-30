@@ -149,15 +149,15 @@ func (n *Notifier) Journal(ctx context.Context, sum *journal.Summary) {
 		id := fmt.Sprint(r.ID)
 		switch {
 		case r.StopHit:
-			n.once(ctx, "stop|"+id, 3*24*time.Hour, fmt.Sprintf("🛑 <b>%s</b> is at %.6g, at or below your stop %.6g (P&L %+.1f%%). Your plan says exit. <a href=\"%s/journal\">Journal</a>",
+			n.once(ctx, "stop|"+id, 3*24*time.Hour, fmt.Sprintf("🛑 <b>%s</b> is at %.6g, at or below your stop %.6g (P&L %+.1f%%). That's the exit you set. <a href=\"%s/journal\">Journal</a>",
 				html.EscapeString(name), r.Price, *r.Stop, 100*r.PnLPct, n.AppURL))
 		case r.TargetHit:
-			n.once(ctx, "target|"+id, 3*24*time.Hour, fmt.Sprintf("🎯 <b>%s</b> reached your target %.6g (P&L %+.1f%%). Take profit or raise the stop. <a href=\"%s/journal\">Journal</a>",
+			n.once(ctx, "target|"+id, 3*24*time.Hour, fmt.Sprintf("🎯 <b>%s</b> reached your target %.6g (P&L %+.1f%%). That's the target you set. <a href=\"%s/journal\">Journal</a>",
 				html.EscapeString(name), *r.Target, 100*r.PnLPct, n.AppURL))
 		}
 	}
 	if sum.SizeMultiplier < 1 {
-		n.once(ctx, "breaker", 7*24*time.Hour, fmt.Sprintf("🧯 Circuit-breaker on: %d losing trades in a row, account %.1f%% below its peak. Halve new position sizes until a winning trade.",
+		n.once(ctx, "breaker", 7*24*time.Hour, fmt.Sprintf("🧯 Circuit-breaker on: %d losing trades in a row, account %.1f%% below its peak. The journal halves its sizing sums until a winning trade.",
 			sum.LossStreak, -100*sum.Drawdown))
 	}
 }

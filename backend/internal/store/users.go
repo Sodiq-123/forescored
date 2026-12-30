@@ -386,14 +386,15 @@ func (s *Store) RevokeSession(ctx context.Context, uid, id int64, current []byte
 	return affected(res, err)
 }
 
-// PurgeExpired deletes dead sessions, used reset links and old
-// usage and learning events. Invites are kept: the admin page lists them.
+// PurgeExpired deletes dead sessions, used reset links, old usage
+// and learning events, and invite requests nobody took up in six months. Invites are kept: the admin page lists them.
 func (s *Store) PurgeExpired(ctx context.Context) error {
 	for _, q := range []string{
 		`DELETE FROM sessions WHERE expires_at < now()`,
 		`DELETE FROM password_resets WHERE expires_at < now() OR used_at IS NOT NULL`,
 		`DELETE FROM user_usage WHERE at < now() - interval '62 days'`,
 		`DELETE FROM user_events WHERE at < now() - interval '90 days'`,
+		`DELETE FROM invite_requests WHERE coalesce(invited_at, created_at) < now() - interval '6 months'`,
 	} {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
 			return err

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -202,12 +203,19 @@ func weekdays(from, to time.Time) []string {
 }
 
 // RefreshUpcoming re-fetches the next `ahead` days and the last week (dates
-// move and results arrive). Cheap: ~45 requests.
+// move and results arrive). Cheap: ~45 requests. The day's forecasts wait for it,
+// so it gives up after upcomingLimit, having asked for the earliest days first.
 func (s *Service) RefreshUpcoming(ctx context.Context, ahead int) error {
+	ctx, cancel := context.WithTimeout(ctx, upcomingLimit)
+	defer cancel()
 	now := time.Now().UTC()
 	days := weekdays(now.AddDate(0, 0, -7), now.AddDate(0, 0, ahead))
+	slices.Reverse(days)
 	return s.fetchDays(ctx, days, 3, func() {})
 }
+
+// upcomingLimit is a var so a test can shorten it.
+var upcomingLimit = 2 * time.Minute
 
 // settledAfter is how long after a report date its results are complete. A day
 // last fetched before that (as an upcoming date, say) has gaps.

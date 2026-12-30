@@ -1,0 +1,51 @@
+.today-top { display: grid; grid-template-columns: minmax(0, 1fr) 328px; gap: 32px 64px; padding-top: 4px; padding-bottom: 20px; align-items: start; }
+.today-top h1 { font-size: 28px; line-height: 32px; letter-spacing: -.02em; max-width: 30em; text-wrap: pretty; }
+.today-side { padding-top: 5px; text-wrap: pretty; }
+.one-thing, .today-side > p + p { margin-top: 12px; }
+.one-thing .do { margin-top: 8px; display: flex; gap: 20px; }
+
+.today .problem { padding-top: 16px; }
+.today-notes { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 64px; }
+.today-notes b { color: var(--ink); }
+.today-notes > p { max-width: 62em; text-wrap: pretty; }
+.expired { display: block; max-width: 34em; }
+
+.today-after { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 64px; margin-top: 64px; }
+.today-after h2 { letter-spacing: -.01em; margin-bottom: 8px; }
+.today-after section + section { margin-top: 48px; }
+.today-after li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; border-top: 1px solid var(--hair); padding: 8px 0; }
+.today-after .marked li { grid-template-columns: minmax(0, 1fr) auto minmax(72px, auto); }
+.today-after li > :last-child { text-align: right; }
+.today-after li > a:first-child, .today-after li b { font-weight: 400; }
+.today-after li a { text-decoration-color: transparent; }
+.today-after li a:hover, .today-after li > a:last-child { text-decoration-color: currentColor; }
+.today-after p { margin-top: 12px; }
+
+.add-first { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 64px; padding: 32px 0 40px; align-items: start; }
+.add-first p { margin-top: 8px; }
+.example-label { border-top: 1px solid var(--hair); padding-top: 20px; }
+
+.suggestion { margin-top: 48px; padding: 20px 24px 24px; background: var(--wash); border-radius: var(--radius); }
+.suggestion h2 { margin: 4px 0; }
+.suggestion > p { max-width: 62em; }
+.suggestion ul { margin-top: 16px; padding-left: 20px; }
+.suggestion-answers { margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+
+@media (max-width: 1000px) {
+  .today-top { grid-template-columns: minmax(0, 1fr) 240px; gap: 32px; }
+  .today-top h1 { font-size: 26px; line-height: 30px; }
+}
+@media (max-width: 760px) {
+  .today-top { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 2px var(--margin); }
+  .today-top h1 { font-size: 23px; line-height: 26px; }
+  .today-side { padding: 0 0 8px; }
+  .one-thing, .today-side > p + p { margin-top: 4px; }
+  .one-thing .more-on-it, .today-notes .hint { display: none; }
+  .one-thing .do { margin-top: 0; }
+  .one-thing .txt, .today-notes .txt, .suggestion-answers .txt { min-height: 44px; display: inline-flex; align-items: center; }
+  .today-notes { grid-template-columns: minmax(0, 1fr); }
+  .today-after { grid-template-columns: minmax(0, 1fr); gap: 40px; margin-top: 40px; }
+  .today-after li a { padding: 8px 0; margin: -8px 0; }
+  .add-first { grid-template-columns: minmax(0, 1fr); padding: 24px 0 32px; }
+  .suggestion { margin: 32px calc(-1 * var(--margin)) 0; padding: 20px var(--margin); border-radius: 0; }
+}

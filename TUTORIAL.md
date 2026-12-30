@@ -58,7 +58,8 @@ this order:
 
 **Make it stronger over time:**
 - **Turn on the AI analyst** (`ANTHROPIC_API_KEY` in `.env`). News judgments and the written narrative are much
-  better than the word list, and the track record measures whether news improves the forecasts.
+  better than the word list, and the track record measures whether news would improve the
+  forecasts. News isn't counted in them until it does.
 - **Add your assets** to the watchlist so they're analysed twice a day, and to the scanner lists in
   `backend/internal/engine/scanner.go` so the cross-asset models learn from them.
 - **Keep it running.** Models retrain daily, earnings dates stay current, and the track record only grows while the
@@ -105,7 +106,8 @@ Each horizon shows a **signal** and the **probability the price is higher** at t
 - **Leans strongly up / Leans up / Leans down / Leans strongly down**: the method beat a naive forecast on this asset at this horizon in
   out-of-sample testing, and today's probability is far enough from 50/50.
 - **No clear lean**: no strong view today.
-- **Weak lean up / Weak lean down**: some evidence, not enough to trust. Information only. Don't trade it.
+- **Weak lean up / Weak lean down**: only on reports from before 28 December 2026. Weak evidence now shows as no clear
+  lean.
 - **No proven edge**: the method has *not* proven itself here. The number is shown for transparency only. Don't trade it.
 
 ### Asset page, top to bottom
@@ -114,16 +116,17 @@ Each horizon shows a **signal** and the **probability the price is higher** at t
    horizon.
 2. **"Why the model says…" panel**, with five tabs:
    - **Why:** the reasoning chain in plain English, plus *how the probability is built* (base rate → each model →
-     blend → calibration → news → final).
+     blend → calibration → final). The news shift is shown but not counted.
+     It also says whether the move should be bigger or smaller than usual, when that model passed its test.
    - **Drivers:** each input's push up or down in percentage points. Click a row for its explanation. Below that is
      the cross-asset model's view, marked "in the blend" or "not used: no proven skill yet".
    - **Analogs:** the most similar past days and what happened next.
    - **Backtest:** *the most important tab.* Hit rate against the naive guess, calibration, accuracy at each
      confidence level, and whether trading the signals would have beaten buy-and-hold.
-   - **Risk plan:** stop, target, reward-to-risk and suggested position size.
+   - **Risk plan:** the poor-case and good-case prices, how they compare, and textbook sizing sums (not recommendations).
 3. **Price chart** with the selected horizon's 10th / median / 90th percentile lines.
-4. **Analyst narrative and news.** Each headline shows its direction, relevance and reasoning. News can only nudge
-   the forecast by a few points.
+4. **Analyst narrative and news.** Each headline shows its direction, relevance and reasoning. News doesn't
+   change the forecast.
 5. **Indicator readings** (textbook interpretation), **historical evidence** (raw counts of what followed today's
    conditions in this asset's past), **earnings** (next date, typical move, beat rate, drift after beats and misses),
    **options market** (expected move to each expiry) and **model inputs**.
@@ -140,7 +143,11 @@ Each horizon shows a **signal** and the **probability the price is higher** at t
 
 ### Track record
 Every forecast is stored unchanged and scored when its date passes. This is the only fully honest test, and it
-outranks every backtest. It also shows whether the news overlay helps (forecasts with and without it).
+outranks every backtest. It also shows whether counting the news would have helped.
+
+The rules changed on 28 December 2026, so forecasts from before and after are scored separately. For the newer ones it
+shows how often calls up or down were right, how forecasts with no call did, and how often "bigger or smaller move than
+usual" was right.
 
 ### Replay
 A time machine: pick a symbol and a past date to see what the system would have said that day, next to what
@@ -164,7 +171,7 @@ Only consider a trade when **all** of these are true:
       risk the model can't see.
 - [ ] For stocks, the asset ranks in the top part of a **validated** ranking for your horizon. Two independent views
       agreeing is worth more than either alone.
-- [ ] Your position size is no bigger than the suggested size (quarter-Kelly, capped), and you will use the stop.
+- [ ] You have decided how much you could lose, where you would sell, and what size fits that.
 
 If you can't tick every box, the right trade is no trade. Sitting out is a position.
 
@@ -244,7 +251,7 @@ What the demo shows:
 3. **The demo changed the system.** The first run issued 24 one-year BTC **up calls** on "weak evidence"; they
    were right only 21% of the 14 times we could check (BTC was lower a year later). Weak evidence was just the base
    rate in disguise, so since this demo only *validated* horizons can say "Leans up" or "Leans down", and weak
-   evidence shows **Weak lean up / Weak lean down** (not a trade). Over these two years, the system now issues **no** directional trade calls
+   evidence showed **Weak lean up / Weak lean down** (not a trade; since 28 December 2026 it shows no lean at all). Over these two years, the system now issues **no** directional trade calls
    on SPY, NVDA or BTC, which would have kept you out of the bad BTC trades.
 
 ### 7.3 Where the actionable edge is: rankings (trained 5 Oct 2026)

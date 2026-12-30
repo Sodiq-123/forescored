@@ -75,13 +75,24 @@ const SECTIONS: { title: string; sum: string; body: ReactNode }[] = [
     ),
   },
   {
+    title: 'How big a move to expect',
+    sum: 'Which way a price goes is close to a coin toss. How far it goes is more predictable.',
+    body: (
+      <ul className="list">
+        <li>“Usual” is the asset’s middle move over the same stretch in the past year. The forecast is the chance of a bigger one, up or down.</li>
+        <li>One model per kind of asset learns from how much prices have swung lately against the past year. Calm and rough spells tend to last.</li>
+        <li>It makes a call only where it beat guessing on years it hadn’t seen. A month ahead for crypto and commodities, it hasn’t.</li>
+      </ul>
+    ),
+  },
+  {
     title: 'News',
-    sum: 'Headlines nudge a forecast by a few points at most, and the track record measures whether that helps.',
+    sum: 'Headlines are there for you to read. They don’t move the forecast.',
     body: (
       <ul className="list">
         <li>Headlines about the asset and the macro backdrop (rates, inflation, geopolitics, oil, crypto regulation) from Google News and Yahoo Finance.</li>
         <li>With an Anthropic API key, Claude judges each headline’s relevance, direction, impact and time-frame, explains the link, and writes the analyst’s case. Without one, a finance-specific word list is used.</li>
-        <li>News shifts the forecast by at most a few percentage points and fades with age. It can’t be backtested (there’s no free historical news archive), so the track record scores forecasts with and without it.</li>
+        <li>News used to shift the forecast by a few points. In the live record that made forecasts slightly worse, so it no longer counts. What it would have added is still saved and scored, in case that changes.</li>
       </ul>
     ),
   },
@@ -109,12 +120,12 @@ const SECTIONS: { title: string; sum: string; body: ReactNode }[] = [
   },
   {
     title: 'Using what it tells you',
-    sum: 'Act only on tested edges, size small, set a stop, and watch the live record.',
+    sum: 'What a tested edge does and doesn’t tell you, and how to check it is still holding up.',
     body: (
       <ul className="list">
-        <li>Prefer tested edges where the models agree and similar days point the same way.</li>
-        <li>Plan the exit before you buy: a stop where you’d admit you were wrong, and a size where hitting it costs about 1% of your account. The <Link to="/journal">Journal</Link> does the sums.</li>
-        <li>Watch the <Link to="/track-record">Track record</Link>. If a signal’s live record falls behind its backtest over 100+ forecasts, stop using it; the drift check does this automatically.</li>
+        <li>A tested edge where the models agree and similar days point the same way has the most evidence behind it. It can still be wrong.</li>
+        <li>Many careful traders decide their exit before they buy, and pick a size where being wrong costs about 1% of the account. The <Link to="/journal">Journal</Link> lets you practise that on paper.</li>
+        <li>Watch the <Link to="/track-record">Track record</Link>. If a signal’s live record falls behind its backtest over 100+ forecasts, it has stopped holding up; the drift check catches this and removes the tested label by itself.</li>
       </ul>
     ),
   },
@@ -133,7 +144,7 @@ export default function Methodology() {
       <section className="panel answer">
         <div className="answer-top">
           <div style={{ maxWidth: 820 }}>
-            <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>The short answer</p>
+            <p className="tag" style={{ marginBottom: 8 }}>The short answer</p>
             <h2 className="answer-say">It measures its own accuracy, and only shows what has earned trust.</h2>
             <p className="answer-more">
               No one can predict markets with certainty. Honest accuracy for next-day direction on busy markets is about 51–56%; anything claiming 70–90% is overfitted or peeking at the future.
@@ -152,7 +163,7 @@ export default function Methodology() {
         <section className="panel pad-card stack" style={{ gap: 12 }}>
           <h2>What the marks mean</h2>
           {MARKS.map(([m, cls, t]) => <div key={m} className="reason"><span className={`n ${cls}`} style={{ color: `var(--${cls === 'faint' ? 'faint' : cls})` }}>{m}</span><span>{t}</span></div>)}
-          <p className="small muted">Green and red always come with ▲ and ▼. Personal settings change how much is explained, never a forecast, a test result or a warning.</p>
+          <p className="small muted">▲ is up and ▼ is down. Personal settings change how much is explained, never a forecast, a test result or a warning.</p>
         </section>
         <section className="panel pad-card stack" style={{ gap: 10 }}>
           <h2>Words you’ll see</h2>

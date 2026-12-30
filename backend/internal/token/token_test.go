@@ -140,3 +140,30 @@ func TestElsewhereCoinMakesLookalikes(t *testing.T) {
 		}
 	}
 }
+
+// As PUMP was on 30 December 2026: one pool 5,000 times out, and seemingly the deepest.
+func TestMispricedPoolIsNotTheMainOne(t *testing.T) {
+	pool := func(id, price string, liquidity, volume float64) dsPair {
+		p := dsPair{DexID: id, PriceUSD: price}
+		p.Liquidity.USD, p.Volume.H24 = liquidity, volume
+		return p
+	}
+	for _, c := range []struct {
+		name  string
+		pools []dsPair
+		wrong string
+	}{
+		{"one far too high", []dsPair{pool("bad", "17.63", 94e6, 4e5), pool("a", "0.003533", 21e6, 2.4e6), pool("b", "0.003548", 4e6, 2.1e6)}, "bad"},
+		{"one far too low", []dsPair{pool("a", "1.02", 5e6, 3e6), pool("bad", "0.0001", 1e3, 10), pool("b", "0.99", 4e6, 2e6)}, "bad"},
+		{"a quick market, all sound", []dsPair{pool("a", "1.00", 5e6, 3e6), pool("b", "1.60", 1e4, 100)}, ""},
+		{"a single pool", []dsPair{pool("a", "17.63", 1e6, 1e5)}, ""},
+		{"nothing traded", []dsPair{pool("a", "1", 1e6, 0), pool("b", "90", 1e6, 0)}, ""},
+	} {
+		flagMispriced(c.pools)
+		for _, p := range c.pools {
+			if p.mispriced != (p.DexID == c.wrong) {
+				t.Errorf("%s: pool %s mispriced = %v", c.name, p.DexID, p.mispriced)
+			}
+		}
+	}
+}

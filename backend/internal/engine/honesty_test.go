@@ -110,7 +110,7 @@ func TestRiskPlanLevelsStraddlePrice(t *testing.T) {
 		t.Errorf("stop %.2f is not below the entry", rp.StopLoss)
 	}
 	up["p05"] = 0.01
-	if rp := riskPlan(100, 0.8, up, nil, "BUY"); rp.StopLoss != 0 || rp.RewardRisk != 0 || !strings.Contains(rp.Note, "No stop is given") {
+	if rp := riskPlan(100, 0.8, up, nil, "BUY"); rp.StopLoss != 0 || rp.RewardRisk != 0 || !strings.Contains(rp.Note, "No poor-case price is given") {
 		t.Errorf("no percentile is below the price, yet: %+v", rp)
 	}
 	down := map[string]float64{"p05": -0.5, "p10": -0.4, "p75": -0.01, "p90": 0.02, "p95": 0.05}
@@ -330,5 +330,24 @@ func TestUncalibratedForecastSaysSo(t *testing.T) {
 		if few := n < model.MinPeriods; !h.Available || few != told || few && math.Abs(h.PModel-h.PRaw) > 1e-12 {
 			t.Errorf("%s: %d periods, raw %.4f, shown %.4f, told %v, available %v", h.Key, n, h.PRaw, h.PModel, told, h.Available)
 		}
+	}
+}
+
+// News is noted beside a forecast but doesn't move it, and evidence short of a
+// passed test makes no call.
+func TestNewsAndWeakEvidenceMoveNothing(t *testing.T) {
+	e := testEngine(t, map[string]*market.Series{"TEST": gen("TEST", 1500, 0.0003, 0.015, 1, market.ClassEquity)})
+	p, err := e.begin(t.Context(), "TEST", Options{NoNews: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.arts = []news.Article{{ID: "a", Title: "profits soar", Published: time.Now(), Relevance: 1, Direction: 1, Impact: "high", ScoredBy: "llm"}}
+	e.finish(t.Context(), p, nil, nil)
+	if h := p.rep.Horizons[0]; h.NewsShift <= 0 || h.PUp != h.PModel || p.rep.Method != Method {
+		t.Errorf("news shift %v, chance %v, model %v, method %d", h.NewsShift, h.PUp, h.PModel, p.rep.Method)
+	}
+	weak := model.Validation{Ensemble: model.Metrics{BrierSkill: 0.01, AUC: 0.55, PValue: 0.4, NEffective: 100}}
+	if st, _, sig := classify(weak, 0.8, 0.5); st != "weak" || Called(sig) || sig != "HOLD" {
+		t.Errorf("weak evidence: %s %s", st, sig)
 	}
 }

@@ -30,9 +30,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    logging: # failed sign-ins are logged with an IP address; keep logs short-lived
-      driver: json-file
-      options: { max-size: "20m", max-file: "5" }
+    # Failed sign-ins are logged with an IP address, and the privacy policy says
+    # those go after 30 days. Docker can only drop logs by size, so the server's
+    # journal keeps them and drops them by age (docs/HOSTING.md sets that up).
+    # To try this on a Mac, which has no journal, set LOG_DRIVER=json-file.
+    logging:
+      driver: ${LOG_DRIVER:-journald}
 
   caddy:
     image: caddy:2-alpine

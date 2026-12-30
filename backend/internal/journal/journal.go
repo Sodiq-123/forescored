@@ -410,10 +410,10 @@ func warnings(s *Summary) []Warning {
 		if s.Drawdown <= -0.10 {
 			why = fmt.Sprintf("the account is %s below its peak", pct(-s.Drawdown))
 		}
-		add("red", "Circuit-breaker: halve new position sizes", "Because "+why+". Losing streaks are when judgement is worst and the urge to win it back is strongest. Trade half size until a winning trade (and a new equity high) resets it.")
+		add("red", "Circuit-breaker: sizing sums halved", "Because "+why+". Losing streaks are when judgement is worst and the urge to win it back is strongest. The journal works out new sizes at half until a winning trade (and a new equity high) resets it.")
 	}
 	if s.OpenRiskPct > st.MaxOpenRisk {
-		add("red", "Total risk "+pct(s.OpenRiskPct)+" of the account", fmt.Sprintf("If every open position hit its stop (or went to zero where there is no stop) you would lose %s, above your %s limit. Close or shrink something before adding more.", pct(s.OpenRiskPct), pct(st.MaxOpenRisk)))
+		add("red", "Total risk "+pct(s.OpenRiskPct)+" of the account", fmt.Sprintf("If every open position hit its stop (or went to zero where there is no stop) you would lose %s, above your %s limit. Closing or shrinking a paper position would bring it back under.", pct(s.OpenRiskPct), pct(st.MaxOpenRisk)))
 	} else if len(s.Open) > 0 {
 		add("green", "Total risk "+pct(s.OpenRiskPct)+" of the account", fmt.Sprintf("Within your %s limit for losses if every stop were hit.", pct(st.MaxOpenRisk)))
 	}
@@ -426,9 +426,9 @@ func warnings(s *Summary) []Warning {
 		case r.PriceErr != "":
 			add("amber", name+": no live price", "Valued at the entry price. "+r.PriceErr)
 		case r.StopHit:
-			add("red", name+": stop hit", fmt.Sprintf("Price %.6g is at or below your stop %.6g. The plan you made with a clear head says exit.", r.Price, *r.Stop))
+			add("red", name+": stop hit", fmt.Sprintf("Price %.6g is at or below your stop %.6g. This is the exit you set when you made the plan.", r.Price, *r.Stop))
 		case r.TargetHit:
-			add("green", name+": target reached", fmt.Sprintf("Price %.6g reached your target %.6g. Take profit or raise the stop to protect the gain.", r.Price, *r.Target))
+			add("green", name+": target reached", fmt.Sprintf("Price %.6g reached your target %.6g. This is the target you set when you made the plan.", r.Price, *r.Target))
 		}
 		if r.Stop == nil {
 			lvl := "amber"

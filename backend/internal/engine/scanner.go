@@ -203,7 +203,7 @@ const ErrScanRunning = scanErr("a scan is already running")
 // applyFDR runs a Benjamini–Hochberg false-discovery-rate correction across
 // every item in a scan. Testing 100 assets at p < 0.10 would otherwise let
 // about 10 edgeless assets through by luck. Validated items that fail the
-// correction are demoted to weak, so their BUY or SELL becomes a lean.
+// correction are demoted to weak, so they no longer call a direction.
 func applyFDR(items []ScanItem, alpha float64) {
 	var ps []float64
 	for _, it := range items {
@@ -231,7 +231,7 @@ func applyFDR(items []ScanItem, alpha float64) {
 		it.FDRPass = it.PValue <= cut
 		if !it.FDRPass && it.Status == "validated" {
 			it.Status = "weak"
-			it.Signal = strings.NewReplacer("STRONG BUY", "LEAN UP", "STRONG SELL", "LEAN DOWN", "BUY", "LEAN UP", "SELL", "LEAN DOWN").Replace(it.Signal)
+			it.Signal = "HOLD"
 			it.Conviction /= 2
 			it.Note = fmt.Sprintf("Demoted: p=%.3f is not significant once %d simultaneous tests are accounted for (Benjamini–Hochberg, 10%% FDR).", it.PValue, m)
 		}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/today"
 	"github.com/sodiq/financial-market/backend/internal/token"
@@ -48,6 +49,21 @@ func todayInput(ctx context.Context, st *store.Store, uid int64, now time.Time) 
 			return in, err
 		}
 		in.Assets = append(in.Assets, today.Asset{Symbol: sym, Report: rep}) // rep is nil until the first analysis
+	}
+
+	scored, err := st.LatestScored(ctx, syms)
+	if err != nil {
+		return in, err
+	}
+	for _, p := range scored {
+		if p.RealizedReturn == nil || p.ExitDate == nil {
+			continue
+		}
+		s := today.Scored{Symbol: p.Symbol, Signal: p.Signal, Date: *p.ExitDate, Method: p.Method, PUp: p.PUp, Return: *p.RealizedReturn}
+		if p.PBigger != nil && p.UsualMove != nil && p.BiggerBase != nil && p.SizeTested != nil {
+			s.Size = &engine.SizeView{PBigger: *p.PBigger, Usual: *p.UsualMove, Base: *p.BiggerBase, Tested: *p.SizeTested}
+		}
+		in.Scored = append(in.Scored, s)
 	}
 
 	tokens, err := tokenBriefs(ctx, st, uid)

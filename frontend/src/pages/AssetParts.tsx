@@ -1,84 +1,20 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Link } from 'react-router-dom'
-import { api, type Article, type HorizonForecast, type PlainAnswer, type Report } from '../api'
+import type { Article, HorizonForecast, PlainAnswer, Report } from '../api'
 import { PriceChart } from '../charts'
-import { BackLink, Change, Panel } from '../components'
+import { Panel } from '../components'
 import { ago, fmtDate, money, pct, price, shortDate, shortName, spct } from '../format'
-import { useDismiss } from '../hooks'
+import { hasRange } from '../forecasts/subject'
 import { BusinessPanel, LevelsPanel } from './AssetExtras'
 import { AnalogsTab, BacktestTab, DriversTab, EarningsPanel, EvidencePanel, OptionsPanel, RiskTab, WhyTab } from './Asset'
 import { DEEPER, type DeeperTab } from './assetTabs'
 import type { useCitations } from './citations'
 
 const LABEL: Record<string, string> = { '1d': 'Day', '1w': 'Week', '1m': 'Month', '1y': 'Year' }
-// ---------- header ----------
+// ---------- earnings notice ----------
 
-export function AssetHeader({ report, running, onRun, history, onPick, hasLLM }: {
-  report: Report
-  running: boolean
-  onRun: (llm: boolean, force: boolean) => void
-  history: { id: number; createdAt: string; headline: string }[]
-  onPick: (id: number) => void
-  hasLLM: boolean
-}) {
-  const [watching, setWatching] = useState<boolean | null>(null)
-  const [menu, setMenu] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    api.watchlist().then((w) => setWatching(w.some((x) => x.symbol === report.symbol))).catch(() => setWatching(false))
-  }, [report.symbol])
-  useDismiss(box, () => setMenu(false))
-  return (
-    <div className="stack" style={{ gap: 10 }}>
-      <BackLink fallback="/" />
-      <header className="asset-head">
-        <div>
-          <div className="row" style={{ alignItems: 'baseline', gap: 12 }}>
-            <h1 style={{ fontSize: 36 }}>{shortName(report.name, report.symbol)}</h1>
-            <span className="mono muted small">{report.symbol}{report.exchange ? ` · ${report.exchange}` : ''}</span>
-          </div>
-          <p className="row" style={{ alignItems: 'baseline', gap: 12, marginTop: 6 }}>
-            <span className="mono" style={{ fontSize: 26, fontWeight: 500, letterSpacing: '-0.02em' }}>{money(report.price, report.currency)}</span>
-            <span className="mono"><Change x={report.change1d} /></span>
-            <span className="small faint">
-              Close {shortDate(report.asOf)} · analysed {ago(report.generatedAt)}
-              {history.length > 1 && (
-                <>
-                  {' · '}
-                  <select className="inline-select" aria-label="Earlier analyses" onChange={(e) => onPick(Number(e.target.value))} value={report.id || ''}>
-                    {history.map((x, i) => <option key={x.id} value={x.id}>{i === 0 ? 'Latest analysis' : new Date(x.createdAt).toLocaleString()}</option>)}
-                  </select>
-                </>
-              )}
-            </span>
-          </p>
-        </div>
-        <div className="row" style={{ gap: 8 }}>
-          <button disabled={watching !== false} onClick={() => api.addWatch(report.symbol).then(() => setWatching(true)).catch((e) => alert((e as Error).message))}>
-            {watching ? '✓ On your watchlist' : '+ Watchlist'}
-          </button>
-          <Link className="btn" to={`/research/${encodeURIComponent(report.symbol)}`}>Research</Link>
-          <div className="dropdown" ref={box}>
-            <button onClick={() => setMenu(!menu)} aria-expanded={menu} disabled={running}>
-              {running ? <><span className="spinner" /> Analysing…</> : 'Refresh ▾'}
-            </button>
-            {menu && (
-              <div className="menu">
-                <button onClick={() => { setMenu(false); onRun(false, true) }}>Quick refresh<span className="sub">Prices and model, about a minute</span></button>
-                <button onClick={() => { setMenu(false); onRun(true, true) }}>Full analysis<span className="sub">{hasLLM ? 'Also has the AI analyst read the news' : 'AI analyst not set up on this server'}</span></button>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-    </div>
-  )
-}
-
-// ---------- earnings band ----------
-
-export function EarningsBand({ report }: { report: Report }) {
+/** A report that is due, or has just come out, makes the ranges mean less. */
+export function EarningsNotice({ report }: { report: Report }) {
   const [now] = useState(() => Date.now())
   const e = report.earnings
   if (!e?.covered) return null
@@ -89,91 +25,26 @@ export function EarningsBand({ report }: { report: Report }) {
   if (e.next && e.next.date < today) {
     // The report came out after this analysis was made.
     return (
-      <section className="earn-band">
-        <span className="tag">Earnings since this analysis</span>
-        <span><strong>{name} reported on {shortDate(e.next.date)}, after this analysis was made.</strong> Refresh to include the price reaction.{move}</span>
-      </section>
+      <p className="asset-notice"><b>{name} reported on {shortDate(e.next.date)}, after this analysis was made.</b> Refresh to include the price reaction.{move}</p>
     )
   }
   if (e.next && e.next.barsAway <= 3) {
     const days = Math.round((Date.parse(e.next.date) - Date.parse(today)) / 86400000)
     const when = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `on ${fmtDate(e.next.date, { weekday: 'long' })}`
     return (
-      <section className="earn-band">
-        <span className="tag">Earnings {when}</span>
-        <span><strong>{name} reports {when}{timing(e.next.time)}.</strong>{move}</span>
-      </section>
+      <p className="asset-notice"><b>{name} reports {when}{timing(e.next.time)}.</b>{move}</p>
     )
   }
   const last = e.history[0]
   if (last && (now - Date.parse(last.date)) / 86400000 <= 4) {
     return (
-      <section className="earn-band">
-        <span className="tag">Earnings just out</span>
-        <span><strong>{name} reported on {shortDate(last.date)}.</strong> The price moved {spct(last.reaction)} in reaction{e.reactions >= 4 ? `, against a typical ${pct(e.avgAbsMove)} either way` : ''}.</span>
-      </section>
+      <p className="asset-notice"><b>{name} reported on {shortDate(last.date)}.</b> The price moved {spct(last.reaction)} in reaction{e.reactions >= 4 ? `, against a typical ${pct(e.avgAbsMove)} either way` : ''}.</p>
     )
   }
   return null
 }
 
-// ---------- the short answer ----------
-
 const TESTED_MARK: Record<string, string> = { proven: '✓', weak: '◐', not_proven: '○' }
-
-export function ShortAnswer({ report, h, a, sel, setSel }: { report: Report; h?: HorizonForecast; a?: PlainAnswer; sel: string; setSel: (k: string) => void }) {
-  return (
-    <section className="panel answer">
-      <div className="answer-top">
-        <div style={{ maxWidth: 760 }}>
-          <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>The short answer</p>
-          {h && h.available && a ? (
-            <>
-              <h2 className="answer-say">{a.say}</h2>
-              <p className="answer-more">{a.more}</p>
-            </>
-          ) : (
-            <>
-              <h2 className="answer-say">No forecast for this horizon.</h2>
-              <p className="answer-more">{h?.reason || 'There isn’t enough price history to test one.'}</p>
-            </>
-          )}
-        </div>
-        <HorizonTabs report={report} sel={sel} setSel={setSel} />
-      </div>
-      {h && h.available && a && (
-        <div className="answer-stats">
-          <div>
-            <p className="tag faint">Chance it's higher</p>
-            <p className="mono big">{pct(h.pUp, 0)} <small>usually {pct(h.baseRate, 0)}</small></p>
-          </div>
-          <div>
-            <p className="tag faint">Tested on {shortName(report.name, report.symbol)}</p>
-            <p className={`verdict-sm ${a.tested === 'proven' ? 'up' : ''}`}>{TESTED_MARK[a.tested]} {a.testLabel}</p>
-            <p className="small muted">Right {pct(a.right)} vs {pct(a.guess)} by always guessing “{a.guessWord}”</p>
-          </div>
-          <div>
-            <p className="tag faint">Likely by {shortDate(h.targetDate)}</p>
-            <p className="mono mid">{money(h.priceTargets.p10, report.currency)} – {money(h.priceTargets.p90, report.currency)}</p>
-            <p className="small muted">middle {money(h.priceTargets.p50, report.currency)} · 8 in 10 similar cases</p>
-          </div>
-        </div>
-      )}
-    </section>
-  )
-}
-
-function HorizonTabs({ report, sel, setSel }: { report: Report; sel: string; setSel: (k: string) => void }) {
-  return (
-    <div className="seg" role="tablist" aria-label="How far ahead">
-      {report.horizons.map((x) => (
-        <button key={x.key} role="tab" aria-selected={x.key === sel} className={x.key === sel ? 'on' : ''} disabled={!x.available} onClick={() => setSel(x.key)}>
-          {LABEL[x.key] ?? x.label}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 // ---------- chart with the forecast cone ----------
 
@@ -190,7 +61,7 @@ export function ConeChart({ report, h }: { report: Report; h?: HorizonForecast }
     return () => ro.disconnect()
   }, [])
   const c = report.chart
-  const live = h && h.available ? h : undefined
+  const live = h && hasRange(h) ? h : undefined
   const histN = Math.min(c.close.length, live ? (HIST[live.bars] ?? Math.max(60, live.bars * 4)) : 126)
   const closes = c.close.slice(-histN)
   const dates = c.dates.slice(-histN)
@@ -220,17 +91,17 @@ export function ConeChart({ report, h }: { report: Report; h?: HorizonForecast }
         {ticks.map((t) => (
           <g key={t}>
             <line x1={padL} x2={w - padR} y1={y(t)} y2={y(t)} style={{ stroke: 'var(--border)' }} />
-            <text x={padL + 2} y={y(t) - 5} style={{ fill: 'var(--faint)', fontSize: 11 }}>{price(t)}</text>
+            <text x={padL + 2} y={y(t) - 5} style={{ fill: 'var(--faint)' }}>{price(t)}</text>
           </g>
         ))}
         {live && <path d={`M${x0},${y0}L${x1},${y(live.priceTargets.p90)}L${x1},${y(live.priceTargets.p10)}Z`} style={{ fill: 'var(--band)' }} />}
-        <path d={line} fill="none" style={{ stroke: 'var(--text)' }} strokeWidth={1.6} strokeLinejoin="round" />
-        {live && <path d={`M${x0},${y0}L${x1},${y(live.priceTargets.p50)}`} fill="none" style={{ stroke: 'var(--accent-ink)' }} strokeWidth={1.6} strokeDasharray="4 4" />}
-        <circle cx={x0} cy={y0} r={4.5} style={{ fill: 'var(--panel)', stroke: 'var(--text)' }} strokeWidth={2} />
+        <path d={line} fill="none" style={{ stroke: 'var(--line)' }} strokeWidth={2} strokeLinejoin="round" />
+        {live && <path d={`M${x0},${y0}L${x1},${y(live.priceTargets.p50)}`} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth={1.6} strokeDasharray="4 4" />}
+        <circle cx={x0} cy={y0} r={4.5} style={{ fill: 'var(--panel)', stroke: 'var(--line)' }} strokeWidth={2} />
         {live && (
           <>
             <text x={x1 + 6} y={y(live.priceTargets.p90) + 4} style={{ fill: 'var(--muted)' }}>{price(live.priceTargets.p90)}</text>
-            <text x={x1 + 6} y={y(live.priceTargets.p50) + 4} style={{ fill: 'var(--accent-ink)', fontWeight: 600 }}>{price(live.priceTargets.p50)}</text>
+            <text x={x1 + 6} y={y(live.priceTargets.p50) + 4} style={{ fill: 'var(--ink)', fontWeight: 600 }}>{price(live.priceTargets.p50)}</text>
             <text x={x1 + 6} y={y(live.priceTargets.p10) + 4} style={{ fill: 'var(--muted)' }}>{price(live.priceTargets.p10)}</text>
             <text x={x1} y={H - 6} textAnchor="end" style={{ fill: 'var(--faint)' }}>{shortDate(live.targetDate)}</text>
           </>
@@ -261,7 +132,7 @@ export function HorizonRows({ report, sel, setSel }: { report: Report; sel: stri
         x.available ? (
           <button key={x.key} className={`hrow ${x.key === sel ? 'on' : ''}`} aria-pressed={x.key === sel} onClick={() => setSel(x.key)}>
             <span className="hl">{LABEL[x.key] ?? x.label}</span>
-            <span className="mono small muted">{money(x.priceTargets.p10, report.currency)} – {money(x.priceTargets.p90, report.currency)}</span>
+            <span className="mono small muted">{hasRange(x) ? `${money(x.priceTargets.p10, report.currency)} – ${money(x.priceTargets.p90, report.currency)}` : 'No range'}</span>
             <span className="mono">{pct(x.pUp, 0)} <small className="faint">vs {pct(x.baseRate, 0)}</small></span>
           </button>
         ) : (
@@ -285,6 +156,7 @@ export function WhyCard({ a }: { a?: PlainAnswer }) {
   return (
     <section className="panel pad-card stack" style={{ gap: 14 }}>
       <h2>Why, in plain words</h2>
+      <p>{a.more}</p>
       {list.map((r, i) => (
         <div key={r.lead} className="reason"><span className="n">{i + 1}</span><span><strong>{r.lead}</strong>{r.text}</span></div>
       ))}
@@ -470,7 +342,7 @@ function TrackTab({ report, h, a }: { report: Report; h?: HorizonForecast; a?: P
             <thead><tr><th>Horizon</th><th className="r hide-phone">Tests</th><th className="r">Right</th><th className="r">Guessing</th><th>Verdict</th></tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.key} style={r.key === a?.key ? { background: 'var(--tint)' } : undefined}>
+                <tr key={r.key} className={r.key === a?.key ? 'now' : undefined}>
                   <td>{LABEL[r.key] ?? r.key}</td>
                   <td className="num r hide-phone">{r.tests.toLocaleString()}</td>
                   <td className="num r">{pct(r.right)}</td>
@@ -500,9 +372,9 @@ function PlanTab({ report, h }: { report: Report; h: HorizonForecast }) {
       <div className="stack" style={{ gap: 14 }}>
         <p style={{ maxWidth: 760, lineHeight: 1.6 }}>
           {h.risk.suggestedSize > 0
-            ? <>The model suggests a position of up to <strong>{pct(h.risk.suggestedSize)}</strong> of trading capital for this horizon.</>
-            : <><strong>No position suggested{tested ? '' : ': there’s no tested signal'}.</strong> </>}{' '}
-          If you already hold it, the lower edge of the range, about <strong className="mono">{money(h.priceTargets.p10, report.currency)}</strong> ({spct(h.returnRange.p10)}), is a reasonable place to decide in advance where you'd sell. Only 1 in 10 similar cases ended below it.
+            ? <>The quarter-Kelly formula, a textbook way to size a position, gives <strong>{pct(h.risk.suggestedSize)}</strong> of trading capital here. It’s a sum, not a recommendation.</>
+            : <><strong>No sizing figure here{tested ? '' : ': the forecast isn’t from a tested model'}.</strong></>}{' '}
+          {hasRange(h) && <>The lower edge of the range is about <strong className="mono">{money(h.priceTargets.p10, report.currency)}</strong> ({spct(h.returnRange.p10)}): only 1 in 10 similar cases ended below it. Some people use a level like that to decide in advance where they’d sell.</>}
         </p>
         <RiskTab h={h} report={report} />
       </div>

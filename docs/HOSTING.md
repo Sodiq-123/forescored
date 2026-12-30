@@ -94,7 +94,8 @@ crontab -e
 ./backup.sh                                    # run one now to check it works
 ```
 
-Backups are kept 14 days on the server and copied to the remote. **Test a restore** once, into a scratch database,
+Backups are kept 14 days, on the server and on the remote. If the remote keeps old versions of deleted files, turn that
+off or limit it to a day, or deleted accounts will outlive what the privacy policy says. **Test a restore** once, into a scratch database,
 before you rely on them.
 
 ## 5. Monitoring
@@ -112,7 +113,14 @@ The schema updates itself on start. Take a backup first (`./backup.sh`).
 
 ## Notes
 
-- **Logs** are rotated by Docker (5 files of 20 MB). Failed sign-ins are logged with an IP address, so keep them
-  short-lived, as the privacy policy says.
+- **Logs** go to the server's journal, because failed sign-ins are logged with an IP address and the privacy policy
+  promises to delete those after 30 days. Set that limit once, before the first start (`docker compose logs` still
+  works):
+
+  ```bash
+  sudo mkdir -p /etc/systemd/journald.conf.d
+  printf '[Journal]\nStorage=persistent\nMaxRetentionSec=29day\nMaxFileSec=1day\n' | sudo tee /etc/systemd/journald.conf.d/retention.conf
+  sudo systemctl restart systemd-journald
+  ```
 - **Before going public**, put the terms of use and privacy policy (drafts in `docs/legal/`) on the site, after a
   lawyer has reviewed them.

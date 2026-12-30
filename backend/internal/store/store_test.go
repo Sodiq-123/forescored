@@ -163,6 +163,38 @@ func TestPredictionsResolveOnce(t *testing.T) {
 	}
 }
 
+func TestLatestScored(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	for i, d := range []string{"2024-01-02", "2024-01-03", "2024-01-04"} { // the last one isn't scored
+		for _, sym := range []string{"AAPL", "SPY"} {
+			if err := st.SaveReport(ctx, &engine.Report{Symbol: sym, AsOf: d, GeneratedAt: time.Now().UTC(), Horizons: []engine.HorizonForecast{
+				{Key: "1d", Bars: 1, TargetDate: d, Available: true}, {Key: "1w", Bars: 5, TargetDate: d, Available: true}}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i == 2 {
+			break
+		}
+		due, err := st.DuePredictions(ctx, "2024-01-09")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range due {
+			if err := st.ResolvePrediction(ctx, p.ID, []string{"2024-01-03", "2024-01-04"}[i], float64(i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got, err := st.LatestScored(ctx, []string{"AAPL", "NVDA"})
+	if err != nil || len(got) != 1 || got[0].Symbol != "AAPL" || got[0].Horizon != "1d" || *got[0].ExitDate != "2024-01-04" {
+		t.Errorf("latest scored = %+v (%v)", got, err)
+	}
+	if got, err := st.LatestScored(ctx, nil); err != nil || len(got) != 0 {
+		t.Errorf("no symbols = %+v (%v)", got, err)
+	}
+}
+
 // Rerunning an analysis on the same prices must not replace a bad call or count
 // it twice, whichever of the two is scored first.
 func TestFirstForecastOfADayCounts(t *testing.T) {
@@ -324,4 +356,37 @@ func together(n int, f func(i int) error) []error {
 	close(start)
 	wg.Wait()
 	return errs
+}
+
+// Forecasts for the track record are kept without a report, and never beside
+// one already made from the same day's prices.
+func TestSavePredictionsOncePerDay(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	rep := func(day string, pUp float64) *engine.Report {
+		return &engine.Report{Symbol: "SPY", AsOf: day, GeneratedAt: time.Now().UTC(), Method: engine.Method, Horizons: []engine.HorizonForecast{
+			{Key: "1d", Bars: 1, TargetDate: "2024-01-09", Available: true, PUp: pUp, Signal: "HOLD", Status: "weak", Size: &engine.SizeView{Usual: 0.01, PBigger: 0.6, Base: 0.5, Tested: true}}}}
+	}
+	for _, r := range []*engine.Report{rep("2024-01-02", 0.6), rep("2024-01-02", 0.9), rep("2024-01-03", 0.7)} {
+		if err := st.SavePredictions(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open, err := st.OpenPredictions(ctx, 10)
+	if err != nil || len(open) != 2 {
+		t.Fatalf("open: %+v %v", open, err)
+	}
+	p := open[1]
+	if p.PUp != 0.6 || p.ReportID != 0 || p.Method != engine.Method || p.PBigger == nil || *p.PBigger != 0.6 || !*p.SizeTested {
+		t.Errorf("first forecast of the day: %+v", p)
+	}
+	if ok, err := st.ForecastFrom(ctx, "SPY", "2024-01-03"); err != nil || !ok {
+		t.Errorf("forecast from the 3rd: %v %v", ok, err)
+	}
+	if ok, _ := st.ForecastFrom(ctx, "SPY", "2024-01-04"); ok {
+		t.Error("no forecast was made from the 4th")
+	}
+	if _, err := st.LatestReport(ctx, "SPY"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("there should be no report: %v", err)
+	}
 }

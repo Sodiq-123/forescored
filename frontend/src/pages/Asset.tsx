@@ -3,14 +3,26 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useMe } from '../session'
 import { api, ApiError, track, type HorizonForecast, type Report, type Status } from '../api'
 import { CalibrationChart, EquityChart } from '../charts'
-import { AnalystCard, AssetHeader, ConeChart, Deeper, EarningsBand, HorizonRows, NewsList, ShortAnswer, WhyCard } from './AssetParts'
+import { Actions } from '../asset/Actions'
+import { Backing } from '../asset/Backing'
+import { backing } from '../asset/backingRows'
+import { Earlier } from '../asset/Earlier'
+import type { Tried } from '../asset/Field'
+import { HeldLately } from '../asset/Held'
+import { Top } from '../asset/Top'
+import '../asset/asset.css'
+import { dayMonth, fullDay } from '../forecasts/days'
+import { fromReport, hasRange } from '../forecasts/subject'
+import { HORIZONS, type HorizonKey } from '../stage/forecast'
+import { AnalystCard, ConeChart, Deeper, EarningsNotice, HorizonRows, NewsList, WhyCard } from './AssetParts'
 import { DEEPER, type DeeperTab } from './assetTabs'
 import { useCitations } from './citations'
-import { DriverList, Loading, Panel, ProbBar, SignalBadge, Stat, StatusBadge } from '../components'
-import { fmtDate, pct, pp, pressable, price, signalText, spct, tone } from '../format'
+import { DriverList, Panel, ProbBar, SignalBadge, Stat, StatusBadge } from '../components'
+import { pct, pp, pressable, price, signalText, spct, tone } from '../format'
 import { useLatest } from '../hooks'
 
 const OLD_TABS: Record<string, DeeperTab> = { Why: 'reasoning', Drivers: 'drivers', Analogs: 'sim', Backtest: 'track', 'Risk plan': 'plan' }
+const NONE: string[] = []
 const EMPTY = { news: { articles: [] }, bullCase: [], bearCase: [], catalysts: [], risks: [], narrative: '' } as unknown as Report
 
 /** Each asset gets its own page state, so an analysis still running for the
@@ -33,8 +45,9 @@ function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
     if (t === 'tech' || t === 'drivers' || t === 'reasoning') track('detail', sym)
     setParams((p) => { p.set('tab', t); return p }, { replace: true })
   }
-  // Open on the person's own horizon when this asset has a forecast for it.
-  const sel = params.get('h') ?? (report?.horizons.find((x) => x.key === settings.horizon)?.available ? settings.horizon : '1d')
+  // Open on the person's own horizon unless a link says otherwise.
+  const asked = params.get('h') as HorizonKey
+  const sel = HORIZONS.includes(asked) ? asked : settings.horizon
   const setSel = (h: string) => setParams((p) => { p.set('h', h); return p }, { replace: true })
   const [history, setHistory] = useState<{ id: number; createdAt: string; headline: string }[]>([])
   // Links like /asset/NVDA#earnings jump to that panel once the report is in.
@@ -83,49 +96,76 @@ function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
   const h = useMemo(() => report?.horizons.find((x) => x.key === sel), [report, sel])
   const plainFor = useMemo(() => report?.plain?.find((x) => x.key === sel), [report, sel])
   const cites = useCitations(report ?? EMPTY)
+  const subject = useMemo(() => report && fromReport(report), [report])
+  const rows = useMemo(() => (report && subject ? backing(subject, sel, h, report.class) : []), [report, subject, sel, h])
+  const [tried, setTried] = useState<Tried | null>(null)
 
-  if (!report) {
-    return running || !err ? (
-      <Loading label={`Analysing ${sym}: downloading full price history, benchmark and macro series, running walk-forward validation on 4 horizons and reading the latest news${status?.llm ? ' with the AI analyst' : ''}. This can take up to a couple of minutes.`} />
-    ) : (
-      <div className="callout bad">
-        Could not analyse {sym}: {err}
-        <div style={{ marginTop: 8 }}>
-          <button onClick={() => run(true, true)}>Try again</button>
-        </div>
-      </div>
+  if (!report || !subject) {
+    return (
+      <div className="sky asset-top"><div className="wrap">
+        <header className="asset-title"><h1>{sym}</h1></header>
+        {running || !err ? (
+          <>
+            <p className="asset-says" role="status">{running ? 'Working on the first forecast. It can take up to a couple of minutes.' : 'Getting the forecast…'}</p>
+            {running && <p className="soft">We’re reading its whole price history, testing the models on it{status?.llm ? ', and having the AI analyst read the news' : ' and reading the news'}.</p>}
+          </>
+        ) : (
+          <>
+            <p className="asset-says" role="alert">We couldn’t get a forecast for {sym}. {err}</p>
+            <button onClick={() => run(true, true)}>Try again</button>
+          </>
+        )}
+      </div></div>
     )
   }
 
+  const day = subject.outlooks['1d']
+  const earlier = history.length > 1 && (
+    <select className="inline-select" aria-label="Earlier analyses" onChange={(e) => pick(Number(e.target.value))} value={report.id || ''}>
+      {history.map((x, i) => <option key={x.id} value={x.id}>{i === 0 ? 'Latest analysis' : new Date(x.createdAt).toLocaleString()}</option>)}
+    </select>
+  )
   return (
     <>
-      <AssetHeader report={report} running={running} onRun={run} history={history} onPick={pick} hasLLM={!!status?.llm} />
-      {err && <div className="callout bad">{err}</div>}
-      {report.warnings && report.warnings.length > 0 && (
-        <div className="callout warn">
-          <strong>Data notes</strong>
-          <ul>{report.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+      <Top
+        report={report} subject={subject} horizon={sel} onHorizon={setSel} tried={tried} onTry={setTried} earlier={earlier}
+        actions={<Actions symbol={report.symbol} running={running} hasLLM={!!status?.llm} onRun={run} />}
+        notice={<>
+          {err && <p className="asset-notice" role="alert"><b>That didn’t work.</b> {err}</p>}
+          <EarningsNotice report={report} />
+        </>}
+      />
+      <div className="wrap asset-more">
+        {sel === '1d' && day && <HeldLately name={subject.name} closes={report.chart.close} dates={report.chart.dates} range={day} />}
+        <Backing rows={rows} crossed={tried?.crossed.map((c) => c.id) ?? NONE} />
+        {report.warnings && report.warnings.length > 0 && (
+          <div className="callout warn">
+            <strong>Data notes</strong>
+            <ul>{report.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+          </div>
+        )}
+        <section className="chart-card">
+          <div style={{ minWidth: 0 }}>
+            <h2>The longer view{h?.available ? `, to ${sel === '1y' ? fullDay(h.targetDate) : dayMonth(h.targetDate)}` : ''}</h2>
+            <p className="soft">{!h?.available ? 'We have no forecast this far ahead.' : hasRange(h) ? 'The shaded part is where 8 in 10 similar past cases ended up. The dashed line is the middle one.' : NO_RANGE}</p>
+            <ConeChart report={report} h={h} />
+          </div>
+          <HorizonRows report={report} sel={sel} setSel={setSel} />
+        </section>
+        <div className={`why-grid ${report.usedLlm && (report.bullCase?.length || report.bearCase?.length) ? '' : 'one'}`}>
+          <WhyCard key={sel} a={plainFor} />
+          <AnalystCard report={report} cites={cites} />
         </div>
-      )}
-      <EarningsBand report={report} />
-      <ShortAnswer report={report} h={h} a={plainFor} sel={sel} setSel={setSel} />
-      <section className="panel chart-card">
-        <div style={{ minWidth: 0 }}>
-          <h2>Price{h?.available ? `, and where it could be by ${fmtDate(h.targetDate)}` : ''}</h2>
-          <p className="small muted" style={{ margin: '4px 0 14px' }}>{h?.available ? 'The shaded cone is where 8 in 10 similar past cases ended up. The dashed line is the middle one.' : 'No forecast for this horizon.'}</p>
-          <ConeChart report={report} h={h} />
-        </div>
-        <HorizonRows report={report} sel={sel} setSel={setSel} />
-      </section>
-      <div className={`why-grid ${report.usedLlm && (report.bullCase?.length || report.bearCase?.length) ? '' : 'one'}`}>
-        <WhyCard key={sel} a={plainFor} />
-        <AnalystCard report={report} cites={cites} />
+        <Deeper report={report} h={h} a={plainFor} tab={tab} setTab={setTab} />
+        <NewsList report={report} cites={cites} />
+        {report.class !== 'crypto' && <p className="soft sm">Past closes are adjusted for dividends.</p>}
       </div>
-      <Deeper report={report} h={h} a={plainFor} tab={tab} setTab={setTab} />
-      <NewsList report={report} cites={cites} />
+      <Earlier symbol={report.symbol} horizon={sel} />
     </>
   )
 }
+
+const NO_RANGE = 'We leave out the price range here, because it doesn’t agree with the chance of a rise.'
 
 export function HorizonCard({ h, selected, onClick, currency }: { h: HorizonForecast; selected: boolean; onClick: () => void; currency: string }) {
   if (!h.available) {
@@ -211,7 +251,7 @@ export function WhyTab({ h }: { h: HorizonForecast; report?: Report }) {
           {h.pCross != null && <><dt>Cross-asset model</dt><dd>{pct(h.pCross)}</dd></>}
           <dt>Equal-weight blend</dt><dd>{pct(h.pRaw)}</dd>
           <dt title={h.calibrationNote}>{h.calibrationNote ? 'Not calibrated: too little evidence' : 'After calibration'}</dt><dd>{pct(h.pModel)}</dd>
-          <dt>News overlay</dt><dd className={tone(h.newsShift)}>{pp(h.newsShift)}</dd>
+          <dt>{h.pUp === h.pModel && h.newsShift !== 0 ? 'News would add (not counted)' : 'News'}</dt><dd className={tone(h.newsShift)}>{pp(h.newsShift)}</dd>
           <dt><strong>Final</strong></dt><dd><strong>{pct(h.pUp)}</strong></dd>
         </dl>
         <h3 style={{ marginTop: 10 }}>Conviction {h.conviction}/100</h3>
@@ -256,18 +296,20 @@ export function AnalogsTab({ h }: { h: HorizonForecast; report?: Report }) {
         <Stat label="Median outcome" value={spct(h.analogs.medianReturn)} tone={tone(h.analogs.medianReturn)} hint="scaled to today's volatility" />
         <Stat label="Mean outcome" value={spct(h.analogs.meanReturn)} tone={tone(h.analogs.meanReturn)} />
       </div>
-      <table>
-        <thead><tr><th>Date</th><th className="r">Similarity</th><th className="r">What happened next ({h.bars} bars)</th></tr></thead>
-        <tbody>
-          {h.analogs.examples?.map((a) => (
-            <tr key={a.date}>
-              <td className="mono">{a.date}</td>
-              <td className="num r">{pct(a.similarity, 0)}</td>
-              <td className={`num r ${tone(a.return)}`}>{spct(a.return)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th className="r">Similarity</th><th className="r">What happened next ({h.bars} bars)</th></tr></thead>
+          <tbody>
+            {h.analogs.examples?.map((a) => (
+              <tr key={a.date}>
+                <td className="mono">{a.date}</td>
+                <td className="num r">{pct(a.similarity, 0)}</td>
+                <td className={`num r ${tone(a.return)}`}>{spct(a.return)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
@@ -293,63 +335,69 @@ export function BacktestTab({ h }: { h: HorizonForecast; report?: Report }) {
         </div>
         <div>
           <h3 style={{ marginBottom: 6 }}>Accuracy by confidence level</h3>
-          <table>
-            <thead><tr><th>Confidence ≥</th><th className="r">Forecasts</th><th className="r">Share of days</th><th className="r">Hit rate</th></tr></thead>
-            <tbody>
-              {v.confidence.map((r) => (
-                <tr key={r.minEdge} style={h.trackAtConfidence?.minEdge === r.minEdge ? { background: 'var(--accent-bg)' } : undefined}>
-                  <td className="num">{pct(0.5 + r.minEdge, 1)} / {pct(0.5 - r.minEdge, 1)}</td>
-                  <td className="num r">{r.n.toLocaleString()}</td>
-                  <td className="num r">{pct(r.coverage, 0)}</td>
-                  <td className={`num r ${r.accuracy > v.ensemble.baseAccuracy ? 'up' : ''}`}>{r.n ? pct(r.accuracy) : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="tiny faint" style={{ marginTop: 6 }}>Highlighted row = today's confidence level.</p>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Confidence ≥</th><th className="r">Forecasts</th><th className="r">Share of days</th><th className="r">Hit rate</th></tr></thead>
+              <tbody>
+                {v.confidence.map((r) => (
+                  <tr key={r.minEdge} className={h.trackAtConfidence?.minEdge === r.minEdge ? 'now' : undefined}>
+                    <td className="num">{pct(0.5 + r.minEdge, 1)} / {pct(0.5 - r.minEdge, 1)}</td>
+                    <td className="num r">{r.n.toLocaleString()}</td>
+                    <td className="num r">{pct(r.coverage, 0)}</td>
+                    <td className={`num r ${r.accuracy > v.ensemble.baseAccuracy ? 'up' : ''}`}>{r.n ? pct(r.accuracy) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="tiny faint" style={{ marginTop: 6 }}>The row in bold is today’s confidence level.</p>
         </div>
       </div>
       <div>
         <h3 style={{ marginBottom: 6 }}>Would trading these signals have made money?</h3>
         <p className="small muted" style={{ marginBottom: 8 }}>
           Long when P(up) {'>'} {pct(0.5 + v.strategy.threshold)}, otherwise in cash; non-overlapping {h.bars}-bar holds; {pct(v.strategy.costPerTrade, 2)} cost per trade.
-          <span style={{ color: 'var(--accent-ink)' }}> ━ strategy</span> <span className="faint">━ buy & hold</span>
+          Solid line: the strategy. Dashed: buy and hold.
         </p>
         {v.strategy.equity && <EquityChart equity={v.strategy.equity} buyHold={v.strategy.buyHold ?? []} dates={v.strategy.dates ?? []} />}
-        <table style={{ marginTop: 10 }}>
-          <thead><tr><th /><th className="r">Total return</th><th className="r">CAGR</th><th className="r">Sharpe</th><th className="r">Max drawdown</th><th className="r">Time invested</th><th className="r">Win rate</th></tr></thead>
-          <tbody>
-            <tr>
-              <td>Model signals</td>
-              <td className="num r">{spct(v.strategy.totalReturn, 0)}</td>
-              <td className="num r">{spct(v.strategy.cagr)}</td>
-              <td className="num r">{v.strategy.sharpe.toFixed(2)}</td>
-              <td className="num r down">{pct(v.strategy.maxDrawdown)}</td>
-              <td className="num r">{pct(v.strategy.exposure, 0)}</td>
-              <td className="num r">{pct(v.strategy.winRate)}</td>
-            </tr>
-            <tr>
-              <td className="muted">Buy & hold</td>
-              <td className="num r muted">{spct(v.strategy.buyHoldReturn, 0)}</td>
-              <td className="num r muted">{spct(v.strategy.buyHoldCagr)}</td>
-              <td className="num r muted">{v.strategy.buyHoldSharpe.toFixed(2)}</td>
-              <td className="num r muted">{pct(v.strategy.buyHoldMaxDrawdown)}</td>
-              <td className="num r muted">100%</td>
-              <td className="num r muted">—</td>
-            </tr>
-          </tbody>
-        </table>
+        <div className="table-wrap" style={{ marginTop: 10 }}>
+          <table>
+            <thead><tr><th /><th className="r">Total return</th><th className="r">CAGR</th><th className="r">Sharpe</th><th className="r">Max drawdown</th><th className="r">Time invested</th><th className="r">Win rate</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>Model signals</td>
+                <td className="num r">{spct(v.strategy.totalReturn, 0)}</td>
+                <td className="num r">{spct(v.strategy.cagr)}</td>
+                <td className="num r">{v.strategy.sharpe.toFixed(2)}</td>
+                <td className="num r down">{pct(v.strategy.maxDrawdown)}</td>
+                <td className="num r">{pct(v.strategy.exposure, 0)}</td>
+                <td className="num r">{pct(v.strategy.winRate)}</td>
+              </tr>
+              <tr>
+                <td className="muted">Buy & hold</td>
+                <td className="num r muted">{spct(v.strategy.buyHoldReturn, 0)}</td>
+                <td className="num r muted">{spct(v.strategy.buyHoldCagr)}</td>
+                <td className="num r muted">{v.strategy.buyHoldSharpe.toFixed(2)}</td>
+                <td className="num r muted">{pct(v.strategy.buyHoldMaxDrawdown)}</td>
+                <td className="num r muted">100%</td>
+                <td className="num r muted">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
       <details>
         <summary>Component models</summary>
-        <table style={{ marginTop: 8 }}>
-          <thead><tr><th>Model</th><th className="r">Hit rate</th><th className="r">Brier skill</th><th className="r">AUC</th><th className="r">Log loss</th></tr></thead>
-          <tbody>
-            {([['Ensemble', v.ensemble], ['Linear factor (logistic)', v.logistic], ['Historical analogs (k-NN)', v.analogs], ...(v.external ? [['Cross-asset model (on this asset)', v.external] as const] : [])] as const).map(([n, m]) => (
-              <tr key={n}><td>{n}</td><td className="num r">{pct(m.accuracy)}</td><td className="num r">{spct(m.brierSkill, 2)}</td><td className="num r">{m.auc.toFixed(3)}</td><td className="num r">{m.logLoss.toFixed(4)}</td></tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap" style={{ marginTop: 8 }}>
+          <table>
+            <thead><tr><th>Model</th><th className="r">Hit rate</th><th className="r">Brier skill</th><th className="r">AUC</th><th className="r">Log loss</th></tr></thead>
+            <tbody>
+              {([['Ensemble', v.ensemble], ['Linear factor (logistic)', v.logistic], ['Historical analogs (k-NN)', v.analogs], ...(v.external ? [['Cross-asset model (on this asset)', v.external] as const] : [])] as const).map(([n, m]) => (
+                <tr key={n}><td>{n}</td><td className="num r">{pct(m.accuracy)}</td><td className="num r">{spct(m.brierSkill, 2)}</td><td className="num r">{m.auc.toFixed(3)}</td><td className="num r">{m.logLoss.toFixed(4)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <p className="tiny faint" style={{ marginTop: 6 }}>Training rows {v.trainRows.toLocaleString()} · ridge λ {v.lambda.toFixed(1)}</p>
       </details>
     </div>
@@ -375,17 +423,17 @@ export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
   return (
     <div className="stack">
       <div className="grid grid-4">
-        <Stat label="Entry (last price)" value={price(report.price)} hint={report.currency} />
-        <Stat label="Stop loss" value={stopLoss > 0 ? price(stopLoss) : '—'} tone={stopLoss > 0 ? 'down' : ''} hint={levelHint(stopLoss, h, report)} />
-        <Stat label="Take profit" value={takeProfit > 0 ? price(takeProfit) : '—'} tone={takeProfit > 0 ? 'up' : ''} hint={levelHint(takeProfit, h, report)} />
-        <Stat label="Reward : risk" value={rewardRisk > 0 ? rewardRisk.toFixed(2) : '—'} />
+        <Stat label="Last price" value={price(report.price)} hint={report.currency} />
+        <Stat label="Poor-case price" value={stopLoss > 0 ? price(stopLoss) : '—'} tone={stopLoss > 0 ? 'down' : ''} hint={levelHint(stopLoss, h, report)} />
+        <Stat label="Good-case price" value={takeProfit > 0 ? price(takeProfit) : '—'} tone={takeProfit > 0 ? 'up' : ''} hint={levelHint(takeProfit, h, report)} />
+        <Stat label="Good case : poor case" value={rewardRisk > 0 ? rewardRisk.toFixed(2) : '—'} />
       </div>
       <div className="grid grid-3">
-        <Stat label="Size that risks 1% of your account" value={onePctSize > 0 ? pct(Math.min(onePctSize, 0.2)) : '—'} hint={onePctSize <= 0 ? undefined : onePctSize > 0.2 ? `${pct(onePctSize)} by the stop alone, capped at a 20% max position` : 'if the stop is hit you lose 1% of the account'} />
-        <Stat label="Suggested position size" value={pct(h.risk.suggestedSize)} hint="of trading capital (quarter-Kelly, capped at 20%)" />
-        <Stat label="Full Kelly (reference only)" value={pct(h.risk.kellyFraction)} hint="never trade full Kelly: estimates are noisy" />
+        <Stat label="Size where the poor case costs 1%" value={onePctSize > 0 ? pct(Math.min(onePctSize, 0.2)) : '—'} hint={onePctSize <= 0 ? undefined : onePctSize > 0.2 ? `${pct(onePctSize)} from the poor case alone, capped at 20%` : 'of an account, if the price ends at the poor case'} />
+        <Stat label="Quarter-Kelly figure" value={h.risk.suggestedSize > 0 ? pct(h.risk.suggestedSize) : '—'} hint="a textbook sum, capped at 20%; not a recommendation" />
+        <Stat label="Full Kelly (for comparison)" value={h.risk.suggestedSize > 0 ? pct(h.risk.kellyFraction) : '—'} hint="too aggressive: the inputs are estimates" />
       </div>
-      <p className="small muted">{h.risk.note} The 1% rule works for any signal: position = 1% of the account ÷ the distance to the stop. A wide stop means a small position.</p>
+      <p className="small muted">{h.risk.note} The 1% sum works for any forecast: 1% of the account ÷ the distance to the poor case. A wide range gives a small size. None of this takes your situation into account.</p>
       {h.vol && (
         <div className="grid grid-4">
           <Stat label="Forecast daily move" value={`±${pct(h.vol.daily, 2)}`} hint={`63-day history ±${pct(h.vol.naiveDaily, 2)}; long-run ±${pct(h.vol.longRunDaily, 2)}`} />
@@ -395,14 +443,16 @@ export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
         </div>
       )}
       {h.vol && <p className="small muted">{h.vol.note}</p>}
-      <div className="row"><Link className="btn" to={`/journal?${plan}`}>Record a paper trade with this plan →</Link></div>
-      <table>
-        <thead><tr><th>Outcome percentile</th>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <th key={k} className="r">{k.replace('p', '')}th</th>)}</tr></thead>
-        <tbody>
-          <tr><td className="muted">Return</td>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <td key={k} className={`num r ${tone(h.returnRange[k])}`}>{spct(h.returnRange[k])}</td>)}</tr>
-          <tr><td className="muted">Price</td>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <td key={k} className="num r">{price(h.priceTargets[k])}</td>)}</tr>
-        </tbody>
-      </table>
+      <div className="row"><Link className="btn" to={`/journal?${plan}`}>Record a paper trade with these levels →</Link></div>
+      {!hasRange(h) ? <p className="small muted">{NO_RANGE}</p> : <div className="table-wrap">
+        <table>
+          <thead><tr><th>Outcome percentile</th>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <th key={k} className="r">{k.replace('p', '')}th</th>)}</tr></thead>
+          <tbody>
+            <tr><td className="muted">Return</td>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <td key={k} className={`num r ${tone(h.returnRange[k])}`}>{spct(h.returnRange[k])}</td>)}</tr>
+            <tr><td className="muted">Price</td>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <td key={k} className="num r">{price(h.priceTargets[k])}</td>)}</tr>
+          </tbody>
+        </table>
+      </div>}
     </div>
   )
 }
@@ -487,22 +537,24 @@ export function EarningsPanel({ report }: { report: Report }) {
           <Stat label="Drift after beat / miss" value={e.driftBeat != null || e.driftMiss != null ? `${spct(e.driftBeat)} / ${spct(e.driftMiss)}` : '—'} hint="average 20-day move after the reaction" />
         </div>
         {e.history.length > 0 && (
-          <table>
-            <thead><tr><th>Date</th><th>Timing</th><th className="r">EPS</th><th className="r">Consensus</th><th className="r">Surprise</th><th className="r">Price reaction</th><th className="r">Next 20 days</th></tr></thead>
-            <tbody>
-              {e.history.map((x) => (
-                <tr key={x.date}>
-                  <td className="mono">{x.date}</td>
-                  <td className="small muted">{timing(x.time)}</td>
-                  <td className="num r">{x.eps != null ? x.eps.toFixed(2) : '—'}</td>
-                  <td className="num r muted">{x.forecast != null ? x.forecast.toFixed(2) : '—'}</td>
-                  <td className={`num r ${tone(x.surprisePct ?? 0)}`}>{x.surprisePct != null ? `${x.surprisePct >= 0 ? '+' : ''}${x.surprisePct.toFixed(1)}%` : '—'}</td>
-                  <td className={`num r ${tone(x.reaction)}`}>{spct(x.reaction)}</td>
-                  <td className={`num r ${tone(x.drift20 ?? 0)}`}>{spct(x.drift20)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Date</th><th>Timing</th><th className="r">EPS</th><th className="r">Consensus</th><th className="r">Surprise</th><th className="r">Price reaction</th><th className="r">Next 20 days</th></tr></thead>
+              <tbody>
+                {e.history.map((x) => (
+                  <tr key={x.date}>
+                    <td className="mono">{x.date}</td>
+                    <td className="small muted">{timing(x.time)}</td>
+                    <td className="num r">{x.eps != null ? x.eps.toFixed(2) : '—'}</td>
+                    <td className="num r muted">{x.forecast != null ? x.forecast.toFixed(2) : '—'}</td>
+                    <td className={`num r ${tone(x.surprisePct ?? 0)}`}>{x.surprisePct != null ? `${x.surprisePct >= 0 ? '+' : ''}${x.surprisePct.toFixed(1)}%` : '—'}</td>
+                    <td className={`num r ${tone(x.reaction)}`}>{spct(x.reaction)}</td>
+                    <td className={`num r ${tone(x.drift20 ?? 0)}`}>{spct(x.drift20)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </Panel>

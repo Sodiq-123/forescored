@@ -104,7 +104,7 @@ func TestFDRDemotesMarginalResults(t *testing.T) {
 		items = append(items, ScanItem{Signal: "HOLD", Status: "no_edge", PValue: 0.3 + 0.035*float64(i)})
 	}
 	applyFDR(items, 0.10)
-	if !items[0].FDRPass || items[0].Signal != "STRONG BUY" || items[1].Signal != "LEAN UP" {
+	if !items[0].FDRPass || items[0].Signal != "STRONG BUY" || items[1].Signal != "HOLD" {
 		t.Fatalf("strong result should survive: %+v", items[0])
 	}
 	if items[1].FDRPass || items[1].Status != "weak" {

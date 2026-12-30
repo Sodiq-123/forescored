@@ -127,6 +127,22 @@ export interface HorizonForecast {
   earningsInside: boolean
   earningsNote?: string
   options?: { expiry: string; impliedMove: number; impliedVol: number; modelMove: number }
+  size?: SizeView
+}
+
+/** The forecast of how far the price will move, whichever way. */
+export interface SizeView {
+  usual: number // absolute log return
+  pBigger: number // chance of a bigger move than that
+  base: number // what a guess that ignores current conditions would say
+  tested: boolean // false: the model hasn't beaten guessing here, so it makes no call
+  right: number
+  guess: number
+  n: number
+  assets: number
+  testFrom: string
+  testTo: string
+  bigger?: boolean // we say to expect a bigger move than usual; missing from older reports
 }
 
 export interface VolView {
@@ -973,6 +989,7 @@ export interface Prediction {
   conviction: number
   expectedReturn: number
   usedLlm: boolean
+  method: number
   resolved: boolean
   exitDate?: string
   realizedReturn?: number
@@ -985,10 +1002,36 @@ export interface TrackStats {
   brier: number
   avgReturn: number
   baseRate: number
+  baseBrier: number // Brier of always giving the usual rate
+}
+
+export interface SizeStats {
+  n: number
+  open: number
+  hitRate: number
+  guess: number // how often a guess that ignored current conditions was right
+  brier: number
+  baseBrier: number
+  bigger: number
+  sureN: number // forecasts at least 10 points from 50%
+  sureHit: number
+}
+
+/** Forecasts made by the rules in use now, scored apart from earlier ones. */
+export interface CurrentRecord {
+  method: number
+  since: string // YYYY-MM-DD, or '' before the first forecast
+  total: number
+  open: number
+  calls: TrackStats // a tested model said up or down
+  noCall: TrackStats
+  size: SizeStats
+  sizeByHorizon: Record<string, SizeStats>
 }
 
 export interface TrackRecord {
   counted: string // which forecasts count, in one sentence
+  current: CurrentRecord // the fields from total to byStatus cover the method before it
   total: number
   open: number
   overall: TrackStats
@@ -1006,6 +1049,8 @@ export interface TrackRecord {
 /** The track record as anyone can see it, signed in or not. */
 export interface PublicTrackRecord {
   counted: string
+  current: CurrentRecord // the other figures cover the method before it
+  assets: number // how many assets the record covers
   total: number
   open: number
   since: string // YYYY-MM-DD, or '' before the first forecast
@@ -1026,6 +1071,11 @@ export interface PublicForecast {
   pUp: number
   return: number
   right: boolean
+  method: number
+  called: boolean
+  pBigger?: number
+  usualMove?: number // as a share of the price
+  sizeRight?: boolean
 }
 
 export interface SearchResult {
@@ -1121,6 +1171,8 @@ export interface TodayRange {
   status: string
   signal: string
   verdict: string
+  size?: SizeView
+  bigger: boolean // we say to expect a bigger move than usual
 }
 
 export interface TodayRow {
@@ -1130,7 +1182,21 @@ export interface TodayRow {
   change1d: number
   currency: string
   analysed: boolean
+  class: string // '' until analysed
+  asOf: string // the day of the latest close
+  closes: { date: string; price: number }[] // up to 30, oldest first
   ranges: TodayRange[]
+}
+
+/** How the latest day-ahead forecast for one asset turned out. */
+export interface TodayMarked {
+  symbol: string
+  name: string
+  date: string
+  said: 'up' | 'down' | 'bigger' | '' // '' when we said nothing
+  chance: number // of what we said
+  return: number
+  right: boolean // false when we said nothing
 }
 
 export interface Today {
@@ -1141,6 +1207,7 @@ export interface Today {
   step: TodayStep | null
   rows: TodayRow[]
   tokens: (TokenBrief & { level: number; label: string })[]
+  marked: TodayMarked[]
 }
 
 export interface Effect {
@@ -1377,6 +1444,8 @@ export interface ReminderSet {
   gapName?: string
 }
 
+const NO_ANSWER = 'The server isn’t answering. Try again in a minute.'
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'market-oracle' } // the server refuses changes without it (forgery protection)
   if (body) headers['Content-Type'] = 'application/json'
@@ -1395,23 +1464,26 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   try {
     data = text ? JSON.parse(text) : null
   } catch {
-    throw new Error(`Bad response (${res.status}): ${text.slice(0, 200)}`)
+    // Not our server's words: a proxy answering while the server is down, usually.
+    throw new ApiError(res.status, NO_ANSWER)
   }
   if (!res.ok) {
-    const msg = (data as { error?: string } | null)?.error ?? res.statusText
+    const msg = (data as { error?: string } | null)?.error || NO_ANSWER
     // A session that ended (signed out elsewhere, password changed, expired)
     // sends the person back to the sign-in page.
     if (res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('auth:signed-out'))
-    throw new ApiError(res.status, msg)
+    throw new ApiError(res.status, msg, (data as { problems?: Record<string, string> } | null)?.problems)
   }
   return data as T
 }
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  problems?: Record<string, string> // what's wrong with each field, when the server says
+  constructor(status: number, message: string, problems?: Record<string, string>) {
     super(message)
     this.status = status
+    this.problems = problems
   }
 }
 
@@ -1451,6 +1523,12 @@ export const auth = {
 export const publicApi = {
   requestInvite: (email: string) => req<{ ok: boolean }>('POST', '/api/invite-requests', { email }),
   trackRecord: () => req<PublicTrackRecord>('GET', '/api/public/track-record'),
+  /** Every scored forecast, as the CSV anyone can download. */
+  trackRecordCsv: async () => {
+    const res = await fetch(PUBLIC_RECORD_CSV)
+    if (!res.ok) throw new ApiError(res.status, res.statusText)
+    return res.text()
+  },
 }
 export const PUBLIC_RECORD_CSV = '/api/public/track-record.csv'
 

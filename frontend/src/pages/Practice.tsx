@@ -68,8 +68,8 @@ function RoundChart({ r, stop, target }: { r: PracticeRound; stop: number; targe
             </>
           )}
           <circle cx={X(i0)} cy={Y(1)} r={5} className="pr-entry" />
-          <text x={X(i0) - 8} y={h - 8} textAnchor="end" className="pr-axis">THE DAY</text>
-          <text x={w - 6} y={h - 8} textAnchor="end" className="pr-axis">{r.decided ? 'AFTER' : 'HIDDEN'}</text>
+          <text x={X(i0) - 8} y={h - 8} textAnchor="end" className="pr-axis">The day</text>
+          <text x={w - 6} y={h - 8} textAnchor="end" className="pr-axis">{r.decided ? 'After' : 'Hidden'}</text>
         </svg>
       )}
     </div>

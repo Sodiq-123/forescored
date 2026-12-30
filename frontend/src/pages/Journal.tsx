@@ -59,7 +59,7 @@ export default function Journal() {
           <h1 style={{ fontSize: 36 }}>Journal</h1>
           <p className="answer-more" style={{ marginTop: 8 }}>Practice with pretend money. Every trade starts with a plan: how much, and the price where you’d admit you were wrong.</p>
         </div>
-        {!form && <button className="primary" onClick={() => setForm(true)}>+ New paper trade</button>}
+        {!form && <button className="primary" onClick={() => setForm(true)}>New paper trade</button>}
       </header>
 
       {err && <div className="callout bad">{err}</div>}
@@ -133,14 +133,14 @@ function Standing({ j }: { j: JournalT }) {
     <section className="panel answer">
       <div className="answer-top">
         <div style={{ maxWidth: 820 }}>
-          <p className="tag" style={{ color: 'var(--accent-ink)', marginBottom: 8 }}>Where you stand</p>
+          <p className="tag" style={{ marginBottom: 8 }}>Where you stand</p>
           <h2 className="answer-say">{say}</h2>
           <p className="answer-more">
             {n === 0 && j.open.length === 0 ? `Your pretend account starts at ${money(s.account)}. Record a trade with a stop, and this page tracks it every day.` : <>{risk} Your pretend account is worth {money(j.equity)} against the {money(s.account)} you started with.</>}
           </p>
         </div>
       </div>
-      <div className="answer-stats four">
+      <div className="answer-stats">
         <div>
           <p className="tag faint">Account value</p>
           <p className="mono big">{money(j.equity)}</p>
@@ -149,7 +149,7 @@ function Standing({ j }: { j: JournalT }) {
         <div>
           <p className="tag faint">At risk now</p>
           <p className={`mono big ${j.openRiskPct > s.maxOpenRisk ? 'down' : ''}`}>{money(j.openRisk)}</p>
-          <div className="risk-track" role="img" aria-label={`${pct(j.openRiskPct)} of the account at risk, limit ${pct(s.maxOpenRisk, 0)}`}><i style={{ width: `${fill * 100}%`, background: j.openRiskPct > s.maxOpenRisk ? 'var(--down)' : 'var(--accent)' }} /></div>
+          <div className="risk-track" role="img" aria-label={`${pct(j.openRiskPct)} of the account at risk, limit ${pct(s.maxOpenRisk, 0)}`}><i style={{ width: `${fill * 100}%`, background: j.openRiskPct > s.maxOpenRisk ? 'var(--down)' : 'var(--ink)' }} /></div>
           <p className="small muted">{pct(j.openRiskPct)} of your {pct(s.maxOpenRisk, 0)} limit, if every stop were hit</p>
         </div>
         <div>
@@ -404,7 +404,7 @@ function TradeForm({ j, onDone, onCancel }: { j: JournalT; onDone: () => void; o
   return (
     <section className="panel pad-card stack research-confirm" style={{ gap: 14 }}>
       <div>
-        <p className="tag" style={{ color: 'var(--accent-ink)' }}>New paper trade</p>
+        <p className="tag">New paper trade</p>
         <h2 className="display" style={{ fontSize: 20, marginTop: 6 }}>Make the plan before you buy</h2>
       </div>
       <div className="trade-steps">

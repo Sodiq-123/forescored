@@ -208,7 +208,7 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 	ser, class, mat := prep.ser, prep.class, prep.mat
 	rep := &Report{
 		Symbol: ser.Meta.Symbol, Name: ser.Meta.Name, Class: string(class), Currency: ser.Meta.Currency,
-		Exchange: ser.Meta.Exchange, Provider: ser.Meta.Provider, GeneratedAt: time.Now().UTC(),
+		Exchange: ser.Meta.Exchange, Provider: ser.Meta.Provider, GeneratedAt: time.Now().UTC(), Method: Method,
 		AsOf: ser.Last().Date, HistoryFrom: ser.Bars[0].Date, HistoryBars: len(ser.Bars),
 		Benchmark: prep.benchmark, Warnings: prep.warnings,
 	}
@@ -331,8 +331,8 @@ func (e *Engine) begin(ctx context.Context, symbol string, opt Options) (*pendin
 	return &pending{t0: t0, opt: opt, rep: rep, ser: ser, full: prep.full, mat: mat, arts: arts, results: results, options: opts}, nil
 }
 
-// finish merges the news judgment (an may be nil), applies the bounded news
-// overlay and finalises every signal.
+// finish merges the news judgment (an may be nil), notes what the news would
+// change and finalises every signal.
 func (e *Engine) finish(ctx context.Context, p *pending, an *news.Analysis, llmErr error) {
 	rep, arts, mat := p.rep, p.arts, p.mat
 	rep.News = NewsSection{ScoredBy: "none", Articles: arts, Aggregates: map[string]news.Aggregate{}}
@@ -368,7 +368,8 @@ func (e *Engine) finish(ctx context.Context, p *pending, an *news.Analysis, llmE
 		rep.Warnings = append(rep.Warnings, "ANTHROPIC_API_KEY not set: news scored with the built-in finance lexicon (less accurate than the Claude analyst).")
 	}
 
-	// Apply the bounded news overlay and finalise signals.
+	// News is measured but doesn't move the forecast: in the live record it made
+	// forecasts slightly worse. The shift is saved so the record keeps testing it.
 	last := len(mat.Close) - 1
 	now := time.Now()
 	for i := range rep.Horizons {
@@ -377,7 +378,8 @@ func (e *Engine) finish(ctx context.Context, p *pending, an *news.Analysis, llmE
 		if hf.Available {
 			final := sigmoid(logit(hf.PModel) + agg.LogitShift)
 			agg.ProbShift = final - hf.PModel
-			hf.PUp, hf.NewsShift = final, agg.ProbShift
+			hf.PUp, hf.NewsShift = hf.PModel, agg.ProbShift
+			hf.Size = e.sizeView(p, hf)
 			var drift *Drift
 			if e.Monitor != nil && p.opt.AsOf == "" {
 				drift = e.Monitor.Drift(rep.Symbol, hf.Key)
@@ -564,9 +566,12 @@ func whyChain(hf *HorizonForecast) []string {
 		w = append(w, fmt.Sprintf("Model components: linear factor model %s, analog model %s (they %s); blended and %s %s.", pctu(hf.PLogistic), pctu(hf.PAnalogs), agree, outcome, pctu(hf.PModel)))
 	}
 	if math.Abs(hf.NewsShift) >= 0.001 {
-		w = append(w, fmt.Sprintf("News flow shifts the forecast by %s (bounded overlay; see the news section for each article's reasoning).", pp(hf.NewsShift)))
+		w = append(w, fmt.Sprintf("News is not part of this forecast. Counting it would add %s, but doing so hasn't made forecasts better, so the track record only keeps testing it.", pp(hf.NewsShift)))
 	} else {
-		w = append(w, "News flow does not materially change this horizon's forecast.")
+		w = append(w, "News is not part of this forecast, and counting it would hardly change it.")
+	}
+	if hf.Size != nil {
+		w = append(w, sizeLine(hf.Size))
 	}
 	if hf.EarningsNote != "" {
 		w = append(w, hf.EarningsNote)
@@ -575,7 +580,7 @@ func whyChain(hf *HorizonForecast) []string {
 	rng := fmt.Sprintf("Expected range (10th–90th percentile): %s to %s; expected return %s.",
 		pct(hf.ReturnRange["p10"]), pct(hf.ReturnRange["p90"]), pct(hf.ExpectedReturn))
 	if hf.Risk.StopLoss > 0 && hf.Risk.TakeProfit > 0 {
-		rng += fmt.Sprintf(" Suggested stop %s, target %s.", num(hf.Risk.StopLoss), num(hf.Risk.TakeProfit))
+		rng += fmt.Sprintf(" Poor-case price %s, good-case price %s.", num(hf.Risk.StopLoss), num(hf.Risk.TakeProfit))
 	}
 	return append(w, rng)
 }

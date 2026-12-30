@@ -317,7 +317,7 @@ func TestPublicTrackRecord(t *testing.T) {
 	}
 	// Exactly the agreed fields: a new one has to be allowed here on purpose.
 	fields := func(m map[string]any) string { return strings.Join(slices.Sorted(maps.Keys(m)), " ") }
-	if got := fields(rec); got != "byHorizon counted lastScored noEdge open overall recent since total" {
+	if got := fields(rec); got != "assets byHorizon counted current lastScored noEdge open overall recent since total" {
 		t.Errorf("fields: %s", got)
 	}
 	recent := rec["recent"].([]any)
@@ -325,7 +325,7 @@ func TestPublicTrackRecord(t *testing.T) {
 		t.Fatalf("recent: %v", recent)
 	}
 	for _, x := range recent {
-		if got := fields(x.(map[string]any)); got != "horizon madeOn pUp return right scoredOn signal status symbol" {
+		if got := fields(x.(map[string]any)); got != "called horizon madeOn method pUp return right scoredOn signal status symbol" {
 			t.Errorf("forecast fields: %s", got)
 		}
 	}
@@ -342,9 +342,9 @@ func TestPublicTrackRecord(t *testing.T) {
 		t.Fatalf("csv: %v %v", lines, err)
 	}
 	for i, want := range []string{
-		"symbol,horizon,madeOn,scoredOn,signal,status,pUp,return,right",
-		"AAPL,1w,2024-01-02,2024-01-09,NO EDGE,no_edge,0.5,-0.02,true",
-		"AAPL,1d,2024-01-02,2024-01-03,SELL,validated,0.4,-0.02,true",
+		"symbol,horizon,madeOn,scoredOn,signal,status,pUp,return,right,method,called,pBigger,usualMove,sizeRight",
+		"AAPL,1w,2024-01-02,2024-01-09,NO EDGE,no_edge,0.5,-0.02,true,1,false,,,",
+		"AAPL,1d,2024-01-02,2024-01-03,SELL,validated,0.4,-0.02,true,1,true,,,",
 	} {
 		if got := strings.Join(lines[i], ","); got != want {
 			t.Errorf("csv line %d: %s, want %s", i, got, want)

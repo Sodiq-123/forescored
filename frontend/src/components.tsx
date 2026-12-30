@@ -1,8 +1,10 @@
-import { Fragment, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { Fragment, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, type CoinMatch, type Driver, type SearchResult, type TokenSearchResult } from './api'
+import type { Driver } from './api'
 import { isTokenAddress, pct, pp, pressable, signalClass, signalText, statusLabel } from './format'
 import { useDismiss } from './hooks'
+import { Logo } from './Logo'
+import { pagePath, toPick, useSearch, type SearchItem, type SearchPick } from './search'
 
 /** Colour is never the only cue: up and down signals also carry ▲ and ▼. */
 export function SignalBadge({ signal, large }: { signal: string; large?: boolean }) {
@@ -12,14 +14,8 @@ export function SignalBadge({ signal, large }: { signal: string; large?: boolean
 }
 
 export function Brand() {
-  return (
-    <Link to="/" className="brand">
-      <span className="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 16l5-5 4 3 7-8" /></svg></span>
-      Forescored
-    </Link>
-  )
+  return <Link to="/" className="brand"><Logo />Forescored</Link>
 }
-
 
 export function StatusBadge({ status }: { status: string }) {
   const cls = status === 'validated' ? 'up' : status === 'weak' ? 'hold' : 'none'
@@ -85,15 +81,6 @@ export function Change({ x }: { x?: number }) {
   return <span className={x > 0 ? 'up' : 'down'}>{x > 0 ? '▲' : '▼'} {Math.abs(x * 100).toFixed(1)}%</span>
 }
 
-type SearchItem =
-  | { kind: 'asset'; key: string; symbol: string; name: string; meta: string }
-  | { kind: 'token'; key: string; address: string; name: string; meta: string; warning?: string; badge?: string }
-  | { kind: 'coin'; key: string; id: string; name: string; meta: string }
-
-const usdShort = (x: number) => (x >= 1e9 ? `$${(x / 1e9).toFixed(1)}B` : x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(0)}K` : `$${x.toFixed(0)}`)
-
-export type SearchPick = { kind: 'asset'; symbol: string } | { kind: 'token'; address: string } | { kind: 'coin'; id: string }
-
 /** Search stocks/ETFs/crypto tickers, DEX tokens by name, or paste a token contract address.
  * By default a choice opens its page; with onPick (e.g. the watchlist) it is handed to the caller. */
 export function SearchBox({
@@ -109,76 +96,34 @@ export function SearchBox({
 }) {
   const withCoins = showCoins ?? !onPick
   const [q, setQ] = useState('')
-  const [assets, setAssets] = useState<SearchResult[]>([])
-  const [tokens, setTokens] = useState<TokenSearchResult[]>([])
-  const [coinList, setCoinList] = useState<CoinMatch[]>([])
   const [open, setOpen] = useState(false)
   const [hlKey, setHlKey] = useState('') // by key: late results can move a row
   const listId = useId()
   const nav = useNavigate()
   const box = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    const t = q.trim()
-    if (t.length < 1 || isTokenAddress(t)) return
-    let current = true // a slow reply for an earlier query must not replace this one's results
-    const load = <T,>(p: Promise<T[] | null>, set: (r: T[]) => void) => p.catch(() => null).then((r) => { if (current) set(r ?? []) })
-    const id = setTimeout(() => {
-      const none = Promise.resolve(null)
-      load(api.search(t), setAssets)
-      load(t.length >= 2 ? api.tokenSearch(t) : none, setTokens)
-      load(t.length >= 2 && withCoins ? api.coinSearch(t).then((r) => (r ?? []).filter((c) => c.rank)) : none, setCoinList)
-    }, 300)
-    return () => {
-      current = false
-      clearTimeout(id)
-    }
-  }, [q, withCoins])
+  const items = useSearch(q, withCoins, !!onPick)
 
   useDismiss(box, () => setOpen(false))
   const type = (v: string) => {
     setQ(v)
     setHlKey('')
-    if (v.trim() && !isTokenAddress(v)) return
-    setAssets([])
-    setTokens([])
-    setCoinList([])
   }
 
   const t = q.trim()
-  const items: SearchItem[] = isTokenAddress(t)
-    ? [{ kind: 'token', key: t, address: t, name: onPick ? 'Add this token address' : 'Open the token safety report', meta: 'Solana · Ethereum · Base' }]
-    : [
-        ...assets.map((r): SearchItem => ({ kind: 'asset', key: 'a' + r.symbol, symbol: r.symbol, name: r.name, meta: `${r.type} · ${r.exchange}` })),
-        ...coinList.slice(0, 3).map((c): SearchItem => ({
-          kind: 'coin', key: 'c' + c.id, id: c.id, name: `${c.symbol} · ${c.name}`, meta: `#${c.rank} on CoinGecko · research the coin itself`,
-        })),
-        ...tokens.slice(0, 6).map((r): SearchItem => ({
-          kind: 'token', key: 't' + r.chain + r.address, address: r.address, name: `${r.symbol} · ${r.name}`,
-          meta: `${r.chain} · ${r.address.slice(0, 6)}…${r.address.slice(-4)} · liquidity ${usdShort(r.liquidity)} · ${r.ageDays < 1 ? 'new today' : `${Math.round(r.ageDays)}d old`}`,
-          warning: r.warning,
-          badge: r.original
-            ? r.listing
-              ? `✓ Original: CoinGecko lists this address as ${r.listing.name}${r.listing.rank ? ` (#${r.listing.rank})` : ''}`
-              : '✓ Likely original: most liquid token over a month old (not listed on CoinGecko, so verify the address)'
-            : undefined,
-        })),
-      ]
 
   const choose = (p: SearchPick) => {
     if (onPick) onPick(p)
-    else if (p.kind === 'coin') nav(`/research/cg:${p.id}`)
-    else nav(p.kind === 'asset' ? `/asset/${encodeURIComponent(p.symbol.toUpperCase())}` : `/token/${p.address}`)
+    else nav(pagePath(p))
   }
   const go = (it?: SearchItem) => {
     setOpen(false)
     type('')
     if (!it) {
-      if (isTokenAddress(t)) choose({ kind: 'token', address: t })
-      else if (t) choose({ kind: 'asset', symbol: t.toUpperCase() })
+      if (t) choose({ kind: 'asset', symbol: t.toUpperCase() })
       return
     }
-    choose(it.kind === 'asset' ? { kind: 'asset', symbol: it.symbol.toUpperCase() } : it.kind === 'coin' ? { kind: 'coin', id: it.id } : { kind: 'token', address: it.address })
+    choose(toPick(it))
   }
 
   const hl = items.findIndex((i) => i.key === hlKey)
@@ -283,7 +228,7 @@ export function BackLink({ fallback, label = 'Back' }: { fallback: string; label
   const nav = useNavigate()
   const inApp = ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0
   return (
-    <button className="small ghost" style={{ alignSelf: 'flex-start', padding: '2px 8px', marginLeft: -8 }} onClick={() => (inApp ? nav(-1) : nav(fallback))}>
+    <button className="txt" style={{ fontSize: 14, alignSelf: 'flex-start' }} onClick={() => (inApp ? nav(-1) : nav(fallback))}>
       ← {label}
     </button>
   )
@@ -295,25 +240,7 @@ export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>,
   return (
     <span className="pw">
       <input {...props} type={shown ? 'text' : 'password'} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
-      <button type="button" className="pw-toggle" onClick={() => setShown(!shown)} aria-label={shown ? 'Hide password' : 'Show password'} aria-pressed={shown} title={shown ? 'Hide password' : 'Show password'}>
-        <Eye open={shown} />
-      </button>
+      <button type="button" className="txt" onClick={() => setShown(!shown)} aria-label={shown ? 'Hide password' : 'Show password'}>{shown ? 'Hide' : 'Show'}</button>
     </span>
-  )
-}
-
-/** An eye that opens (password visible) and closes (hidden), animated by CSS. */
-function Eye({ open }: { open: boolean }) {
-  return (
-    <svg className={`eye ${open ? 'open' : ''}`} viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <g className="eye-ball">
-        <path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
-        <circle cx="12" cy="12" r="3" className="pupil" />
-      </g>
-      <g className="eye-lid">
-        <path d="M2.5 11c2.4 3.3 5.6 5 9.5 5s7.1-1.7 9.5-5" />
-        <path d="M6 14.5l-1.4 2M12 16v2.6M18 14.5l1.4 2" />
-      </g>
-    </svg>
   )
 }
