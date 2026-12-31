@@ -73,3 +73,7 @@
   .wall-more .txt { min-height: 44px; }
 }
 @media (max-width: 350px) { .wall-list :is(th, td) { font-size: 14px; } }
+@media (max-width: 360px) {
+  .insider .plain-table { font-size: 14px; line-height: 20px; }
+  .insider .plain-table :is(th, td), .insider .plain-table thead th { padding-right: 6px; }
+}

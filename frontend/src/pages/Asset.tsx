@@ -17,9 +17,11 @@ import { HORIZONS, type HorizonKey } from '../stage/forecast'
 import { AnalystCard, ConeChart, Deeper, EarningsNotice, HorizonRows, NewsList, WhyCard } from './AssetParts'
 import { DEEPER, type DeeperTab } from './assetTabs'
 import { useCitations } from './citations'
-import { DriverList, Panel, ProbBar, SignalBadge, Stat, StatusBadge } from '../components'
-import { pct, pp, pressable, price, signalText, spct, tone } from '../format'
+import { DriverList, Panel, Stat } from '../components'
+import { pct, pp, price, signalText, spct, statusLabel, tone } from '../format'
 import { useLatest } from '../hooks'
+import { FoldTable } from '../kit/FoldTable'
+import type { Column } from '../kit/columns'
 
 const OLD_TABS: Record<string, DeeperTab> = { Why: 'reasoning', Drivers: 'drivers', Analogs: 'sim', Backtest: 'track', 'Risk plan': 'plan' }
 const NONE: string[] = []
@@ -167,85 +169,17 @@ function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
 
 const NO_RANGE = 'We leave out the price range here, because it doesn’t agree with the chance of a rise.'
 
-export function HorizonCard({ h, selected, onClick, currency }: { h: HorizonForecast; selected: boolean; onClick: () => void; currency: string }) {
-  if (!h.available) {
-    return (
-      <div className="hcard disabled">
-        <div className="row between"><h3>{h.label}</h3><span className="badge none">N/A</span></div>
-        <p className="small muted">{h.reason}</p>
-      </div>
-    )
-  }
-  return (
-    <div className={`hcard ${selected ? 'selected' : ''}`} aria-pressed={selected} {...pressable(onClick)}>
-      <div className="row between">
-        <h3>{h.label}{h.earningsInside && <span className="badge hold" style={{ marginLeft: 8 }} title={h.earningsNote}>earnings</span>}</h3>
-        <SignalBadge signal={h.signal} />
-      </div>
-      <div className="row between" style={{ alignItems: 'flex-end' }}>
-        <div>
-          <div className={`prob ${h.pUp >= 0.5 ? 'up' : 'down'}`}>{pct(h.pUp)}</div>
-          <div className="tiny muted">chance price is higher by {h.targetDate}</div>
-        </div>
-        <StatusBadge status={h.status} />
-      </div>
-      <ProbBar p={h.pUp} base={h.baseRate} />
-      <dl className="kv">
-        <dt>Conviction</dt><dd>{h.conviction}/100</dd>
-        <dt>Expected move</dt><dd className={tone(h.expectedReturn)}>{spct(h.expectedReturn)}</dd>
-        <dt>80% range</dt><dd>{spct(h.returnRange.p10)} … {spct(h.returnRange.p90)}</dd>
-        <dt>Median target</dt><dd>{price(h.priceTargets.p50)} {currency}</dd>
-        <dt>Base rate</dt><dd>{pct(h.baseRate)}</dd>
-        {h.options && (
-          <>
-            <dt title={`At-the-money straddle for the ${h.options.expiry} expiry, scaled to the target date`}>Options-implied move</dt>
-            <dd>±{pct(h.options.impliedMove)}</dd>
-          </>
-        )}
-      </dl>
-    </div>
-  )
-}
-
-const TABS = ['Why', 'Drivers', 'Analogs', 'Backtest', 'Risk plan'] as const
-
-export function HorizonDetail({ h, report }: { h: HorizonForecast; report: Report }) {
-  const [params, setParams] = useSearchParams()
-  const tab = (TABS as readonly string[]).includes(params.get('tab') ?? '') ? (params.get('tab') as (typeof TABS)[number]) : 'Why'
-  const setTab = (t: string) => setParams((p) => { p.set('tab', t); return p }, { replace: true })
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <h2>{h.label}: why the model says “{signalText(h.signal)}”</h2>
-          <div className="sub">{signalText(h.statusNote)}</div>
-        </div>
-        <SignalBadge signal={h.signal} large />
-      </div>
-      <div className="tabs">
-        {TABS.map((t) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>
-        ))}
-      </div>
-      <div className="panel-body">
-        {tab === 'Why' && <WhyTab h={h} report={report} />}
-        {tab === 'Drivers' && <DriversTab h={h} report={report} />}
-        {tab === 'Analogs' && <AnalogsTab h={h} report={report} />}
-        {tab === 'Backtest' && <BacktestTab h={h} report={report} />}
-        {tab === 'Risk plan' && <RiskTab h={h} report={report} />}
-      </div>
-    </section>
-  )
-}
+const PARTS: Record<string, string> = { agreement: 'Models agree', edge: 'Strength of edge', significance: 'Statistical significance', trackRecord: 'Past accuracy' }
+const STATUS_CODE = /\b(VALIDATED|WEAK|NO_EDGE)\b/g
 
 export function WhyTab({ h }: { h: HorizonForecast; report?: Report }) {
   return (
-    <div className="grid" style={{ gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)' }}>
-      <ol className="why">{h.why?.map((w) => <li key={w}>{signalText(w)}</li>)}</ol>
+    <div className="split">
+      <ol className="why">{h.why?.map((w) => <li key={w}>{signalText(w).replace(STATUS_CODE, (c) => statusLabel[c.toLowerCase()])}</li>)}</ol>
       <div className="stack">
         <h3>How the {pct(h.pUp)} is built</h3>
         <dl className="kv">
-          <dt>Base rate (any {h.bars}-bar window)</dt><dd>{pct(h.baseRate)}</dd>
+          <dt>How often it usually rises</dt><dd>{pct(h.baseRate)}</dd>
           <dt>Linear factor model</dt><dd>{pct(h.pLogistic)}</dd>
           <dt>Historical-analog model</dt><dd>{pct(h.pAnalogs)}</dd>
           {h.pCross != null && <><dt>Cross-asset model</dt><dd>{pct(h.pCross)}</dd></>}
@@ -257,7 +191,7 @@ export function WhyTab({ h }: { h: HorizonForecast; report?: Report }) {
         <h3 style={{ marginTop: 10 }}>Conviction {h.conviction}/100</h3>
         <dl className="kv">
           {Object.entries(h.convictionParts).map(([k, val]) => (
-            <Fragment key={k}><dt>{k}</dt><dd>{(val * 100).toFixed(0)}%</dd></Fragment>
+            <Fragment key={k}><dt>{PARTS[k] ?? k}</dt><dd>{(val * 100).toFixed(0)}%</dd></Fragment>
           ))}
         </dl>
         <p className="tiny faint">Conviction = 35% strength of edge + 35% past accuracy at this confidence + 20% statistical significance + 10% model agreement. It is halved for weak evidence and zero when there is no proven edge.</p>
@@ -268,7 +202,7 @@ export function WhyTab({ h }: { h: HorizonForecast; report?: Report }) {
 
 export function DriversTab({ h }: { h: HorizonForecast; report?: Report }) {
   return (
-    <div className="grid" style={{ gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)' }}>
+    <div className="split">
       <div>
         <p className="small muted" style={{ marginBottom: 10 }}>Each input's effect on the linear model's probability, in percentage points, relative to an average day for this asset. Click a row for the explanation.</p>
         <DriverList drivers={h.drivers ?? []} />
@@ -298,7 +232,7 @@ export function AnalogsTab({ h }: { h: HorizonForecast; report?: Report }) {
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Date</th><th className="r">Similarity</th><th className="r">What happened next ({h.bars} bars)</th></tr></thead>
+          <thead><tr><th>Date</th><th className="r">Similarity</th><th className="r">{h.bars === 1 ? 'The next day' : `Over the next ${h.bars} days`}</th></tr></thead>
           <tbody>
             {h.analogs.examples?.map((a) => (
               <tr key={a.date}>
@@ -360,10 +294,7 @@ export function BacktestTab({ h }: { h: HorizonForecast; report?: Report }) {
           Solid line: the strategy. Dashed: buy and hold.
         </p>
         {v.strategy.equity && <EquityChart equity={v.strategy.equity} buyHold={v.strategy.buyHold ?? []} dates={v.strategy.dates ?? []} />}
-        <div className="table-wrap" style={{ marginTop: 10 }}>
-          <table>
-            <thead><tr><th /><th className="r">Total return</th><th className="r">CAGR</th><th className="r">Sharpe</th><th className="r">Max drawdown</th><th className="r">Time invested</th><th className="r">Win rate</th></tr></thead>
-            <tbody>
+        <FoldTable style={{ marginTop: 10 }} head={['', ['Total return', 'r'], ['CAGR', 'r'], ['Sharpe', 'r'], ['Max drawdown', 'r'], ['Time invested', 'r'], ['Win rate', 'r']]}>
               <tr>
                 <td>Model signals</td>
                 <td className="num r">{spct(v.strategy.totalReturn, 0)}</td>
@@ -382,22 +313,15 @@ export function BacktestTab({ h }: { h: HorizonForecast; report?: Report }) {
                 <td className="num r muted">100%</td>
                 <td className="num r muted">—</td>
               </tr>
-            </tbody>
-          </table>
-        </div>
+            </FoldTable>
       </div>
       <details>
         <summary>Component models</summary>
-        <div className="table-wrap" style={{ marginTop: 8 }}>
-          <table>
-            <thead><tr><th>Model</th><th className="r">Hit rate</th><th className="r">Brier skill</th><th className="r">AUC</th><th className="r">Log loss</th></tr></thead>
-            <tbody>
+        <FoldTable across={2} style={{ marginTop: 8 }} head={['Model', ['Hit rate', 'r'], ['Brier skill', 'r'], ['AUC', 'r'], ['Log loss', 'r']]}>
               {([['Ensemble', v.ensemble], ['Linear factor (logistic)', v.logistic], ['Historical analogs (k-NN)', v.analogs], ...(v.external ? [['Cross-asset model (on this asset)', v.external] as const] : [])] as const).map(([n, m]) => (
                 <tr key={n}><td>{n}</td><td className="num r">{pct(m.accuracy)}</td><td className="num r">{spct(m.brierSkill, 2)}</td><td className="num r">{m.auc.toFixed(3)}</td><td className="num r">{m.logLoss.toFixed(4)}</td></tr>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </FoldTable>
         <p className="tiny faint" style={{ marginTop: 6 }}>Training rows {v.trainRows.toLocaleString()} · ridge λ {v.lambda.toFixed(1)}</p>
       </details>
     </div>
@@ -413,6 +337,8 @@ function levelHint(level: number, h: HorizonForecast, report: Report) {
   const change = spct(level / report.price - 1)
   return at ? `${change} (${Number(at[0].slice(1))}th percentile outcome)` : change
 }
+
+const PERCENTILES = ['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95']
 
 export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
   const { stopLoss, takeProfit, rewardRisk, onePctSize } = h.risk
@@ -444,15 +370,12 @@ export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
       )}
       {h.vol && <p className="small muted">{h.vol.note}</p>}
       <div className="row"><Link className="btn" to={`/journal?${plan}`}>Record a paper trade with these levels →</Link></div>
-      {!hasRange(h) ? <p className="small muted">{NO_RANGE}</p> : <div className="table-wrap">
-        <table>
-          <thead><tr><th>Outcome percentile</th>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <th key={k} className="r">{k.replace('p', '')}th</th>)}</tr></thead>
-          <tbody>
-            <tr><td className="muted">Return</td>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <td key={k} className={`num r ${tone(h.returnRange[k])}`}>{spct(h.returnRange[k])}</td>)}</tr>
-            <tr><td className="muted">Price</td>{['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95'].map((k) => <td key={k} className="num r">{price(h.priceTargets[k])}</td>)}</tr>
-          </tbody>
-        </table>
-      </div>}
+      {!hasRange(h) ? <p className="small muted">{NO_RANGE}</p> : (
+        <FoldTable head={['Outcome percentile', ...PERCENTILES.map((k): Column => [`${Number(k.slice(1))}th`, 'r'])]}>
+          <tr><td className="muted">Return</td>{PERCENTILES.map((k) => <td key={k} className={`num r ${tone(h.returnRange[k])}`}>{spct(h.returnRange[k])}</td>)}</tr>
+          <tr><td className="muted">Price</td>{PERCENTILES.map((k) => <td key={k} className="num r">{price(h.priceTargets[k])}</td>)}</tr>
+        </FoldTable>
+      )}
     </div>
   )
 }
@@ -462,15 +385,7 @@ export function EvidencePanel({ report }: { report: Report }) {
   if (!report.evidence || report.evidence.length === 0) return null
   return (
     <Panel title="Historical evidence: when this asset was in today's situation before" sub="Each row is a condition that is true today. Compare what happened next with an ordinary day. These are raw counts from this asset's own history, not model output.">
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Condition true today</th>
-              {keys.map((k) => <th key={k} className="r">{k}: up-rate (vs normal) · avg move</th>)}
-            </tr>
-          </thead>
-          <tbody>
+      <FoldTable across={2} head={['Condition true today', ...keys.map((k): Column => [`${k}: up-rate (vs normal) · avg move`, 'r'])]}>
             {report.evidence.map((e) => (
               <tr key={e.condition}>
                 <td>{e.condition}{e.note && <div className="tiny faint">{e.note}</div>}</td>
@@ -487,9 +402,7 @@ export function EvidencePanel({ report }: { report: Report }) {
                 })}
               </tr>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </FoldTable>
     </Panel>
   )
 }
@@ -537,10 +450,7 @@ export function EarningsPanel({ report }: { report: Report }) {
           <Stat label="Drift after beat / miss" value={e.driftBeat != null || e.driftMiss != null ? `${spct(e.driftBeat)} / ${spct(e.driftMiss)}` : '—'} hint="average 20-day move after the reaction" />
         </div>
         {e.history.length > 0 && (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Date</th><th>Timing</th><th className="r">EPS</th><th className="r">Consensus</th><th className="r">Surprise</th><th className="r">Price reaction</th><th className="r">Next 20 days</th></tr></thead>
-              <tbody>
+          <FoldTable head={['Date', 'Timing', ['EPS', 'r'], ['Consensus', 'r'], ['Surprise', 'r'], ['Price reaction', 'r'], ['Next 20 days', 'r']]}>
                 {e.history.map((x) => (
                   <tr key={x.date}>
                     <td className="mono">{x.date}</td>
@@ -552,9 +462,7 @@ export function EarningsPanel({ report }: { report: Report }) {
                     <td className={`num r ${tone(x.drift20 ?? 0)}`}>{spct(x.drift20)}</td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </FoldTable>
         )}
       </div>
     </Panel>
@@ -565,10 +473,7 @@ export function OptionsPanel({ report }: { report: Report }) {
   const exps = report.options ?? []
   return (
     <Panel title="Options market" sub="What option prices say about the size of the move ahead (direction-neutral). From today's at-the-money straddles: call + put at the strike nearest the price. A live snapshot only, so it is not a model input.">
-      <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto' }}>
-        <table>
-          <thead><tr><th>Expiry</th><th className="r">Strike</th><th className="r">Straddle</th><th className="r">Expected move (±)</th><th className="r">Implied volatility</th></tr></thead>
-          <tbody>
+      <FoldTable across={2} style={{ maxHeight: 340, overflowY: 'auto' }} head={['Expiry', ['Strike', 'r'], ['Straddle', 'r'], ['Expected move (±)', 'r'], ['Implied volatility', 'r']]}>
             {exps.map((e) => (
               <tr key={e.date}>
                 <td className="mono">{e.date}</td>
@@ -578,9 +483,7 @@ export function OptionsPanel({ report }: { report: Report }) {
                 <td className="num r">{pct(e.impliedVol, 0)}</td>
               </tr>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </FoldTable>
       <p className="tiny faint" style={{ marginTop: 6 }}>A jump in expected move around a date usually marks an event the market is pricing, most often earnings.</p>
     </Panel>
   )

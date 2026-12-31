@@ -6,15 +6,21 @@ Agreed on 17 Nov 2026. The look was replaced on 30 Dec 2026: see "The look now".
 
 - **The idea:** each forecast is written at the price that would prove it wrong. One orange line is the price. It crosses
   words out if, and only if, it touches them. Wrong forecasts stay up, crossed out.
-- **Where it runs:** the landing page, Today, the asset page and the track record.
+- **Where it runs:** every page. The price line only appears where there is a price or a test result to draw.
 - **Account pages:** a dark wall of forecasts ending in a true statement ("Not signed in."). Each answer crosses out a
   forecast, and only success crosses out the statement. The boxes and the button are one block, and a price line runs
   under whatever is typed. It's the same line for everyone, so it gives nothing away about a password.
 - **Type and colour:** Special Gothic throughout. Periwinkle sky, ink text and one orange line. Orange is only ever the price.
 - **Up and down:** ▲ and ▼ in ink, not green and red.
 - **Look settings:** light, dark or same as device. There is no accent colour any more.
-- **Still in the plainer version of the new style:** Watchlist, Opportunities, Research, Journal, Practice, Token, Replay,
-  the welcome questions and the methodology page.
+- **The other pages (30 Dec 2026):** each one opens with its answer in giant type.
+  - *Watchlist:* a sentence about everything you follow, then the chosen asset's forecasts drawn at their prices.
+  - *Opportunities:* every idea we tested, by name. The ones that failed are crossed out.
+  - *Coin page:* the verdict, then the whole supply drawn to scale by who holds it.
+  - *Research:* set like a paper, with the arguments for and against at full size.
+  - *Journal, Practice and Replay:* your own words ("Not below $0.05") sit on the chart, and the price crosses them out.
+  - *Welcome, About you, How it works, Admin:* one question or statement at a time, with no boxes.
+- **Night field:** Practice and Replay are dark, because the future is hidden there.
 
 ## Order of work
 

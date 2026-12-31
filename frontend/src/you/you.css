@@ -1,0 +1,118 @@
+/* About you: sentences about the person, each changed where it stands. */
+.you .opening h1 { max-width: none; font-size: clamp(44px, 9.2vw, 138px); line-height: .92; margin-left: -.03em; }
+.you .opening h1 > span:not(.vh) { display: block; }
+.you .opening h1 > span:not(.vh) + span:not(.vh) { color: var(--gone); }
+.you .opening .lead + .lead { margin-top: 10px; }
+.you-setup { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-top: 20px; }
+.you-setup a { font-weight: 500; }
+.you .opening nav { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.you .opening nav a { text-decoration: none; color: var(--soft); }
+.you .opening nav a:hover { color: var(--ink); text-decoration: underline; }
+
+.you-section { padding-top: 104px; }
+.you-section > header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 64px; align-items: end; margin-bottom: 36px; }
+.you-section > header p { font-size: 18px; line-height: 27px; text-wrap: pretty; }
+.you :is(h3, h4) { font-weight: 600; }
+.you [role='alert'] { margin: 12px 0; }
+.you-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
+.you-row .slab-go { width: 300px; }
+.you-row p { flex: 1 1 280px; max-width: 40em; }
+
+.you-answers > li { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) 96px; gap: 10px 48px; align-items: start; padding: 26px 0 30px; border-top: 1px solid var(--hair); }
+.you-answers > li:last-child { border-bottom: 1px solid var(--hair); }
+.you-answers h3 { font-size: clamp(28px, 3.3vw, 46px); line-height: 1.03; letter-spacing: -.035em; text-wrap: balance; }
+.you-answers > li > p { padding-top: 7px; text-wrap: pretty; }
+.you-answers > li > :is(.txt, a) { justify-self: end; padding-top: 7px; font-weight: 500; white-space: nowrap; }
+.you-by { font-weight: 500; }
+.you-editor { grid-column: 1 / -1; background: var(--sky); padding: 24px 28px 28px; margin-top: 12px; --hair: color-mix(in srgb, var(--ink) 25%, transparent); --soft: color-mix(in srgb, var(--ink) 78%, var(--sky)); }
+.you-editor > p:first-child { font-size: 20px; line-height: 28px; font-weight: 500; margin-bottom: 16px; }
+.you-editor .you-row { margin-top: 24px; }
+
+.you-looks { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; min-width: 0; }
+.you-looks label { position: relative; cursor: pointer; min-width: 0; }
+.you-looks input { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.you-sample { position: relative; display: block; overflow: hidden; border-radius: 6px; }
+.you-sample .sky { display: block; padding: 22px; }
+.you-sample .example-drawing svg { overflow: visible; }
+.you-sample > span { display: block; }
+.you-sample > span + span { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+.you-look { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 12px; color: var(--soft); }
+.you-look b { font-size: 32px; line-height: 40px; letter-spacing: -.03em; font-weight: 600; color: var(--soft); }
+.you-looks label:has(:checked) .you-sample { box-shadow: 0 0 0 4px var(--paper), 0 0 0 7px var(--ink); }
+.you-looks label:has(:checked) .you-look :is(b, span) { color: var(--ink); font-weight: 600; }
+.you-looks label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 12px; }
+
+.you-part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 16px 64px; border-top: 1px solid var(--hair); padding: 28px 0 32px; }
+.you-learned > .you-row:first-child { margin-bottom: 48px; }
+.you-part h3 { font-size: 28px; line-height: 32px; letter-spacing: -.03em; margin-bottom: 10px; }
+.you-part > header p { max-width: 30em; text-wrap: pretty; }
+.you-part h4 { font-size: 16px; line-height: 24px; margin: 4px 0 6px; }
+.you-part ul + h4 { margin-top: 32px; }
+.you-lines li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 24px; padding: 14px 0; border-top: 1px solid var(--hair); }
+.you-lines li:first-child { border-top: 0; padding-top: 2px; }
+.you-lines li > p { flex: 1; min-width: 0; font-size: 18px; line-height: 26px; }
+.you-lines .txt { white-space: nowrap; }
+.you-progress { position: relative; display: block; height: 6px; margin: 10px 0 8px; background: var(--tint); }
+.you-progress i { display: block; height: 100%; background: var(--ink); }
+.you-scale { position: relative; display: block; height: 28px; margin: 6px 0; }
+.you-scale::before { content: ''; position: absolute; inset: 13px 0 auto; border-top: 2px solid var(--hair); }
+.you-scale i { position: absolute; top: 10px; height: 8px; background: var(--edge); }
+.you-scale em { position: absolute; top: 3px; bottom: 3px; border-left: 2px solid var(--ink); margin-left: -1px; }
+.you-scale b { position: absolute; top: 7px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--ink); }
+.you-big { font-size: clamp(64px, 8.6vw, 124px); line-height: 1; letter-spacing: -.05em; font-weight: 600; margin-left: -.03em; }
+.you-big span { font-size: .34em; letter-spacing: -.03em; }
+.you-finding { font-size: 32px; line-height: 36px; letter-spacing: -.03em; font-weight: 600; margin: 8px 0; }
+.you-model > p:not(.you-big, .you-finding) + p { margin-top: 12px; }
+.you-links { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.you-end { border-top: 1px solid var(--hair); padding-top: 24px; }
+.you-end a { font-weight: 500; }
+
+.you-privacy { margin-top: 104px; padding: 72px 0 80px; }
+.you-privacy > .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px 64px; }
+.you-privacy h2 { font-size: clamp(40px, 5.6vw, 84px); line-height: .95; letter-spacing: -.045em; font-weight: 600; }
+.you-privacy dl { margin-top: 36px; }
+.you-privacy dt { border-top: 1px solid var(--hair); padding-top: 16px; font-weight: 600; font-size: 20px; line-height: 28px; }
+.you-privacy dd { font-size: 18px; line-height: 27px; color: var(--soft); padding: 4px 0 28px; max-width: 32em; text-wrap: pretty; }
+.you-privacy dd a { color: var(--ink); }
+
+.you-forms, .you-data { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px 64px; align-items: start; }
+.you-forms h3, .you-data h3 { font-size: 28px; line-height: 32px; letter-spacing: -.03em; margin-bottom: 14px; }
+.you .slab .pw input { height: 80px; padding: 30px 76px 14px 18px; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; font-size: 21px; font-weight: 500; caret-color: var(--line); }
+.you .slab .pw .txt { padding: 16px 18px 0; }
+.you-said { min-height: 24px; margin-top: 12px; }
+.you-data .soft { margin-bottom: 20px; max-width: 32em; }
+.you-data .slab-go.alone { max-width: 400px; }
+.you-delete { min-height: 44px; }
+.you-devices li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 96px; gap: 4px 48px; align-items: baseline; padding: 18px 0; border-top: 1px solid var(--hair); }
+.you-devices li > :last-child { justify-self: end; white-space: nowrap; }
+.you-devices h3 { font-size: 28px; line-height: 34px; letter-spacing: -.03em; }
+.you-all { margin-top: 12px; min-height: 44px; }
+
+@media (max-width: 760px) {
+  .you .opening h1 { font-size: clamp(42px, 13.4vw, 72px); }
+  .you .opening nav { margin-top: 24px; padding-top: 6px; gap: 0 20px; }
+  .you .opening nav a, .you-setup a { padding: 10px 0; }
+  .you-setup { margin-top: 8px; align-items: center; }
+  .you-section { padding-top: 64px; }
+  .you-section > header { grid-template-columns: minmax(0, 1fr); margin-bottom: 24px; }
+  .you-section > header p { font-size: 17px; line-height: 25px; }
+  .you-row .slab-go { width: 100%; }
+  .you-row p { flex-basis: 100%; }
+  .you-answers > li { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 20px 0 10px; }
+  .you-answers > li > p { padding: 0; }
+  .you-answers > li > :is(.txt, a) { justify-self: start; min-height: 44px; padding: 10px 0; }
+  .you-editor { margin: 4px -16px 0; padding: 20px 16px 24px; }
+  .you-looks { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .you-part, .you-forms, .you-data, .you-privacy > .wrap { grid-template-columns: minmax(0, 1fr); }
+  .you-part { padding: 24px 0; }
+  .you-learned > .you-row:first-child { margin-bottom: 32px; }
+  .you-lines .txt, .you-links > *, .you-end > * { min-height: 44px; padding: 10px 0; }
+  .you-privacy { margin-top: 64px; padding: 48px 0 32px; }
+  .you-privacy > .wrap { gap: 32px; }
+  .you-privacy dl { margin-top: 20px; }
+  .you-privacy dd { font-size: 17px; line-height: 25px; padding-bottom: 20px; }
+  .you .slab .pw input { height: 72px; }
+  .you-devices li { grid-template-columns: minmax(0, 1fr); }
+  .you-devices li > :last-child { justify-self: start; }
+  .you-devices li > .txt { min-height: 44px; }
+}

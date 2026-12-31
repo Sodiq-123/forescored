@@ -5,6 +5,7 @@ import { PriceChart } from '../charts'
 import { Panel } from '../components'
 import { ago, fmtDate, money, pct, price, shortDate, shortName, spct } from '../format'
 import { hasRange } from '../forecasts/subject'
+import { FoldTable } from '../kit/FoldTable'
 import { BusinessPanel, LevelsPanel } from './AssetExtras'
 import { AnalogsTab, BacktestTab, DriversTab, EarningsPanel, EvidencePanel, OptionsPanel, RiskTab, WhyTab } from './Asset'
 import { DEEPER, type DeeperTab } from './assetTabs'
@@ -294,7 +295,7 @@ export function Deeper({ report, h, a, tab, setTab }: { report: Report; h?: Hori
         )}
         {tab === 'sim' && live && <Panel title="Days like today" sub={`The ${live.analogs.k} days in this asset's history most like today across all its inputs, and what happened over the next ${live.bars === 1 ? 'day' : `${live.bars} trading days`}.`}><AnalogsTab h={live} /></Panel>}
         {tab === 'track' && <TrackTab report={report} h={live} a={a} />}
-        {tab === 'drivers' && live && <Panel title="What's moving the model" sub="Each input's effect on the factor model, compared with an ordinary day for this asset. Click a row for the explanation."><DriversTab h={live} /></Panel>}
+        {tab === 'drivers' && live && <Panel title="What's moving the model"><DriversTab h={live} /></Panel>}
         {tab === 'plan' && live && <PlanTab report={report} h={live} />}
         {tab === 'tech' && <TechTab report={report} />}
         {tab === 'reasoning' && live && <Panel title="Full reasoning" sub="Every step the engine took, in its own words."><WhyTab h={live} /></Panel>}
@@ -390,10 +391,7 @@ function TechTab({ report }: { report: Report }) {
       </Panel>
       <LevelsPanel report={report} />
       <Panel title="Indicator readings" sub="Textbook interpretation of each indicator. The model learns from this asset's own history whether these readings actually matter, so its view can differ.">
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Indicator</th><th>Reading</th><th>Textbook signal</th><th>What it means</th></tr></thead>
-            <tbody>
+        <FoldTable across={2} head={['Indicator', 'Reading', 'Textbook signal', ['What it means', 'wide']]}>
               {report.indicators?.map((r) => (
                 <tr key={r.name}>
                   <td>{r.name}<div className="tiny faint">{r.group}</div></td>
@@ -402,9 +400,7 @@ function TechTab({ report }: { report: Report }) {
                   <td className="small muted">{r.note}</td>
                 </tr>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </FoldTable>
       </Panel>
       {report.options && report.options.length > 0 && <OptionsPanel report={report} />}
       <EvidencePanel report={report} />

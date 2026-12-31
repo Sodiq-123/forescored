@@ -1,50 +1,44 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { auth, type Profile, type ProfileInput, type ProfileView, type QuizQuestion } from '../api'
+import { Loading } from '../components'
 import { useAuth, useMe } from '../session'
-import { Loading, Panel } from '../components'
-import { DROPS, EXPERIENCE, GOALS, HORIZONS, INTERESTS, type Opt } from './profileOptions'
-
-export function Choices({ opts, value, onChange, multi }: { opts: Opt[]; value: string[]; onChange: (v: string[]) => void; multi?: boolean }) {
-  return (
-    <div className="choices">
-      {opts.map((o) => {
-        const on = value.includes(o.v)
-        return (
-          <button type="button" key={o.v} className={`choice ${on ? 'on' : ''}`} aria-pressed={on}
-            onClick={() => onChange(multi ? (on ? value.filter((x) => x !== o.v) : [...value, o.v]) : [o.v])}>
-            <span>{o.label}{o.sub && <span className="sub">{o.sub}</span>}</span>
-          </button>
-        )
-      })}
-    </div>
-  )
-}
+import { Choices } from '../welcome/Choices'
+import { Example } from '../welcome/Example'
+import { Results } from '../welcome/Results'
+import { QUIZ_CHANGES, STEPS } from '../welcome/steps'
+import '../welcome/welcome.css'
 
 const empty = (p: Profile): ProfileInput => ({
   experience: p.experience, goals: p.goals ?? [], horizon: p.horizon, interests: p.interests ?? [],
   dropReaction: p.dropReaction, detail: p.detail, wording: p.wording ?? '', status: p.status,
 })
+const listOf = (v: string | string[]) => (Array.isArray(v) ? v : v ? [v] : [])
 
-const STEPS = ['experience', 'goals', 'horizon', 'interests', 'drop', 'quiz'] as const
-
+/** The setup: one question to a screen, beside an example forecast that changes with the answers. */
 export default function Welcome() {
   const me = useMe()
   const { refresh } = useAuth()
   const nav = useNavigate()
-  const [step, setStep] = useState(-1)
+  const [at, setAt] = useState(-1) // -1 is the start; after the questions come the knowledge check's own
   const [p, setP] = useState<ProfileInput>(() => empty(me.profile))
   const [questions, setQuestions] = useState<QuizQuestion[] | null>(null)
   const [answers, setAnswers] = useState<Record<string, number>>({})
   const [result, setResult] = useState<ProfileView | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     auth.quiz().then(setQuestions).catch((e) => setErr((e as Error).message))
   }, [])
-
-  const set = <K extends keyof ProfileInput>(k: K, v: ProfileInput[K]) => setP((x) => ({ ...x, [k]: v }))
+  // A new question is read out, and starts at the top.
+  const moved = useRef(false)
+  useEffect(() => {
+    if (moved.current) heading.current?.focus({ preventScroll: true })
+    window.scrollTo({ top: 0 })
+  }, [at, result])
+  const go = (to: number) => { moved.current = true; setErr(''); setAt(to) }
 
   const save = async (status: 'done' | 'skipped', withQuiz: boolean) => {
     setBusy(true)
@@ -60,152 +54,57 @@ export default function Welcome() {
       setBusy(false)
     }
   }
+  if (result) return <Results view={result} questions={questions ?? []} answers={answers} heading={heading} />
 
-  if (result) return <Results view={result} questions={questions ?? []} answers={answers} />
-
-  const name = me.user.name ? `, ${me.user.name.split(' ')[0]}` : ''
-  if (step < 0) {
-    return (
-      <div className="setup">
-        <h1 style={{ fontSize: 36 }}>Welcome{name}</h1>
-        <p className="answer-more" style={{ marginTop: 0 }}>
-          Six quick questions, about two minutes, so the app shows what matters to you and explains things at the right level.
-        </p>
-        <div className="welcome-tiles">
-          <div><span className="n">1</span><strong>How much is explained</strong><span className="small muted">Plain words for beginners, the numbers for experts.</span></div>
-          <div><span className="n">2</span><strong>Which horizon leads</strong><span className="small muted">A day, a week, a month or a year ahead.</span></div>
-          <div><span className="n">3</span><strong>What you start with</strong><span className="small muted">A starter watchlist from your interests.</span></div>
-        </div>
-        <p className="small muted">
-          Your answers never change a forecast, a test result or a warning: those are the same for everyone. Change any answer later on <em>About you</em>, which shows exactly what each one does.
-        </p>
-        <div className="row">
-          <button className="primary" onClick={() => setStep(0)}>Start</button>
-          <button className="ghost" disabled={busy} onClick={() => save('skipped', false)}>Skip for now</button>
-        </div>
-        {err && <div className="callout bad">{err}</div>}
-      </div>
-    )
+  const step = STEPS[at], n = at - STEPS.length, q = questions?.[n]
+  const last = !!questions && n === questions.length - 1
+  const ready = at < 0 || (step ? listOf(p[step.key]).length > 0 : last ? Object.keys(answers).length > 0 : !!questions)
+  const next = (e: FormEvent) => {
+    e.preventDefault()
+    if (!ready || busy) return
+    if (last) save('done', true)
+    else go(at + 1)
   }
-
-  const key = STEPS[step]
-  const canNext =
-    (key === 'experience' && !!p.experience) || (key === 'goals' && p.goals.length > 0) || (key === 'horizon' && !!p.horizon) ||
-    (key === 'interests' && p.interests.length > 0) || (key === 'drop' && !!p.dropReaction) || key === 'quiz'
+  const name = me.user.name.split(' ')[0]
+  const problem = err && <p role="alert" className="welcome2-problem"><b>That didn’t work.</b> {err}</p>
 
   return (
-    <div className="setup">
-      <div className="steps">{STEPS.map((s, i) => <span key={s} className={i <= step ? 'on' : ''} />)}</div>
-      <p className="tag faint">Question {step + 1} of {STEPS.length}</p>
-      {key === 'experience' && (
-        <Panel title="How much investing have you done?">
-          <Choices opts={EXPERIENCE} value={[p.experience]} onChange={([v]) => set('experience', v as ProfileInput['experience'])} />
-        </Panel>
-      )}
-      {key === 'goals' && (
-        <Panel title="What do you want from investing?" sub="Pick all that apply.">
-          <Choices multi opts={GOALS} value={p.goals} onChange={(v) => set('goals', v)} />
-        </Panel>
-      )}
-      {key === 'horizon' && (
-        <Panel title="How long do you usually hold something?">
-          <Choices opts={HORIZONS} value={[p.horizon]} onChange={([v]) => set('horizon', v as ProfileInput['horizon'])} />
-        </Panel>
-      )}
-      {key === 'interests' && (
-        <Panel title="What are you interested in?" sub="Pick all that apply.">
-          <Choices multi opts={INTERESTS} value={p.interests} onChange={(v) => set('interests', v)} />
-        </Panel>
-      )}
-      {key === 'drop' && (
-        <Panel title="Something you own falls 30% in a month. What would you most likely do?" sub="There's no right answer. It tells the app how you feel about falls.">
-          <Choices opts={DROPS} value={[p.dropReaction]} onChange={([v]) => set('dropReaction', v as ProfileInput['dropReaction'])} />
-        </Panel>
-      )}
-      {key === 'quiz' && (
-        <Panel title="Quick knowledge check" sub="Five questions. Not a test you can fail: it sets how much the app explains. You'll see the answers at the end.">
-          {!questions ? <Loading label="Loading…" /> : (
-            <div className="stack" style={{ gap: 22 }}>
-              {questions.map((q, i) => (
-                <div key={q.id} className="stack">
-                  <strong>{i + 1}. {q.text}</strong>
-                  <Choices opts={q.options.map((o, j) => ({ v: String(j), label: o }))} value={answers[q.id] != null ? [String(answers[q.id])] : []}
-                    onChange={([v]) => setAnswers((a) => ({ ...a, [q.id]: Number(v) }))} />
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
-      )}
-      {err && <div className="callout bad">{err}</div>}
-      <div className="row between">
-        <button className="ghost" onClick={() => setStep(step - 1)}>Back</button>
-        <div className="row">
-          {key === 'quiz' && <button className="ghost" disabled={busy} onClick={() => save('done', false)}>Skip the quiz</button>}
-          {key === 'quiz' ? (
-            <button className="primary" disabled={busy || Object.keys(answers).length === 0} onClick={() => save('done', true)}>
-              {busy ? <span className="spinner" /> : 'See my answers'}
-            </button>
-          ) : (
-            <button className="primary" disabled={!canNext} onClick={() => setStep(step + 1)}>Next</button>
-          )}
+    <div className="sky welcome2">
+      <form className="welcome2-ask" onSubmit={next}>
+        {at < 0 ? (
+          <>
+            <h1 ref={heading} tabIndex={-1} className="welcome2-hello">Six questions{name && `, ${name}`}.</h1>
+            <p className="lead">About two minutes, so the app shows what matters to you and explains it at the right level. The example changes as you answer.</p>
+            <p className="lead"><b>Your answers never change a forecast, a test result or a warning:</b> those are the same for everyone. Change any answer later on About you, which shows exactly what each one does.</p>
+          </>
+        ) : step ? (
+          <>
+            <p className="welcome2-count">{at + 1} of {STEPS.length + 1}</p>
+            <h1 ref={heading} tabIndex={-1} className={step.ask.length > 50 ? 'long' : undefined}>{step.ask}</h1>
+            {step.hint && <p className="soft">{step.hint}</p>}
+            <Choices key={step.key} name={step.key} label={step.ask} opts={step.opts} multi={step.multi} value={listOf(p[step.key])} onChange={(v) => setP((x) => ({ ...x, [step.key]: step.multi ? v : v[0] }))} />
+          </>
+        ) : (
+          <>
+            <p className="welcome2-count">{STEPS.length + 1} of {STEPS.length + 1}: a quick knowledge check{questions && `, ${n + 1} of ${questions.length}`}</p>
+            {!q ? !err && <Loading label="Loading…" /> : (
+              <>
+                <h1 ref={heading} tabIndex={-1} className="long">{q.text}</h1>
+                {n === 0 && <p className="soft">Five questions. Not a test you can fail: it sets how much the app explains. You’ll see the answers at the end.</p>}
+                <Choices key={q.id} name={q.id} label={q.text} opts={q.options.map((o, j) => ({ v: String(j), label: o }))} value={answers[q.id] != null ? [String(answers[q.id])] : []} onChange={([v]) => setAnswers((a) => ({ ...a, [q.id]: Number(v) }))} />
+              </>
+            )}
+          </>
+        )}
+        {problem}
+        <div className="welcome2-go">
+          <button className="slab-go alone" disabled={!ready || busy}>{busy ? 'Saving…' : at < 0 ? 'Start' : last ? 'See my answers' : 'Next'}</button>
+          {at >= 0 && <button type="button" className="txt" onClick={() => go(at - 1)}>Back</button>}
+          {at < 0 && <button type="button" className="txt" disabled={busy} onClick={() => save('skipped', false)}>Skip for now</button>}
+          {n >= 0 && <button type="button" className="txt" disabled={busy} onClick={() => save('done', false)}>Skip the knowledge check</button>}
         </div>
-      </div>
-    </div>
-  )
-}
-
-function Results({ view, questions, answers }: { view: ProfileView; questions: QuizQuestion[]; answers: Record<string, number> }) {
-  const q = view.profile.quiz
-  return (
-    <div className="setup">
-      <h1>You're set up</h1>
-      {q && view.correct && (
-        <Panel title={`Knowledge check: ${q.score} of ${q.total}`} sub="The explanations are worth a read even for the ones you got right.">
-          <div className="stack" style={{ gap: 18 }}>
-            {questions.map((qu, i) => {
-              const picked = answers[qu.id]
-              const right = view.correct![qu.id]
-              return (
-                <div key={qu.id} className="stack">
-                  <strong>{i + 1}. {qu.text}</strong>
-                  <div className="choices">
-                    {qu.options.map((o, j) => (
-                      <div key={j} className={`choice ${j === right ? 'right' : j === picked ? 'wrong' : ''}`} style={{ cursor: 'default', border: '1px solid var(--border-strong)' }}>
-                        {o}{j === right ? ' ✓' : j === picked ? ' (your answer)' : ''}
-                      </div>
-                    ))}
-                  </div>
-                  <p className="small muted">{qu.explain}</p>
-                </div>
-              )
-            })}
-          </div>
-        </Panel>
-      )}
-      <Panel title="What the app will do with your answers">
-        <EffectsTable effects={view.effects} />
-      </Panel>
-      {view.starter && view.starter.length > 0 && (
-        <div className="callout info">Your watchlist starts with {view.starter.join(', ')}, based on your interests. Add or remove anything.</div>
-      )}
-      <div className="row">
-        <Link to="/" className="btn primary">See my day</Link>
-        <Link to="/about-you" className="btn">Review on About you</Link>
-      </div>
-    </div>
-  )
-}
-
-export function EffectsTable({ effects }: { effects: ProfileView['effects'] }) {
-  return (
-    <div className="effects">
-      <div className="head">Question</div><div className="head">Your answer</div><div className="head">What it changes</div>
-      {effects.map((e) => [
-        <div key={e.field + 'f'} className="eff-q">{e.field}</div>,
-        <div key={e.field + 'a'} className={e.answer.startsWith('Not ') ? 'faint' : ''}>{e.answer}</div>,
-        <div key={e.field + 'e'} className="small muted">{e.effect}</div>,
-      ])}
+      </form>
+      <Example answers={{ experience: p.experience, horizon: p.horizon, interests: p.interests }} changes={at < 0 ? undefined : step ? step.changes : QUIZ_CHANGES} />
     </div>
   )
 }

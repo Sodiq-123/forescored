@@ -9,8 +9,8 @@ import { Menu } from './Menu'
 import { BAR, isOpen } from './pages'
 import './shell.css'
 
-/** Pages that start on the coloured field, and draw their own width. */
-const onSky = (path: string) => path === '/' || path === '/track-record' || path.startsWith('/asset/')
+/** The field a page starts on. The bar stands on it too. Every page draws its own width. */
+const fieldOf = (path: string) => (path === '/journal/practice' || path === '/replay' ? 'night' : 'sky')
 
 /** The bar, the phone's tabs, Find and the menu round every signed-in page. */
 export function Shell({ status, unreachable, children }: { status: Status | null; unreachable: boolean; children: ReactNode }) {
@@ -30,7 +30,6 @@ export function Shell({ status, unreachable, children }: { status: Status | null
     return () => document.removeEventListener('keydown', key)
   }, [])
 
-  const sky = onSky(pathname)
   const link = (to: string, label: string, className?: string) => (
     <Link key={to} to={to} className={className} data-label={label} aria-current={isOpen(to, pathname) ? 'page' : undefined}>{label}</Link>
   )
@@ -38,7 +37,7 @@ export function Shell({ status, unreachable, children }: { status: Status | null
   return (
     <div className="shell">
       <a className="skip" href="#main">Skip to the content</a>
-      <header className={sky ? 'sky' : undefined}>
+      <header className={fieldOf(pathname)}>
         <div className="wrap topbar">
           <Brand />
           <nav aria-label="Main">
@@ -53,7 +52,7 @@ export function Shell({ status, unreachable, children }: { status: Status | null
         </div>
         {unreachable && <p className="wrap sm unreachable" role="status">We can’t reach the server. What you see may be out of date; we’ll keep trying.</p>}
       </header>
-      <main id="main" tabIndex={-1} className={sky ? undefined : 'wrap page'}>{children}</main>
+      <main id="main" tabIndex={-1}>{children}</main>
       <footer className={pathname.startsWith('/asset/') ? 'sky' : undefined}>
         <div className="wrap foot"><span>Forescored shows probabilities, not promises. Nothing here is financial advice.</span></div>
       </footer>

@@ -1,0 +1,65 @@
+/* Admin: a guest list. */
+.admin-top { padding-top: 12px; padding-bottom: 40px; }
+.admin-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+.admin-counts p { display: flex; flex-direction: column; }
+.admin-counts b { font-size: clamp(120px, 24vw, 340px); line-height: .82; letter-spacing: -.065em; font-weight: 600; margin-left: -.04em; padding: .06em 0 .1em; }
+.admin-counts span { font-size: clamp(22px, 3.4vw, 48px); line-height: 1.05; letter-spacing: -.035em; font-weight: 600; }
+.admin-private { margin-top: 28px; }
+.admin-problem { margin-top: 24px; font-weight: 500; }
+.admin section { margin-top: 88px; }
+.admin h2 + p { margin-top: 12px; max-width: 46em; }
+.admin-none { margin-top: 28px; padding: 20px 0; border: solid var(--hair); border-width: 1px 0; font-size: 28px; line-height: 32px; letter-spacing: -.02em; font-weight: 500; }
+
+.admin-rows { list-style: none; margin: 32px 0 0; padding: 0; }
+.admin-rows li { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 200px; gap: 12px 40px; align-items: center; border-top: 1px solid var(--hair); padding: 20px 0 22px; }
+.admin-rows li:last-child { border-bottom: 1px solid var(--hair); }
+.admin-rows li > :last-child { grid-column: 3; }
+.admin-big { display: block; font-size: clamp(26px, 3.4vw, 44px); line-height: 1.08; letter-spacing: -.038em; font-weight: 600; overflow-wrap: anywhere; margin-bottom: 6px; }
+.admin-rows .done .admin-big { color: var(--gone); }
+.admin-do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 20px; }
+.admin .quiet { font-weight: 400; color: var(--soft); }
+.admin .txt:disabled { opacity: .5; }
+.people li { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.05fr); }
+.people li > p:is(p, :last-child) { grid-column: 2; text-wrap: pretty; }
+
+/* A place for each person a link lets in, filled as they arrive. */
+.admin-places { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.admin-places i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--edge); }
+.admin-places i.in { background: var(--ink); box-shadow: none; }
+.admin-places.bar { height: 10px; box-shadow: inset 0 0 0 1.5px var(--edge); }
+.admin-places.bar i { height: 10px; border-radius: 0; background: var(--ink); box-shadow: none; }
+
+.admin-make { margin-top: 32px; grid-template-columns: 2fr 1fr 1fr 1fr; }
+.admin-make .slab-go { grid-column: 1 / -1; }
+.admin-make .slab > :is(input, select) { height: 104px; padding-top: 36px; font-size: 30px; font-weight: 600; letter-spacing: -.03em; }
+.admin-make .who > input::placeholder { font-size: 21px; letter-spacing: 0; }
+.admin-make select { appearance: none; background: linear-gradient(45deg, transparent 50%, var(--ink) 0) calc(100% - 26px) 50% / 7px 7px no-repeat, linear-gradient(-45deg, transparent 50%, var(--ink) 0) calc(100% - 19px) 50% / 7px 7px no-repeat; }
+.admin-warning { margin-top: 16px; max-width: 52em; }
+.admin-secret { margin-top: 24px; padding: 24px; border-radius: 6px; }
+.admin-secret p { font-size: 20px; line-height: 28px; max-width: 40em; }
+.admin-secret code { display: block; margin: 16px 0 20px; font: inherit; font-size: clamp(18px, 2.2vw, 28px); line-height: 1.25; letter-spacing: -.02em; overflow-wrap: anywhere; user-select: all; }
+
+@media (max-width: 1000px) {
+  .admin-rows li, .people li { grid-template-columns: minmax(0, 1fr) auto; }
+  .admin-rows li > :last-child { grid-column: 2; }
+  .admin-rows li > .admin-used { grid-column: 1; grid-row: 2; }
+  .people li > p:is(p, :last-child) { grid-column: 1 / -1; }
+  .people li > .admin-do { grid-column: 1 / -1; justify-content: flex-start; }
+  .admin-make { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .admin-make .who { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .admin-counts { gap: 0 16px; }
+  .admin section { margin-top: 60px; }
+  .admin-rows li, .people li { grid-template-columns: minmax(0, 1fr); padding: 16px 0 10px; }
+  .admin-rows li > :last-child, .admin-rows li > .admin-used { grid-column: 1; grid-row: auto; }
+  .admin-do { justify-content: flex-start; }
+  .admin-places { gap: 4px; }
+  .admin-places i { width: 12px; height: 12px; }
+  .admin .txt { min-height: 44px; min-width: 44px; }
+  .admin-make { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-make .slab:nth-child(4) { grid-column: 1 / -1; }
+  .admin-make .slab > :is(input, select) { height: 80px; padding-top: 32px; font-size: 24px; }
+  .admin-make .who > input::placeholder { font-size: 18px; }
+  .admin-secret { padding: 18px 16px 16px; }
+}

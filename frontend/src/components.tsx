@@ -1,43 +1,13 @@
 import { Fragment, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { Driver } from './api'
-import { isTokenAddress, pct, pp, pressable, signalClass, signalText, statusLabel } from './format'
+import { isTokenAddress, pp, pressable } from './format'
 import { useDismiss } from './hooks'
 import { Logo } from './Logo'
 import { pagePath, toPick, useSearch, type SearchItem, type SearchPick } from './search'
 
-/** Colour is never the only cue: up and down signals also carry ▲ and ▼. */
-export function SignalBadge({ signal, large }: { signal: string; large?: boolean }) {
-  const cls = signalClass(signal)
-  const shape = cls === 'up' ? '▲ ' : cls === 'down' ? '▼ ' : ''
-  return <span className={`badge ${cls} ${large ? 'lg' : ''}`}>{shape}{signalText(signal) || '—'}</span>
-}
-
 export function Brand() {
   return <Link to="/" className="brand"><Logo />Forescored</Link>
-}
-
-export function StatusBadge({ status }: { status: string }) {
-  const cls = status === 'validated' ? 'up' : status === 'weak' ? 'hold' : 'none'
-  return (
-    <span className={`badge ${cls}`} title="Out-of-sample validation status for this asset and horizon">
-      <span className="dot" />
-      {statusLabel[status] ?? status}
-    </span>
-  )
-}
-
-/** Horizontal probability bar: fill from 50% toward p, with the base rate marked. */
-export function ProbBar({ p, base }: { p: number; base?: number }) {
-  const left = Math.min(p, 0.5) * 100
-  const width = Math.abs(p - 0.5) * 100
-  return (
-    <div className="probbar" title={`P(up) ${pct(p)}${base != null ? ` · base rate ${pct(base)}` : ''}`}>
-      <div className="fill" style={{ left: `${left}%`, width: `${width}%`, background: p >= 0.5 ? 'var(--up)' : 'var(--down)' }} />
-      <div className="mid" />
-      {base != null && <div className="base" style={{ left: `calc(${base * 100}% - 1px)` }} />}
-    </div>
-  )
 }
 
 export function Panel({ title, sub, actions, children, pad = true }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; pad?: boolean }) {

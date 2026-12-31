@@ -23,9 +23,12 @@ func handleToday(log *slog.Logger, st *store.Store) http.Handler {
 			serverError(log, w, r, err)
 			return
 		}
-		if in.LastSeen, err = st.MarkSeen(r.Context(), uid(r), now, 30*time.Minute); err != nil {
-			serverError(log, w, r, err)
-			return
+		// Other pages use the same rows. Only opening Today itself counts as looking.
+		if r.URL.Query().Get("open") == "1" {
+			if in.LastSeen, err = st.MarkSeen(r.Context(), uid(r), now, 30*time.Minute); err != nil {
+				serverError(log, w, r, err)
+				return
+			}
 		}
 		respond(log, w, r, http.StatusOK, today.Build(in))
 	})

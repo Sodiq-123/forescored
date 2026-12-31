@@ -1,0 +1,133 @@
+/* Replay: a past day, the words written on it, and the price that ran into them. */
+/* tokens.css works these out on the page's own colours, so the night needs its own. */
+.replay2 { --panel: var(--paper); --panel-2: var(--wash); --border: var(--hair); --border-strong: var(--edge); --text: var(--ink); --muted: var(--soft); padding-bottom: 56px; overflow-x: clip; }
+.replay2 :is(button, input) { color: var(--ink); }
+.replay2 .slab-go { color: var(--on-ink); }
+.replay2 .opening { padding: 8px 0 28px; }
+.replay2 .opening.wrap { padding-left: var(--margin); padding-right: var(--margin); }
+.replay2 .opening h1 { max-width: none; line-height: 1; letter-spacing: -.045em; white-space: nowrap; font-variant-numeric: normal; margin-left: -.04em; }
+.replay2 .opening .year { color: var(--gone); }
+.replay2 .opening .lead { color: var(--soft); max-width: 44em; }
+.replay2 .opening .lead :is(b, button) { color: var(--ink); }
+
+.replay2-dial { position: relative; margin: 4px 0 28px; }
+.replay2-dial svg { position: absolute; left: 0; top: 0; width: 100%; overflow: visible; }
+.replay2-dial path { fill: none; stroke: var(--line); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
+.replay2-dial path.after { stroke: var(--hair); stroke-width: 2; }
+.replay2-dial.bare path { stroke: var(--edge); stroke-width: 2; }
+.replay2-dial line { stroke: var(--edge); }
+.replay2-dial circle { fill: var(--line); }
+.replay2-dial.bare circle { fill: var(--ink); }
+.replay2-dial input { position: absolute; left: -24px; width: calc(100% + 48px); max-width: none; inset-block: 0; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.replay2-dial input::-webkit-slider-thumb { width: 48px; height: 200px; }
+.replay2-dial:has(input:focus-visible) circle { stroke: var(--ink); stroke-width: 4; }
+.replay2-close { position: absolute; font-size: 20px; line-height: 28px; font-weight: 600; white-space: nowrap; }
+.replay2-year { position: absolute; bottom: 0; font-size: 14px; line-height: 20px; color: var(--soft); padding-left: 6px; border-left: 1px solid var(--hair); }
+
+.replay2-set { grid-template-columns: 1fr 1fr 1.2fr; }
+.replay2-set input[type='date'], .replay2-many input[type='date'] { min-width: 0; }
+.replay2-problem { margin-top: 16px; }
+.replay2-presets { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 24px; }
+
+.replay2-run { margin: 0; }
+.replay2-field { position: relative; }
+.replay2-field svg { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.replay2-field path { fill: none; stroke: var(--line); stroke-linejoin: round; stroke-linecap: round; }
+.replay2-field circle { fill: var(--line); }
+.replay2-field line { stroke: var(--hair); }
+.replay2-words { position: absolute; top: 0; margin-left: -.05em; line-height: 1; white-space: nowrap; letter-spacing: -.01em; font-weight: 400; transition: color .25s; }
+.replay2-words.tested { font-weight: 500; letter-spacing: -.022em; }
+.replay2-words.crossed { color: var(--gone); }
+.replay2-run figcaption { position: relative; height: 48px; border-top: 1px solid var(--hair); font-size: 16px; line-height: 20px; }
+.replay2-run figcaption span { position: absolute; top: 8px; white-space: nowrap; color: var(--soft); }
+.replay2-run figcaption .before { text-align: right; }
+.replay2-run figcaption b { color: var(--ink); margin-right: 8px; }
+
+.replay2-outcomes { border: 0; padding: 0; margin: 28px 0 0; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 3px; }
+.replay2-outcomes label { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 16px 16px 20px; background: var(--wash); cursor: pointer; color: var(--soft); font-size: 14px; line-height: 20px; }
+.replay2-outcomes label:hover { background: var(--tint); }
+.replay2-outcomes label:has(:checked) { background: var(--ink); color: #45446c; }
+.replay2-outcomes input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.replay2-outcomes label:has(:focus-visible) { outline: 3px solid var(--line); outline-offset: 3px; z-index: 1; }
+.replay2-outcomes b { font-size: 16px; color: var(--ink); }
+.replay2-outcomes .figure { font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -.03em; color: var(--ink); }
+.replay2-outcomes .figure .tri { color: inherit; border-width: 7px; border-bottom-width: 12px; border-top-width: 0; margin-right: 7px; vertical-align: 3px; }
+.replay2-outcomes .figure .tri.down { border-bottom-width: 0; border-top-width: 12px; }
+.replay2-outcomes label:has(:checked) :is(b, .figure) { color: var(--on-ink); }
+.replay2-outcomes .off { cursor: default; }
+
+.replay2-verdict { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 64px; margin-top: 56px; align-items: start; }
+.replay2-verdict h2 { font-size: clamp(48px, 7.4vw, 104px); line-height: .95; letter-spacing: -.045em; font-weight: 600; }
+.replay2-verdict p { font-size: 20px; line-height: 28px; text-wrap: pretty; }
+.replay2-verdict p + p { margin-top: 12px; }
+.replay2-verdict p.sm { font-size: 14px; line-height: 20px; }
+
+.replay2-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 64px; align-items: end; }
+.replay2-head p { font-size: 18px; line-height: 27px; text-wrap: pretty; }
+.replay2-analysis { margin-top: 88px; }
+.then-odds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 32px; margin-top: 56px; }
+.then-odds article { min-width: 0; border-top: 2px solid var(--hair); padding-top: 12px; }
+.then-odds article.on { border-color: var(--ink); }
+.then-odds button { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; text-align: left; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--soft); }
+.then-odds .name { display: block; font-size: 16px; line-height: 24px; font-weight: 500; }
+.then-odds .big { display: block; font-size: clamp(56px, 7.6vw, 104px); line-height: 1; letter-spacing: -.05em; font-weight: 600; margin: 12px 0 8px -.04em; color: var(--gone); transition: color .2s; }
+.then-odds button:hover .big, .then-odds .on .big, .then-odds .on .name { color: var(--ink); }
+.then-odds dl { margin-top: 20px; font-size: 14px; line-height: 20px; }
+.then-odds dl div { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--hair); padding: 8px 0; }
+.then-odds dt { color: var(--soft); }
+.then-odds dd { text-align: right; }
+.then-evidence { margin-top: 88px; }
+.then-evidence > h3 { font-size: clamp(26px, 3vw, 40px); line-height: 1.05; letter-spacing: -.035em; font-weight: 600; }
+.then-evidence > p { margin-top: 12px; max-width: 46em; font-size: 18px; line-height: 27px; text-wrap: pretty; }
+.then-evidence > .tabs { margin-top: 32px; }
+.then-evidence > .tabs button:not(.active, :hover) { color: var(--soft); }
+.then-evidence > .panel-body { padding: 28px 0 0; }
+
+.replay2-many { padding-top: 88px; }
+.replay2-many .slabs { grid-template-columns: 1fr 1fr 1fr 1.3fr; margin-top: 32px; }
+.replay2-many > p { margin-top: 12px; }
+.replay2-tally { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 32px; margin-top: 48px; }
+.replay2-tally article { border-top: 2px solid var(--ink); padding-top: 12px; }
+.replay2-tally h3 { display: flex; justify-content: space-between; }
+.replay2-tally h3 span { font-weight: 400; }
+.replay2-tally .big { font-size: clamp(56px, 7vw, 96px); line-height: 1; letter-spacing: -.05em; font-weight: 600; margin: 16px 0 8px -.04em; }
+.replay2-tally dl { margin-top: 16px; }
+.replay2-tally dl div { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--hair); padding: 8px 0; }
+.replay2-tally dt { color: var(--soft); }
+.replay2-tally > :is(.note, details, p) { grid-column: 1 / -1; max-width: 62em; }
+.replay2-tally > details { max-width: none; }
+.replay2-tally summary { padding: 10px 0; font-weight: 500; color: var(--ink); }
+.replay2-tally .scroll { max-height: 440px; overflow: auto; }
+
+@media (max-width: 1000px) {
+  .then-odds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .replay2-tally { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .replay2-many .slabs { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 760px) {
+  .replay2 { padding-bottom: 40px; }
+  .replay2 .opening { padding-bottom: 20px; }
+  .replay2 .opening h1 { white-space: normal; line-height: .92; }
+  .replay2 .opening .year { display: block; }
+  .replay2-dial path { stroke-width: 3; }
+  .replay2-set, .replay2-many .slabs { grid-template-columns: minmax(0, 1fr); }
+  .replay2-presets { gap: 0 20px; }
+  .replay2-presets > span { width: 100%; }
+  .replay2-presets .txt { min-height: 44px; }
+  .replay2 p:not(.replay2-presets) > .txt { padding: 10px 0; margin: -10px 0; }
+  .replay2-run figcaption .before { text-align: left; }
+  .replay2-run figcaption { font-size: 14px; }
+  .replay2-run figcaption b { display: block; margin: 0; }
+  .replay2-outcomes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+  .replay2-outcomes label { padding: 12px 12px 14px; }
+  .replay2-outcomes .figure { font-size: 26px; line-height: 34px; }
+  .replay2-verdict, .replay2-head { grid-template-columns: minmax(0, 1fr); margin-top: 36px; }
+  .replay2-verdict p { font-size: 17px; line-height: 25px; }
+  .replay2-analysis, .replay2-many { margin-top: 24px; padding-top: 24px; }
+  .replay2-analysis .replay2-head, .replay2-many .replay2-head { margin-top: 0; }
+  .replay2-tally { gap: 32px 20px; margin-top: 32px; }
+  .then-odds { gap: 36px 20px; margin-top: 32px; }
+  .then-odds dl div { flex-wrap: wrap; gap: 0 12px; }
+  .then-evidence { margin-top: 56px; }
+  .then-evidence > p { font-size: 17px; line-height: 25px; }
+}

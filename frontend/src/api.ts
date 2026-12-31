@@ -1534,7 +1534,8 @@ export const PUBLIC_RECORD_CSV = '/api/public/track-record.csv'
 
 export const api = {
   status: () => req<Status>('GET', '/api/status'),
-  today: () => req<Today>('GET', '/api/today'),
+  /** Only the Today page passes `opened`: it counts as the person looking. */
+  today: (opened = false) => req<Today>('GET', opened ? '/api/today?open=1' : '/api/today'),
   todayStep: (id: string, action: 'done' | 'skip' | 'undo') => req('POST', '/api/today/step', { id, action }),
   search: (q: string) => req<SearchResult[]>('GET', `/api/search?q=${enc(q)}`),
   latestReport: (sym: string) => req<Report>('GET', `/api/report/${enc(sym)}`),

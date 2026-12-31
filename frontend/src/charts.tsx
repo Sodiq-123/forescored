@@ -10,6 +10,7 @@ import {
 } from 'lightweight-charts'
 import type { Bucket, Report } from './api'
 import { pct } from './format'
+import { useWidth } from './kit/big'
 import { cssColor, useLookVersion, withAlpha } from './theme'
 
 /** Colours for canvas charts, read from the current look. */
@@ -79,21 +80,22 @@ export function PriceChart({ report, targets }: { report: Report; targets?: Reco
 
 /** Reliability diagram: predicted probability (x) vs realised up-rate (y). */
 export function CalibrationChart({ buckets }: { buckets: Bucket[] }) {
-  const W = 360, H = 268, P = 48
-  const x = (v: number) => P + ((v - 0.2) / 0.6) * (W - 2 * P)
+  const [box, width] = useWidth<HTMLDivElement>()
+  const W = Math.min(480, width || 480), H = 300, P = 52, R = 12
+  const x = (v: number) => P + ((v - 0.2) / 0.6) * (W - P - R)
   const y = (v: number) => H - P - v * (H - 2 * P)
   const used = buckets.filter((b) => b.n > 0)
   const maxN = Math.max(1, ...used.map((b) => b.n))
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: 480 }} role="img" aria-label={`Predicted chance against how often it rose: ${used.map((b) => `${pct(b.meanPred, 0)} predicted, ${pct(b.upRate, 0)} rose`).join('; ')}`}>
+    <div ref={box} className="chart-words"><svg width={W} height={H} role="img" aria-label={`Predicted chance against how often it rose: ${used.map((b) => `${pct(b.meanPred, 0)} predicted, ${pct(b.upRate, 0)} rose`).join('; ')}`}>
       {[0, 0.25, 0.5, 0.75, 1].map((v) => (
         <g key={v}>
-          <line x1={P} x2={W - P} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--border)' }} />
+          <line x1={P} x2={W - R} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--border)' }} />
           <text x={P - 6} y={y(v) + 4} textAnchor="end">{pct(v, 0)}</text>
         </g>
       ))}
       {[0.3, 0.4, 0.5, 0.6, 0.7].map((v) => (
-        <text key={v} x={x(v)} y={H - P + 16} textAnchor="middle">{pct(v, 0)}</text>
+        <text key={v} x={x(v)} y={H - P + 20} textAnchor="middle">{pct(v, 0)}</text>
       ))}
       <line x1={x(0.2)} y1={y(0.2)} x2={x(0.8)} y2={y(0.8)} style={{ stroke: 'var(--faint)' }} strokeDasharray="4 4" />
       {used.map((b) => {
@@ -106,36 +108,38 @@ export function CalibrationChart({ buckets }: { buckets: Bucket[] }) {
           </g>
         )
       })}
-      <text x={W / 2} y={H - 4} textAnchor="middle">chance we gave of rising</text>
+      <text x={(P + W - R) / 2} y={H - 6} textAnchor="middle">chance we gave of rising</text>
       <text x={10} y={H / 2} textAnchor="middle" transform={`rotate(-90 10 ${H / 2})`}>how often it rose</text>
-    </svg>
+    </svg></div>
   )
 }
 
 /** Strategy equity vs buy-and-hold on a log scale. */
 export function EquityChart({ equity, buyHold, dates }: { equity: number[]; buyHold: number[]; dates: string[] }) {
-  const W = 1100, H = 240, P = 52
+  const [box, width] = useWidth<HTMLDivElement>()
+  const W = width || 1100, H = 280
   if (equity.length < 2) return <div className="empty">Not enough periods</div>
   const all = [...equity, ...buyHold].filter((v) => v > 0)
   const lo = Math.log(Math.min(...all)), hi = Math.log(Math.max(...all))
   const span = hi - lo || 1
+  const ticks = [Math.exp(lo), Math.exp((lo + hi) / 2), Math.exp(hi)].map((t) => ({ t, text: `${t >= 10 ? Math.round(t).toLocaleString() : t.toFixed(2)}×` }))
+  const P = 14 + 8 * Math.max(...ticks.map((t) => t.text.length))
   const x = (i: number) => P + (i / (equity.length - 1)) * (W - P - 10)
-  const y = (v: number) => H - 24 - ((Math.log(Math.max(v, 1e-9)) - lo) / span) * (H - 40)
+  const y = (v: number) => H - 32 - ((Math.log(Math.max(v, 1e-9)) - lo) / span) * (H - 48)
   const path = (vals: number[]) => vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')
-  const ticks = [Math.exp(lo), Math.exp((lo + hi) / 2), Math.exp(hi)]
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxHeight: 280 }} role="img" aria-label={`Growth of 1 from ${dates[0]} to ${dates[dates.length - 1]}: ${equity[equity.length - 1].toFixed(2)}× against ${buyHold[buyHold.length - 1]?.toFixed(2) ?? '—'}× for the comparison`}>
-      {ticks.map((t) => (
-        <g key={t}>
+    <div ref={box} className="chart-words"><svg width={W} height={H} role="img" aria-label={`Growth of 1 from ${dates[0]} to ${dates[dates.length - 1]}: ${equity[equity.length - 1].toFixed(2)}× against ${buyHold[buyHold.length - 1]?.toFixed(2) ?? '—'}× for the comparison`}>
+      {ticks.map(({ t, text }) => (
+        <g key={text}>
           <line x1={P} x2={W - 10} y1={y(t)} y2={y(t)} style={{ stroke: 'var(--border)' }} />
-          <text x={P - 6} y={y(t) + 4} textAnchor="end">{t >= 10 ? t.toFixed(0) : t.toFixed(2)}×</text>
+          <text x={P - 6} y={y(t) + 4} textAnchor="end">{text}</text>
         </g>
       ))}
       <path d={path(buyHold)} fill="none" style={{ stroke: 'var(--soft)' }} strokeWidth={1.5} strokeDasharray="6 4" />
       <path d={path(equity)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth={2} />
       <text x={P} y={H - 6}>{dates[0]}</text>
       <text x={W - 10} y={H - 6} textAnchor="end">{dates[dates.length - 1]}</text>
-    </svg>
+    </svg></div>
   )
 }
 

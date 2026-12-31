@@ -1,11 +1,17 @@
 export const pct = (x: number | undefined | null, digits = 1) =>
   x == null || !Number.isFinite(x) ? '—' : `${(x * 100).toFixed(digits)}%`
 
+/** Signed, except when it rounds to nothing: "0.0%", never "-0.0%". */
+const signed = (x: number, digits: number) => {
+  const n = (x * 100).toFixed(digits)
+  return Number(n) === 0 ? n.replace('-', '') : x > 0 ? `+${n}` : n
+}
+
 export const spct = (x: number | undefined | null, digits = 1) =>
-  x == null || !Number.isFinite(x) ? '—' : `${x >= 0 ? '+' : ''}${(x * 100).toFixed(digits)}%`
+  x == null || !Number.isFinite(x) ? '—' : `${signed(x, digits)}%`
 
 export const pp = (x: number | undefined | null, digits = 1) =>
-  x == null || !Number.isFinite(x) ? '—' : `${x >= 0 ? '+' : ''}${(x * 100).toFixed(digits)} pp`
+  x == null || !Number.isFinite(x) ? '—' : `${signed(x, digits)} pp`
 
 /** Decimals a price is quoted with: more for smaller prices. */
 export const priceDigits = (x: number) => (x >= 1 ? 2 : x >= 0.01 ? 4 : x > 0 ? Math.min(12, Math.max(6, 3 - Math.floor(Math.log10(x)))) : 6)

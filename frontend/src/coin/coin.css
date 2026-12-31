@@ -1,0 +1,99 @@
+/* A coin's page: the verdict, and the whole supply drawn to scale. */
+.coin-top { padding-top: 16px; }
+.coin-top h1 { font-size: clamp(44px, 9.2vw, 148px); line-height: .92; letter-spacing: -.05em; font-weight: 600; margin: 14px 0 0 -.03em; text-wrap: balance; }
+.coin-top h1 span { display: block; }
+/* Nothing to draw yet, or nothing to be had: the words are the page. */
+.coin-wait { min-height: calc(100vh - 72px); display: grid; align-items: center; }
+.coin-wait .wrap { width: 100%; }
+.coin-wait h1 { font-size: clamp(48px, 9.6vw, 150px); line-height: .94; letter-spacing: -.05em; max-width: none; text-wrap: balance; }
+.coin-wait .lead { margin-top: 32px; }
+.coin-under { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 64px; align-items: end; margin: 28px 0 32px; }
+.coin-now { font-size: 32px; line-height: 38px; letter-spacing: -.02em; font-weight: 600; }
+.coin-now > span { font-size: 18px; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+.coin-summary { margin-top: 6px; font-size: 18px; line-height: 26px; text-wrap: pretty; max-width: 34em; }
+.coin-actions { justify-self: end; }
+.coin-actions > p:first-child { display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: flex-end; }
+.coin-actions > p + p { margin-top: 10px; text-align: right; }
+.coin-actions a.txt { color: inherit; }
+.coin-address { overflow-wrap: anywhere; }
+.coin-identity { padding: 14px 0; width: min(100% - 2 * var(--margin), 1360px - 2 * var(--margin)); margin: 0 auto; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
+.coin-warning { background: var(--ink); color: var(--paper); padding: 28px 0 32px; }
+.coin-warning h2 { font-size: clamp(32px, 5vw, 72px); line-height: .98; letter-spacing: -.045em; font-weight: 600; }
+.coin-warning p { margin-top: 14px; font-size: 18px; line-height: 27px; max-width: 48em; }
+.coin-warning a { text-decoration-color: currentColor; }
+
+.coin-supply { margin: 0; padding-bottom: 20px; }
+.coin-supply figcaption { padding-top: 12px; }
+.coin-band { display: flex; overflow: clip; }
+.coin-slab { position: relative; min-width: 0; min-height: 0; flex: none; overflow: hidden; background: var(--ink); color: var(--paper); box-shadow: inset -2px 0 var(--sky); display: flex; flex-direction: column; justify-content: space-between; padding: 14px 8px 12px 12px; }
+.coin-slab b { font-weight: 600; letter-spacing: -.045em; line-height: .9; white-space: nowrap; font-variant-numeric: normal; }
+.coin-slab span { font-size: 14px; line-height: 18px; font-weight: 500; white-space: nowrap; order: -1; }
+.coin-slab .upright { writing-mode: vertical-rl; transform: rotate(180deg); align-self: center; margin: auto 0 0 -4px; }
+.coin-slab.rest { background: color-mix(in srgb, var(--ink) 12%, var(--sky)); color: var(--ink); box-shadow: none; }
+.coin-slab:is(.pool, .locked) { color: var(--ink); background: repeating-linear-gradient(115deg, color-mix(in srgb, var(--ink) 34%, var(--sky)) 0 2px, var(--sky) 2px 9px); }
+.coin-slab:is(.pool, .locked) :is(b, span) { background: var(--sky); width: fit-content; padding: 0 4px; margin-left: -4px; }
+.coin-band.tall { flex-direction: column; }
+.coin-band.tall .coin-slab { flex-direction: row; align-items: center; justify-content: space-between; padding: 0 var(--margin); box-shadow: inset 0 -2px var(--sky); }
+.coin-band.tall .coin-slab.rest { box-shadow: none; }
+.coin-band.tall .coin-slab span { order: 1; }
+.coin-unknown { padding-top: 8px; padding-bottom: 40px; font-size: 24px; line-height: 30px; font-weight: 500; }
+
+.coin-body > section { margin-top: 104px; }
+.coin-body > section:first-child { margin-top: 64px; }
+.coin-lead { margin-top: 14px; max-width: 48em; text-wrap: pretty; }
+.coin-toggle { margin-top: 20px; }
+.coin-flags { margin-top: 28px; }
+.coin-flags li { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 4px 32px; border-top: 1px solid var(--hair); padding: 20px 0 24px; }
+.coin-flags li:last-child { border-bottom: 1px solid var(--hair); }
+.coin-flags li > span { font-weight: 500; padding-top: 8px; }
+.coin-flags li > span small { display: block; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--soft); }
+.coin-flags h3 { font-size: 24px; line-height: 30px; letter-spacing: -.02em; font-weight: 500; }
+.coin-flags .red h3 { font-size: clamp(30px, 4.4vw, 60px); line-height: 1; letter-spacing: -.045em; font-weight: 600; }
+.coin-flags p { margin-top: 8px; max-width: 44em; }
+.coin-flags.passed h3 { font-size: 18px; line-height: 26px; letter-spacing: 0; padding-top: 6px; }
+.coin-flags.passed p { margin-top: 2px; color: var(--soft); }
+.coin-say { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 64px; }
+.coin-say p { font-size: 18px; line-height: 27px; text-wrap: pretty; }
+
+.coin-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 32px; margin-top: 28px; }
+.coin-facts.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.coin-facts > div { border-top: 1px solid var(--hair); padding: 14px 0 26px; }
+.coin-facts dt { font-size: 14px; line-height: 20px; color: var(--soft); }
+.coin-facts dd { font-size: 34px; line-height: 40px; letter-spacing: -.03em; font-weight: 600; margin-top: 2px; }
+.coin-facts dd small { display: block; font-size: 14px; line-height: 20px; letter-spacing: 0; font-weight: 400; color: var(--soft); }
+.coin-facts .tri { border-width: 8px; border-bottom-width: 13px; border-top: 0; margin-right: 8px; }
+.coin-facts .tri.down { border-top: 13px solid; border-bottom: 0; }
+.coin-history { margin-top: 28px; }
+.coin-price-line { position: relative; }
+.coin-price-line svg { position: absolute; inset: 0; overflow: visible; }
+.coin-price-line path { fill: none; stroke: var(--line); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
+.coin-price-line circle { fill: var(--line); }
+.coin-price-line > span { position: absolute; width: 190px; text-align: center; white-space: nowrap; line-height: 24px; }
+.coin-with { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 0 64px; margin-top: 32px; }
+.coin-with li { border-top: 1px solid var(--hair); padding: 14px 0; }
+.coin-with h3 { font-size: 20px; line-height: 28px; }
+.coin-holders { margin-top: 16px; }
+
+@media (max-width: 1000px) { .coin-facts.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .coin-wait { min-height: calc(100vh - 170px); align-items: start; }
+  .coin-top h1 { font-size: clamp(44px, 15.5vw, 92px); margin-top: 4px; }
+  .coin-under, .coin-say { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .coin-under { margin: 18px 0 20px; }
+  .coin-now { font-size: 26px; line-height: 32px; }
+  .coin-summary { font-size: 17px; line-height: 25px; }
+  .coin-actions { justify-self: start; }
+  .coin-actions > p:first-child { justify-content: flex-start; gap: 0 20px; align-items: center; }
+  .coin-actions > p + p { text-align: left; margin-top: 0; }
+  .coin-actions :is(.txt, a), .coin-top .txt, .coin-toggle, .coin-body a.txt { min-height: 44px; display: inline-flex; align-items: center; }
+  .coin-toggle { margin-top: 8px; }
+  .coin-body > section { margin-top: 64px; }
+  .coin-body > section:first-child { margin-top: 40px; }
+  .coin-flags li { grid-template-columns: minmax(0, 1fr); padding: 14px 0 18px; }
+  .coin-flags li > span { padding: 0; }
+  .coin-flags li > span small { display: inline; margin-left: 8px; }
+  .coin-facts, .coin-facts.four { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+  .coin-facts dd { font-size: 26px; line-height: 32px; }
+  .coin-facts > div { padding: 10px 0 18px; }
+}
+@media (max-width: 360px) { .coin-facts dd { font-size: 22px; } }

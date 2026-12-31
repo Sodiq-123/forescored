@@ -1,0 +1,7 @@
+/* "Worth a look", beside a trade being planned. The page it stands on sets its edges. */
+.worth2 b { display: block; font-size: 20px; line-height: 26px; letter-spacing: -.02em; font-weight: 600; text-wrap: balance; }
+.worth2 li { padding: 8px 0; }
+.worth2-answers { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-top: 8px; }
+.worth2-answers .txt { color: inherit; }
+.worth2 ul.soft { margin: 10px 0 0; padding-left: 18px; }
+@media (max-width: 760px) { .worth2-answers .txt { min-height: 44px; } }

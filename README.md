@@ -53,10 +53,12 @@ rounds** on real past days, plus a personal model that learns from your own trad
 |---|---|
 | ![Asset page: the price line and the words it would have to cross](docs/screenshots/asset.png) | ![Meme-coin safety report](docs/screenshots/token.png) |
 | **Asset page:** drag the price to see which forecasts it would cross out, and what backs each one | **Meme-coin safety:** is it the real token, and how could you lose money? |
-| ![Practice rounds on a hidden real past day](docs/screenshots/practice.png) | ![Opportunities that passed testing](docs/screenshots/opportunities.png) |
-| **Practice rounds:** decide, then see the month that followed | **Opportunities:** only what passed its tests |
+| ![Practice rounds on a hidden real past day](docs/screenshots/practice.png) | ![Opportunities: every idea tested, with the failed ones crossed out](docs/screenshots/opportunities.png) |
+| **Practice rounds:** decide, then see the month that followed | **Opportunities:** every idea we tested, with the failed ones crossed out |
 | ![Track record: every forecast, with the wrong ones crossed out](docs/screenshots/track-record.png) | ![Sourced AI research report](docs/screenshots/research.png) |
 | **Track record:** every forecast stays up, and the wrong ones are crossed out | **Research:** a sourced due-diligence report |
+| ![Watchlist: the chosen asset's forecasts, each at its own price](docs/screenshots/watchlist.png) | |
+| **Watchlist:** what you follow, and the prices each forecast rules out | |
 
 ## How it's built
 
@@ -214,7 +216,9 @@ backend/
   internal/api/          JSON API + static UI (every route is in routes.go; GET /healthz for uptime checks)
 frontend/src/
   pages/                 Watchlist, Asset (full reasoning), Token (safety report), Opportunities, Track record,
-                         Research, Journal, Replay, How it works
+                         Research, Journal, Practice, Replay, Welcome, About you, How it works, Admin
+  <page folders>/        the parts of each page and its styles: watch, coin, ideas, research, journal, practice, …
+  kit/                   shared pieces: the giant words a price can cross out, the night field, section titles
 ```
 
 ## Licence

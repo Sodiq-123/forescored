@@ -28,7 +28,7 @@ export default function Today() {
   const [plain, setPlain] = useState(() => localStorage.getItem(PLAIN) === 'yes')
 
   const latest = useLatest()
-  const load = useCallback(() => latest(api.today(), (d) => {
+  const load = useCallback(() => latest(api.today(true), (d) => {
     setErr('')
     setNow(new Date())
     // Keeping the old object when nothing changed leaves a price being tried where it is.

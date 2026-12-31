@@ -4,6 +4,7 @@ import { api, type BusinessVsPrice, type LevelsView, type Report } from '../api'
 import { BusinessChart, LevelsChart } from '../charts'
 import { Loading, Panel, Stat } from '../components'
 import { fmtDate, pct, price, spct, tone } from '../format'
+import { FoldTable } from '../kit/FoldTable'
 
 const big = (x: number | null | undefined) =>
   x == null ? '—' : Math.abs(x) >= 1e9 ? `$${(x / 1e9).toFixed(1)}B` : Math.abs(x) >= 1e6 ? `$${(x / 1e6).toFixed(0)}M` : `$${x.toFixed(0)}`
@@ -63,12 +64,7 @@ export function BusinessPanel({ symbol }: { symbol: string }) {
         <BusinessChart quarters={qs} />
         <details>
           <summary className="small muted">Quarterly figures (trailing twelve months)</summary>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Quarter</th><th>Filed</th><th className="r">Revenue</th><th className="r">Op. profit</th><th className="r">Net profit</th><th className="r">Free cash flow</th><th className="r">Debt</th><th className="r">Cash</th><th className="r">Price then</th><th className="r">P/E</th></tr>
-              </thead>
-              <tbody>
+          <FoldTable head={['Quarter', 'Filed', ['Revenue', 'r'], ['Op. profit', 'r'], ['Net profit', 'r'], ['Free cash flow', 'r'], ['Debt', 'r'], ['Cash', 'r'], ['Price then', 'r'], ['P/E', 'r']]}>
                 {[...qs].reverse().map((q) => (
                   <tr key={q.end}>
                     <td className="small">{q.end}</td>
@@ -83,9 +79,7 @@ export function BusinessPanel({ symbol }: { symbol: string }) {
                     <td className="num r">{q.pe != null ? q.pe.toFixed(1) : '—'}</td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </FoldTable>
         </details>
         <p className="small muted">
           <strong>Does this pattern work?</strong>{' '}
@@ -156,10 +150,7 @@ export function LevelsPanel({ report }: { report: Report }) {
         {hist.length > 0 && (
           <details>
             <summary className="small muted">This stock's past 0.618 touches</summary>
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Week</th><th className="r">Entry</th><th className="r">Target (0.382)</th><th className="r">Stop (0.786)</th><th>What happened</th><th className="r">13 weeks later</th></tr></thead>
-                <tbody>
+            <FoldTable across={2} head={['Week', ['Entry', 'r'], ['Target (0.382)', 'r'], ['Stop (0.786)', 'r'], 'What happened', ['13 weeks later', 'r']]}>
                   {hist.map((e) => (
                     <tr key={e.date}>
                       <td className="small">{e.date}</td>
@@ -172,9 +163,7 @@ export function LevelsPanel({ report }: { report: Report }) {
                       <td className={`num r ${tone(e.ret13w ?? 0)}`}>{spct(e.ret13w)}</td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </FoldTable>
           </details>
         )}
       </div>

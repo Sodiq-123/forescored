@@ -1,0 +1,126 @@
+/* The journal: a sentence for how you stand, a sentence to make a trade, and each trade drawn. */
+.journal-opening { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 64px; align-items: end; padding-bottom: 36px; }
+.journal-opening > :first-child { min-height: 220px; }
+.journal-opening h1 { font-size: clamp(44px, 8.4vw, 124px); line-height: .92; overflow-wrap: anywhere; }
+.journal-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 32px; margin-top: 40px; border-top: 1px solid var(--edge); }
+.journal-facts > div { padding-top: 14px; }
+.journal-facts dt, .journal-facts dd + dd { font-size: 14px; line-height: 20px; color: var(--soft); text-wrap: pretty; }
+.journal-facts dd + dd b { color: var(--ink); }
+.journal-facts dt + dd { font-size: 32px; line-height: 40px; font-weight: 500; letter-spacing: -.03em; }
+.journal-checks { grid-column: 1 / -1; margin-top: 32px; }
+.journal-checks li { display: grid; grid-template-columns: 96px minmax(0, 1fr); padding: 10px 0; border-top: 1px solid var(--hair); }
+.journal-checks li > span { max-width: 62em; }
+.journal-checks .green > b { font-weight: 400; }
+.journal-checks .red > b::before { content: '! '; }
+
+.journal > section { margin-top: 88px; }
+.journal-problem { padding-top: 24px; }
+.journal-under { margin-top: 12px; font-size: 18px; line-height: 27px; max-width: 44em; text-wrap: pretty; }
+
+.journal-trade { border-top: 1px solid var(--hair); padding: 24px 0 28px; margin-top: 32px; }
+.journal-trade + .journal-trade { margin-top: 0; }
+.journal-trade-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 24px; align-items: baseline; }
+.journal-trade h3 { font-size: clamp(32px, 4vw, 56px); line-height: 1; letter-spacing: -.045em; font-weight: 600; overflow-wrap: anywhere; }
+.journal-trade h3 a { text-decoration-color: transparent; text-decoration-thickness: 2px; }
+.journal-trade h3 a:hover { text-decoration-color: currentColor; }
+.journal-result { display: flex; align-items: baseline; gap: 14px; white-space: nowrap; }
+.journal-result b { font-size: clamp(26px, 2.8vw, 40px); line-height: 1; letter-spacing: -.035em; font-weight: 600; }
+.journal-result .tri { border-width: 9px; border-top-width: 0; border-bottom-width: 15px; vertical-align: 2px; margin-right: 8px; }
+.journal-result .tri.down { border-bottom-width: 0; border-top-width: 15px; }
+.journal-trade .plan-drawing { height: 230px; margin: 12px 0 16px; }
+.journal-trade.open .plan-drawing { height: 280px; }
+.journal-trade-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 64px; }
+.journal-trade-foot p { max-width: 42em; text-wrap: pretty; overflow-wrap: anywhere; }
+.journal-do { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 32px; margin-top: 8px; }
+.journal-confirm { display: inline-flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; }
+
+.journal-lessons { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 40px 56px; margin-top: 36px; }
+.journal-lessons h3 { font-size: 28px; line-height: 31px; letter-spacing: -.03em; font-weight: 600; }
+.journal-lessons p { margin-top: 12px; text-wrap: pretty; }
+
+.journal-practice { margin-top: 96px; }
+.journal-practice .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 32px 64px; align-items: end; padding-top: 64px; padding-bottom: 64px; }
+.journal:empty + .journal-practice { margin-top: 12px; }
+.journal-opening .plan-drawing { grid-column: 1 / -1; height: clamp(260px, 34vw, 440px); margin-top: 24px; }
+.journal-practice h2 { grid-column: 1 / -1; font-size: clamp(44px, 9.2vw, 136px); line-height: .92; letter-spacing: -.045em; font-weight: 600; margin-left: -.05em; }
+.journal-practice p { font-size: 20px; line-height: 28px; max-width: 34em; text-wrap: pretty; }
+
+.journal-last { padding-top: 40px; }
+.journal.journal-last > section { margin-top: 0; }
+.journal-fold { display: grid; grid-template-columns: 260px minmax(0, 1fr) auto; gap: 8px 32px; padding: 28px 0; border-top: 1px solid var(--hair); align-items: baseline; }
+.journal-fold:first-child { border: 0; }
+.journal-fold h2 { font-size: 24px; line-height: 28px; letter-spacing: -.025em; font-weight: 600; }
+.journal-fold > p { max-width: 46em; text-wrap: pretty; }
+.journal-fold > div { grid-column: 2 / -1; padding-top: 16px; }
+.journal-fold > div p { margin-top: 12px; max-width: 46em; }
+.journal-rules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Making a trade */
+.journal-form { padding-top: 12px; }
+.journal-form-top { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; }
+.journal-form .journal-form-top h1 { font-size: 20px; line-height: 28px; letter-spacing: -.01em; font-weight: 500; }
+.journal-write { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 32px 48px; margin-top: 20px; }
+.journal-sentence > p { font-size: clamp(34px, 4.7vw, 68px); line-height: 1.2; letter-spacing: -.045em; font-weight: 600; }
+.journal-blank { display: inline-flex; max-width: 100%; vertical-align: baseline; border-bottom: 4px solid var(--ink); line-height: 1.05; cursor: text; border-radius: 2px 2px 0 0; }
+.journal-blank:hover, .journal-blank:focus-within { background: color-mix(in srgb, var(--paper) 55%, transparent); }
+.journal-blank:focus-within { box-shadow: 0 4px var(--ink); }
+.journal-blank-fit { display: inline-grid; min-width: 1.2em; max-width: 100%; overflow: hidden; }
+.journal-blank-fit > * { grid-area: 1 / 1; min-width: 0; }
+.journal-blank-fit > span { visibility: hidden; white-space: pre; padding-right: .1em; }
+.journal-blank input { width: 0; min-width: 100%; min-height: 0; height: auto; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; letter-spacing: inherit; line-height: inherit; color: inherit; box-shadow: none; outline: none; caret-color: var(--line); }
+.journal-keep { white-space: nowrap; }
+.journal-sentence { display: flex; flex-direction: column; }
+.journal-sentence .journal-because { flex: 1; grid-template-rows: auto 1fr; }
+.journal-blank ::placeholder, .journal-because ::placeholder { color: var(--ink); opacity: .3; }
+.journal-long { display: block; font-size: .38em; line-height: 1.2; letter-spacing: -.02em; margin: .3em 0 .6em; }
+.journal-sentence .journal-because { display: grid; margin-top: 16px; font-size: 24px; line-height: 30px; letter-spacing: -.02em; font-weight: 500; }
+.journal-because textarea { width: 100%; padding: 6px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; font: inherit; font-weight: 400; letter-spacing: inherit; line-height: inherit; resize: vertical; box-shadow: none; outline: none; caret-color: var(--line); }
+.journal-because textarea:focus { box-shadow: 0 2px var(--ink); border-color: var(--ink); }
+.journal-preview { min-width: 0; overflow-x: clip; }
+.journal-preview .plan-drawing { height: 470px; }
+.journal-check { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 24px 48px; margin-top: 32px; align-items: start; }
+.journal-check > div:first-child > p { font-size: 18px; line-height: 27px; max-width: 38em; margin-bottom: 12px; text-wrap: pretty; }
+.journal-check > div:first-child > p.sm { font-size: 14px; line-height: 20px; }
+.journal-check > div:first-child > p:empty { display: none; }
+.journal-size { min-height: 56px; border: 0; border-radius: 0; background: var(--tint); font-size: 16px; justify-content: flex-start; padding: 0 18px; text-align: left; }
+.journal-size:hover:not(:disabled) { background: color-mix(in srgb, var(--tint) 80%, var(--ink)); }
+.journal-size:focus-visible { outline-offset: -3px; }
+.journal-worth .worth { border: 0; border-top: 1px solid var(--edge); border-radius: 0; background: none; padding: 16px 0 0; margin-top: 20px; }
+
+@media (max-width: 1000px) {
+  .journal-write, .journal-check { grid-template-columns: minmax(0, 1fr); }
+  .journal-sentence > p { font-size: clamp(32px, 7.4vw, 68px); }
+  .journal-preview .plan-drawing { height: 340px; }
+  .journal-fold { grid-template-columns: minmax(0, 1fr) auto; }
+  .journal-fold > p { grid-row: 2; grid-column: 1 / -1; }
+  .journal-fold > div { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .journal-opening { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-bottom: 24px; }
+  .journal-opening > :first-child { min-height: 0; }
+  .journal-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; margin-top: 0; }
+  .journal-facts > div { padding: 12px 0; }
+  .journal-facts > div:nth-child(n + 3) { border-top: 1px solid var(--hair); }
+  .journal-facts dt + dd { font-size: 24px; line-height: 32px; }
+  .journal-checks { margin-top: 0; }
+  .journal-checks li { grid-template-columns: minmax(0, 1fr); }
+  .journal > section { margin-top: 56px; }
+  .journal-under { font-size: 17px; line-height: 25px; }
+  .journal-trade { padding: 20px 0; margin-top: 24px; }
+  .journal-trade-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .journal-trade-head > .soft { grid-row: 2; grid-column: 1 / -1; font-size: 14px; line-height: 20px; }
+  .journal-result { flex-direction: column; align-items: flex-end; gap: 4px; }
+  .journal-result .soft { font-size: 14px; line-height: 18px; }
+  .journal-trade .plan-drawing, .journal-trade.open .plan-drawing { height: 180px; }
+  .journal-trade-foot { grid-template-columns: minmax(0, 1fr); }
+  .journal-do { flex-direction: column; gap: 0; }
+  .journal-confirm .txt, .journal-fold > .txt, .journal-form-top .txt { min-height: 44px; display: inline-flex; align-items: center; }
+  .journal-lessons { gap: 28px; margin-top: 24px; }
+  .journal-lessons h3 { font-size: 24px; line-height: 27px; }
+  .journal-practice { margin-top: 64px; }
+  .journal-practice .wrap { grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 48px; padding-bottom: 48px; }
+  .journal-practice p { font-size: 17px; line-height: 25px; }
+  .journal-rules { grid-template-columns: minmax(0, 1fr); }
+  .journal-blank { border-bottom-width: 3px; min-height: 44px; align-items: flex-end; }
+  .journal-preview .plan-drawing { height: 280px; }
+}

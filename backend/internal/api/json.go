@@ -114,7 +114,7 @@ func serverError(log *slog.Logger, w http.ResponseWriter, r *http.Request, err e
 	if r.Context().Err() == nil { // otherwise the client left; nothing is wrong
 		log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	}
-	respondError(log, w, r, http.StatusInternalServerError, "Something went wrong on the server. Try again; the server log has the details.")
+	respondError(log, w, r, http.StatusInternalServerError, "Something went wrong on our side. Try again in a moment.")
 }
 
 // storeError replies 404 for a missing row and 500 for anything else.

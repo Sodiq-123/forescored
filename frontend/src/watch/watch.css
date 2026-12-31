@@ -1,0 +1,111 @@
+/* The watchlist: names as large as fit, and beside them what we say about the chosen one. */
+.watch-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 24px 64px; align-items: end; }
+.opening.watch-top { padding: 28px var(--margin) 40px; }
+.watch-add .search { width: 100%; }
+.watch-add .search input { height: 80px; padding: 0 18px 0 52px; border: 0; border-radius: 6px; font-size: 21px; font-weight: 500; background: var(--paper); box-shadow: inset 0 -2px var(--edge); }
+.watch-add .search input::placeholder { color: var(--soft); opacity: 1; font-weight: 400; }
+.watch-add .search input:focus-visible { outline: 3px solid var(--ink); outline-offset: 0; }
+.watch-add .search::before { left: 18px; width: 20px; height: 20px; opacity: 1; }
+.watch-add > p { margin-top: 10px; }
+/* With nothing to list, the invitation is the page. */
+.watch-empty { min-height: calc(100vh - 72px); display: grid; align-items: center; }
+.watch-empty .watch-top { grid-template-columns: minmax(0, 1fr); gap: 48px; width: 100%; }
+.watch-empty .watch-top h1 { font-size: clamp(48px, 9.6vw, 150px); line-height: .94; letter-spacing: -.05em; }
+.watch-empty .watch-add { max-width: 860px; }
+.watch-empty .watch-starters { font-size: 24px; line-height: 44px; margin-top: 20px; }
+.watch-empty .watch-starters .txt { font-size: inherit; }
+.watch-notices { padding-top: 20px; display: grid; gap: 8px; max-width: 1360px; }
+
+.watch { display: grid; grid-template-columns: minmax(0, 1fr) 47vw; align-items: start; }
+.watch-side { padding: 20px 40px 48px max(var(--margin), calc((100vw - 1360px) / 2 + var(--margin))); min-width: 0; }
+.watch-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding-bottom: 12px; }
+.watch-head h2 { font-weight: 400; }
+.watch-row { position: relative; border-top: 1px solid var(--hair); padding: 18px 0 16px; }
+.watch-row:last-child { border-bottom: 1px solid var(--hair); }
+.watch-line { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+.watch-row h3 { font-weight: 600; line-height: 1.02; letter-spacing: -.045em; min-width: 0; }
+.watch-row h3 :is(a, button) { font: inherit; letter-spacing: inherit; min-height: 0; padding: 0 0 .08em; margin: 0; border: 0; background: none; color: inherit; text-align: left; text-decoration: none; justify-content: flex-start; white-space: nowrap; border-radius: 2px; }
+.watch-row h3 a { display: block; }
+.watch-row h3 a:hover { text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .1em; }
+.watch-price { font-size: 20px; line-height: 24px; font-weight: 500; text-align: right; white-space: nowrap; flex: none; }
+.watch-price > span { display: block; font-size: 16px; font-weight: 400; }
+.watch-chances { margin-top: 12px; }
+dl.watch-chances { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.watch-chances dt { font-size: 14px; line-height: 18px; color: var(--soft); }
+.watch-chances dd { font-size: 20px; line-height: 26px; font-weight: 500; white-space: nowrap; }
+.watch-chances dd > span:first-child { font-size: 15px; }
+.watch-chances.one b { font-size: 20px; margin-right: 8px; }
+.watch-do { display: flex; align-items: baseline; gap: 4px 20px; margin-top: 10px; }
+.watch-do > span { margin-right: auto; }
+.watch-do b { color: var(--ink); }
+.watch-legend { margin-top: 16px; max-width: 44em; text-wrap: pretty; }
+/* The chosen name points across at the wall. */
+@media (min-width: 961px) { .watch-row.on::after { content: ''; position: absolute; right: -40px; top: calc(50% - 14px); border: 14px solid transparent; border-right: 16px solid #201f3d; border-left: 0; } [data-theme='dark'] .watch-row.on::after { border-right-color: #29284a; } }
+
+.watch-wall { position: sticky; top: 0; height: 100vh; max-height: 900px; min-height: 520px; overflow: clip; display: flex; flex-direction: column; justify-content: center; }
+.watch-funnel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 24px; flex-wrap: wrap; padding: 24px 32px 0; }
+.watch-funnel .tri { color: inherit; }
+.watch-top h1 { font-size: clamp(34px, 4.3vw, 60px); max-width: none; }
+.watch-funnel-head b { margin-right: 6px; }
+.watch-funnel-foot { padding: 0 32px 24px; max-width: 46em; text-wrap: pretty; }
+.watch-drawing { position: relative; overflow: clip; }
+.watch-drawing svg { position: absolute; inset: 0; }
+.watch-drawing line { stroke: var(--edge); stroke-width: 1; stroke-dasharray: 2 5; }
+.watch-fan { fill: var(--tint); }
+.watch-past { fill: none; stroke: var(--line); stroke-linejoin: round; stroke-linecap: round; }
+.watch-drawing circle { fill: var(--line); }
+.watch-limit { position: absolute; font-variant-numeric: normal; text-align: right; white-space: nowrap; line-height: 1; transition: top .35s cubic-bezier(.4, 0, .2, 1); }
+.watch-limit.over { transform: translateY(-100%); }
+.watch-limit i { display: block; font-style: normal; line-height: 1.2; color: var(--soft); }
+.watch-limit b { font-weight: 600; letter-spacing: -.035em; display: block; line-height: 1; }
+.watch-limit.none { color: var(--soft); }
+.watch-ahead { position: absolute; bottom: 0; text-align: right; color: var(--soft); white-space: nowrap; padding-bottom: 8px; }
+.watch-drawing li { transition: opacity .2s; }
+.watch-drawing li.faded { opacity: .45; }
+.watch-nothing { position: absolute; inset: 0; display: grid; place-items: center; padding: 32px; font-size: 28px; line-height: 32px; letter-spacing: -.02em; font-weight: 600; text-align: center; text-wrap: balance; }
+
+.watch-coins, .watch-tips { padding-top: 88px; }
+.watch-coins > p { margin-top: 12px; max-width: 44em; }
+.watch-coins > ul { margin-top: 32px; }
+.watch-coins li { border-top: 1px solid var(--hair); padding: 20px 0; }
+.watch-coins li:last-child { border-bottom: 1px solid var(--hair); }
+.watch-coin-top { display: flex; justify-content: space-between; align-items: baseline; gap: 0 24px; flex-wrap: wrap; }
+.watch-coin-top > * { font-size: clamp(34px, 4.6vw, 64px); line-height: 1.05; letter-spacing: -.045em; font-weight: 600; }
+.watch-coin-top a { text-decoration: none; }
+.watch-coin-top a:hover { text-decoration: underline; text-decoration-thickness: .06em; }
+.watch-coin-own { margin-top: 16px; }
+.watch-coin-own > span { display: block; height: 40px; background: var(--sky); }
+.watch-coin-own i { display: block; height: 100%; background: var(--ink); }
+.watch-coin-own p { margin-top: 8px; font-weight: 500; }
+.watch-coin-facts { display: flex; flex-wrap: wrap; gap: 4px 40px; margin-top: 12px; }
+.watch-tips li { font-size: 20px; line-height: 28px; max-width: 42em; margin-top: 16px; }
+.watch-tips > p { margin-top: 16px; }
+
+@media (max-width: 960px) {
+  .watch-top { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .watch { grid-template-columns: minmax(0, 1fr); }
+  .watch-side { padding: 12px var(--margin) 32px; }
+  .watch-row > .night { margin: 16px calc(-1 * var(--margin)) -16px; }
+  .watch-funnel-head { padding: 16px var(--margin) 0; }
+  .watch-funnel-foot { padding: 0 var(--margin) 20px; }
+}
+@media (max-width: 760px) {
+  .watch-empty { min-height: calc(100vh - 170px); align-items: start; }
+  .watch-empty .watch-top { gap: 32px; }
+  .watch-empty .watch-starters { font-size: 20px; }
+  .watch-starters .txt { min-height: 44px; }
+  .watch-top { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .opening.watch-top { padding: 12px var(--margin) 24px; }
+  .watch-add .search input { height: 72px; font-size: 18px; }
+  .watch-row { padding: 14px 0 6px; }
+  .watch-row h3 button { min-height: 44px; }
+  .watch-price { font-size: 17px; line-height: 21px; }
+  .watch-price > span { font-size: 15px; }
+  .watch-chances { margin-top: 8px; }
+  .watch-do { gap: 0 16px; margin-top: 2px; align-items: center; }
+  .watch-do .txt, .watch-funnel-head .txt { min-height: 44px; display: inline-flex; align-items: center; }
+  .watch-row > .night { margin-bottom: -6px; margin-top: 8px; }
+  .watch-coins, .watch-tips { padding-top: 56px; }
+  .watch-coin-own > span { height: 32px; }
+}
+@media (max-width: 360px) { .watch-add .search input { font-size: 16px; padding: 0 8px 0 44px; } .watch-add .search::before { left: 14px; } }
