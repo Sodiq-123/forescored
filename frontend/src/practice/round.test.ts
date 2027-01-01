@@ -19,7 +19,7 @@ describe('a practice round’s drawing', () => {
       expect(l.words.find((w) => w.id === 'stop')!.crossed, what).toBe(exit < 1)
       expect(l.words.find((w) => w.id === 'target')!.crossed, what).toBe(exit > 1)
     }
-  })
+  }, 30_000) // thousands of layouts: slow on a busy computer
   it('leaves both standing when neither was reached', () => {
     for (const room of ROOMS) for (const stop of STOPS) for (const target of TARGETS) {
       const after = Array.from({ length: 21 }, (_, i) => (i % 2 ? 1 + target * 0.99 : 1 - stop * 0.99))

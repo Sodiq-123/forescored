@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { money } from '../format'
 import { clamp, touches, type Box } from '../stage/geometry'
 import { useViewport } from '../stage/hooks'
-import { pricing, type HorizonKey } from '../stage/forecast'
+import { pricing, type HorizonKey, type Outlook } from '../stage/forecast'
 import { textWidth } from '../stage/ink'
 import type { StageState } from '../stage/Stage'
 import { useStage } from '../stage/useStage'
@@ -32,6 +32,10 @@ interface Props {
 
 const GAP = 24 // px between a column of figures and the next
 const TRIANGLE = 14 // px, with the space after it
+/** How far a move has to go to count as a big one. */
+const bigMeans = (o?: Outlook) => { const over = o?.chance == null ? undefined : o.limit ?? o.usual; return over == null ? '–' : `over ${over.toFixed(1)}%` }
+/** The chance of the way we call. Without a call nothing is said about direction: a chance beside every asset would read as one. */
+const callChance = (o: Outlook) => (o.call === 'up' ? { chance: o.up, usual: o.usualUp } : { chance: 1 - o.up!, usual: 1 - o.usualUp! })
 const priceOf = (s: Subject) => (s.quote.price > 0 ? money(s.quote.price, s.quote.currency) : '–')
 
 /** The person's list: where each price has been, and what we say about where it goes. */
@@ -69,8 +73,8 @@ export function ForecastList({ label, rows, horizon, onHorizon, day, plain }: Pr
             {pastTitle && <span style={{ left: past }}>{example ? 'Last closes' : 'Last 30 closes'}</span>}
             <span className={inline ? 'vh' : 'ahead'} style={{ left: xWords }}>{horizonLabel(horizon, day)}</span>
           </span>
-          <span className="bigger" role="columnheader">Bigger move</span>
-          {!example && <span className="chance-up" role="columnheader">Chance up</span>}
+          <span className="bigger" role="columnheader">Big move</span>
+          {!example && <span className="big-means" role="columnheader">Big means</span>}
           {!example && <span className="number way" role="columnheader">Which way</span>}
         </div>
         {rows.map((r) => <Row key={r.subject.id} {...r} horizon={horizon} width={view.fonts ? cell.width : 0} phone={view.phone} />)}
@@ -96,12 +100,12 @@ function Row({ subject: s, moved, waiting, message, horizon, width, phone }: Lis
       <span className="number change" role="cell">{waiting ? <Bone width={48} /> : s.quote.price > 0 ? <><Move percent={s.change} /> <span className="soft">{moved}</span></> : null}</span>
       <Picture subject={s} horizon={horizon} width={waiting ? 0 : width} phone={phone} message={message} />
       <span className={o?.bigger ? 'bigger strong' : 'bigger soft'} role="cell">{waiting ? <Bone width={72} /> : <Chance chance={o?.chance} usual={o?.usualChance} />}</span>
-      <span className="chance-up soft" role="cell">{waiting ? <Bone width={72} /> : <Chance chance={o?.up} usual={o?.usualUp} />}</span>
-      <span className="number way strong" role="cell">{o?.call && <><span className={o.call === 'down' ? 'tri down' : 'tri'} aria-hidden="true" />{o.call === 'up' ? 'Up' : 'Down'}</>}</span>
+      <span className="big-means soft" role="cell">{waiting ? <Bone width={56} /> : bigMeans(o)}</span>
+      <span className="number way strong" role="cell">{o?.call && <><span className={o.call === 'down' ? 'tri down' : 'tri'} aria-hidden="true" />{o.call === 'up' ? 'Up' : 'Down'} <Chance {...callChance(o)} /></>}</span>
     </>
   )
   return (
-    <div className="forecast-row" role="row" style={{ height, '--middle': `${height / 2}px` } as CSSProperties} aria-busy={waiting || undefined}>
+    <div className={message ? 'forecast-row noted' : 'forecast-row'} role="row" style={{ height, '--middle': `${height / 2}px` } as CSSProperties} aria-busy={waiting || undefined}>
       {s.to ? <Link className="name" role="rowheader" to={`${s.to}?h=${horizon}`} title={s.name}><span>{s.name}</span></Link> : <span className="name" role="rowheader">{s.name || <Bone width={72} />}</span>}
       {cells}
     </div>

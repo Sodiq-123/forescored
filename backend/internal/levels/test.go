@@ -6,6 +6,9 @@ import "math"
 // non-Fibonacci ones in between.
 var TestLevels = []float64{0.382, 0.45, 0.5, 0.55, 0.618, 0.68, 0.75, 0.786}
 
+// tested says what the comparison covers, which is one way of using the levels.
+const tested = "We tested one use of it: the first weekly close at the level after a rise of 30% or more. Other ways of drawing or trading it weren't tested."
+
 // Test is the cross-stock record of every level.
 type Test struct {
 	Stocks     int         `json:"stocks"`
@@ -98,13 +101,13 @@ func RunTest(series [][]Bar) *Test {
 	switch {
 	case t.Z >= 2:
 		t.Status = "special"
-		t.Note = "Prices bounced at the 0.618 level significantly more often than at the nearby non-Fibonacci levels."
+		t.Note = "In the past, prices turned up at the 0.618 level more often than at the ordinary levels beside it (0.55 and 0.68), by more than luck explains. " + tested
 	case t.Z <= -2:
 		t.Status = "worse"
-		t.Note = "Prices bounced at the 0.618 level significantly LESS often than at the nearby non-Fibonacci levels."
+		t.Note = "In the past, prices turned up at the 0.618 level less often than at the ordinary levels beside it (0.55 and 0.68), by more than luck explains. " + tested
 	default:
 		t.Status = "not_special"
-		t.Note = "The 0.618 level behaved like the nearby non-Fibonacci levels: no evidence it is special."
+		t.Note = "The ordinary levels beside it (0.55 and 0.68) did about as well, so nothing here says 0.618 is special. " + tested
 	}
 	return t
 }

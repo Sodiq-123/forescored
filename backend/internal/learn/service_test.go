@@ -328,7 +328,7 @@ func TestSamplesUseOnlyWhatWasKnown(t *testing.T) {
 func TestEdgeNeedsATestedBuy(t *testing.T) {
 	st := store.OpenTest(t)
 	ctx := context.Background()
-	rep := &engine.Report{Symbol: "NVDA", Class: "equity", AsOf: "2026-01-02", GeneratedAt: time.Now(), Horizons: []engine.HorizonForecast{
+	rep := &engine.Report{Method: engine.Method, Symbol: "NVDA", Class: "equity", AsOf: "2026-01-02", GeneratedAt: time.Now(), Horizons: []engine.HorizonForecast{
 		{Key: "1w", Label: "Next week", Bars: 5, TargetDate: "2026-01-09", Available: true, Signal: "SELL", Status: "validated"},
 		{Key: "1m", Label: "Next month", Bars: 21, TargetDate: "2026-02-02", Available: true, Signal: "BUY", Status: "validated"}}}
 	if err := st.SaveReport(ctx, rep); err != nil {

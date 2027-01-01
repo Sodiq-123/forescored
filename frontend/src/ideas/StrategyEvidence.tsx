@@ -15,11 +15,11 @@ export function ValueEvidence({ r }: { r: Results }) {
   const v = r.value!, p = v.portfolio, screen = r.screen ?? []
   return (
     <>
-      <p className="ideas-lead">{v.statusNote} <span className="soft">Tested on every stock that was in the S&amp;P 500, {v.from.slice(0, 4)} to {v.to.slice(0, 4)}, using only what was known at the time.</span></p>
+      <p className="ideas-lead">{v.statusNote} <span className="soft">Tested on {v.stocks} stocks that have been in the S&amp;P 500, {v.from.slice(0, 4)} to {v.to.slice(0, 4)}, using only what was known at the time. Companies that failed or were bought are often missing, which makes past results look better than they were.</span></p>
       {p.equity && p.bench && p.dates && <Growth picked={p.equity} all={p.bench} dates={p.dates} names={['The pattern', 'Average stock']} />}
       <Facts facts={[
         { label: 'The pattern, a year', value: spct(p.cagr), hint: `average stock ${spct(p.benchCagr)}, rebalanced monthly` },
-        { label: 'Monthly edge', value: spct(p.meanExcess, 2), hint: `t-stat ${p.tStat.toFixed(2)} over ${p.months} months. 2 or more is significant` },
+        { label: 'Monthly edge', value: spct(p.meanExcess, 2), hint: `t-stat ${p.tStat.toFixed(2)} over ${p.months} months. 2 or more is hard to put down to luck` },
         { label: 'Worst fall', value: pct(p.maxDrawdown, 0), hint: `average stock ${pct(p.benchMaxDrawdown, 0)}` },
         { label: 'Just buying 20% dips, a year', value: spct(v.dipOnly.cagr), hint: `t-stat ${v.dipOnly.tStat.toFixed(2)}` },
       ]} />
@@ -72,7 +72,7 @@ export function LevelsEvidence({ r }: { r: Results }) {
           </li>
         ))}
       </ul>
-      <p className="sm soft ideas-text">The upright line is {pct(l.breakEven, 0)}, where a trader would break even. A “bounce” is back up 0.236 of the leg before falling 0.168 further. Every first weekly close into each level of a major up-leg, {l.stocks} stocks, {l.from.slice(0, 4)} to {l.to.slice(0, 4)}. z = {l.z.toFixed(2)}; 2 or more either way is significant.</p>
+      <p className="sm soft ideas-text">The upright line is {pct(l.breakEven, 0)}, where a trader would break even before costs. Bouncing more often than that isn’t the 0.618 level’s doing if every level does it. A “bounce” is back up 0.236 of the leg before falling 0.168 further. Every first weekly close into each level of a major up-leg, {l.stocks} stocks, {l.from.slice(0, 4)} to {l.to.slice(0, 4)}. z = {l.z.toFixed(2)}; 2 or more either way is hard to put down to luck. Companies that failed are often missing.</p>
       <FoldTable plain across={2} label="Results by level" head={['Level', ['Touches', 'r'], ['Bounced', 'r'], ['Average result', 'r'], ['13 weeks later', 'r'], ['26 weeks later', 'r']]}>{l.levels.map((s) => <tr key={s.ratio}><th scope="row">{s.ratio.toFixed(3)}</th><td className="r">{s.touches.toLocaleString()}</td><td className="r">{pct(s.bounceRate, 1)}</td><td className="r">{s.expectancy >= 0 ? '+' : ''}{s.expectancy.toFixed(2)}R</td><td className="r">{spct(s.avg13w)}</td><td className="r">{spct(s.avg26w)}</td></tr>)}</FoldTable>
       <p className="sm soft ideas-text">“R” is the result against what was risked: +0.10R means making 10% of the money at risk on an average trade, before costs.</p>
     </>

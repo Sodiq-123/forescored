@@ -46,6 +46,10 @@ type Meta struct {
 	// Ended is the last trading day of a series no provider continues (the
 	// company was acquired or delisted), or "" while it trades.
 	Ended string `json:"ended,omitempty"`
+	// Early are the days whose price was read before they had ended and that no
+	// download has given a close for since. Providers can leave a coin's day out
+	// for hours after midnight.
+	Early []string `json:"early,omitempty"`
 }
 
 // Series is a full daily history plus metadata.

@@ -25,7 +25,7 @@ export function HowTested({ scan, onScan, strat, onStrat }: { scan: ScanResult |
       <div className="ideas-test">
         <h3>Up or down</h3>
         <div>
-          <p>{scan ? `${scan.scanned} assets, one at a time. Last scanned ${ago(scan.finishedAt)}.` : `No scan yet. Scans run on a schedule${isAdmin ? ', or start one here' : ''}.`}</p>
+          <p>{scan ? `${scan.scanned} assets, one at a time. Last scanned ${ago(scan.finishedAt)}.` : `No scan by today’s rules yet. Scans run on a schedule${isAdmin ? ', or start one here' : ''}.`}</p>
           {isAdmin && <button className="txt" onClick={() => setForm(!form)} aria-expanded={form}>{form ? 'Close' : 'Run a new scan'}</button>}
           {form && <NewScan onDone={onScan} />}
         </div>
@@ -34,11 +34,11 @@ export function HowTested({ scan, onScan, strat, onStrat }: { scan: ScanResult |
         <h3>Two popular strategies</h3>
         <div>
           <p>
-            {strat === null ? 'These results didn’t load.' : strat?.results ? `“Stronger business, lower price” and the 0.618 level, on every stock that was in the S&P 500 since 2012. Last run ${ago(strat.results.at)}.` : running ? '' : 'Not run yet. The first run downloads the official filings of about 500 companies.'}
+            {strat === null ? 'These results didn’t load.' : strat?.results ? `“Stronger business, lower price” and the 0.618 level, on the stocks in the S&P 500 since 2012 that we could get prices and filings for. Last run ${ago(strat.results.at)}.` : running ? '' : 'Not run yet. The first run downloads the official filings of about 500 companies.'}
             {running && <span role="status"> Running now: {run!.stage} ({run!.done} of {run!.total}).</span>}
           </p>
           {isAdmin && strat !== null && !running && <button className="txt" onClick={rerun}>{strat?.results ? 'Run them again' : 'Run the tests (10 to 20 minutes)'}</button>}
-          {run?.lastError && <p role="alert">The last run failed: {run.lastError}</p>}
+          {run?.lastError && <p role="alert">{run.lastError}</p>}
           {err && <p role="alert">{err}</p>}
         </div>
       </div>

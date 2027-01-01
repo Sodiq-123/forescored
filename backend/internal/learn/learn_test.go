@@ -258,7 +258,7 @@ func TestPatternsNeedEvidence(t *testing.T) {
 	}
 	h := HabitsFrom(ts)
 	tested, holding := h.Patterns[0], h.Patterns[1]
-	if !tested.Found || !strings.Contains(tested.Text, "Your 10 trades on signals without a tested edge lost") {
+	if !tested.Found || !strings.Contains(tested.Text, "Your 10 trades without a forecast that passed its test lost") {
 		t.Fatalf("tested pattern: %+v", tested)
 	}
 	if !holding.Found || !strings.HasPrefix(holding.Text, "You held losing trades for 15 days") {
@@ -287,7 +287,7 @@ func TestTestedPatternDescribesWhatWasTested(t *testing.T) {
 		ts = append(ts, Trade{Kind: "asset", Symbol: "SPY", PnL: tested, PnLPct: 0.02, Edge: "tested"},
 			Trade{Kind: "asset", Symbol: "QQQ", PnL: untested, PnLPct: -0.03, Edge: "untested"})
 	}
-	want := "Your 10 trades on signals without a tested edge lost 3.0% on average. Your 10 on tested signals made 2.0%."
+	want := "Your 10 trades without a forecast that passed its test lost 3.0% on average. Your 10 with one made 2.0%."
 	if p := HabitsFrom(ts).Patterns[0]; !p.Found || p.Text != want {
 		t.Errorf("got %+v", p)
 	}

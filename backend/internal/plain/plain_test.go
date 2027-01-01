@@ -58,7 +58,7 @@ func TestNoEdgeMonth(t *testing.T) {
 
 func TestAdvancedKeepsNumbers(t *testing.T) {
 	a := explainAt(report(horizon("1m", "no_edge", "NO EDGE", 0.647, 0.619, 0.630, 0.632)), "advanced", asRead)[0]
-	if !strings.Contains(a.Reasons[0].Text, "Brier skill -0.44%, AUC 0.501") || !strings.Contains(a.Reasons[2].Text, "(-2.9σ)") {
+	if !strings.Contains(a.Reasons[0].Text, "0.4% further from what happened than guessing's did, and it gave a rise a higher chance than a fall 50% of the time") || !strings.Contains(a.Reasons[2].Text, "(-2.9σ)") {
 		t.Errorf("advanced reasons = %+v", a.Reasons[:3])
 	}
 }
@@ -80,7 +80,9 @@ func TestValidatedAndWeak(t *testing.T) {
 	}{
 		{"validated", "BUY", 0.70, 0.55, "Likely higher for the next week."},
 		{"validated", "STRONG SELL", 0.35, 0.55, "Likely lower for the next week."},
-		{"validated", "HOLD", 0.56, 0.55, "No clear lean for the next week, from a model that has passed testing."},
+		{"validated", "SELL", 0.62, 0.75, "A weaker chance of a rise than usual for the next week."},
+		{"validated", "BUY", 0.45, 0.35, "A better chance of a rise than usual for the next week."},
+		{"validated", "HOLD", 0.56, 0.55, "No clear lean for the next week."},
 		{"weak", "LEAN BUY", 0.62, 0.55, "Leaning higher for the next week, but the evidence is weak."},
 		{"weak", "HOLD", 0.56, 0.55, "Too close to call for the next week."},
 	}
@@ -91,8 +93,31 @@ func TestValidatedAndWeak(t *testing.T) {
 		}
 	}
 	a := explainAt(report(horizon("1w", "validated", "BUY", 0.70, 0.55, 0.6, 0.55)), "beginner", asRead)[0]
-	if !strings.Contains(a.More, "above the usual 55%") || a.TestLabel != "Tested edge" || a.Reasons[0].Lead != "A tested edge." {
+	if !strings.Contains(a.More, "above the usual 55%") || a.TestLabel != "Passed its test" || a.Reasons[0].Lead != "Passed its test on past prices." || !strings.Contains(a.Reasons[0].Text, "not a promise") {
 		t.Errorf("validated: %+v", a)
+	}
+}
+
+// 3,386 month-ahead tests a day apart aren't 3,386 separate months.
+func TestOverlappingTestsAreSaid(t *testing.T) {
+	h := horizon("1m", "no_edge", "NO EDGE", 0.6, 0.6, 0.6, 0.6)
+	h.Validation.Ensemble.NEffective = 161
+	if got := explainAt(report(h), "beginner", asRead)[0].Reasons[0].Text; !strings.Contains(got, "amount to about 161 separate months") {
+		t.Errorf("tests text = %q", got)
+	}
+	h.Validation.Ensemble.NEffective = 3386
+	if got := explainAt(report(h), "beginner", asRead)[0].Reasons[0].Text; strings.Contains(got, "overlap") {
+		t.Errorf("tests that don't overlap: %q", got)
+	}
+}
+
+func TestYearOfAShareCountsDividends(t *testing.T) {
+	rep := report(horizon("1y", "no_edge", "NO EDGE", 0.7, 0.7, 0.7, 0.7))
+	for class, want := range map[string]bool{"equity": true, "etf": true, "crypto": false, "index": false} {
+		rep.Class = class
+		if got := strings.Contains(explainAt(rep, "beginner", asRead)[0].More, "dividends count"); got != want {
+			t.Errorf("%s: says dividends count = %v", class, got)
+		}
 	}
 }
 

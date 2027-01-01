@@ -7,9 +7,7 @@ import (
 	"strings"
 
 	"github.com/sodiq/financial-market/backend/internal/features"
-	"github.com/sodiq/financial-market/backend/internal/market"
 	"github.com/sodiq/financial-market/backend/internal/model"
-	"github.com/sodiq/financial-market/backend/internal/vol"
 )
 
 func pct(x float64) string  { return fmt.Sprintf("%+.1f%%", 100*x) }
@@ -262,7 +260,7 @@ func driverText(d Driver, horizon string) string {
 		level = "below normal"
 	}
 	if math.Abs(d.Weight) < 0.005 {
-		return fmt.Sprintf("%s — %s for this asset (%+.1fσ). The model learned this has had essentially no predictive value for the %s horizon.", describe(d.Key, d.Value), level, d.Z, strings.ToLower(horizon))
+		return fmt.Sprintf("%s — %s for this asset (%+.1fσ). The model gives this almost no weight for the %s horizon.", describe(d.Key, d.Value), level, d.Z, strings.ToLower(horizon))
 	}
 	rel := "higher"
 	if d.Weight < 0 {
@@ -506,63 +504,6 @@ func conditionalEvidence(m *features.Matrix, horizons map[string]int) []Conditio
 	return out
 }
 
-// classify applies the validation gate and maps probability to a signal.
-//
-// The signal measures p from base, this asset's usual rate of rising over the
-// horizon, not from 50%: when three years in four end higher, a 70% forecast is
-// a poor one. It must also be on that side of 50%, because nobody should sell
-// what will more likely rise than fall.
-func classify(v model.Validation, p, base float64) (status, note, signal string) {
-	e := v.Ensemble
-	switch {
-	case e.BrierSkill > 0 && e.AUC >= 0.52 && e.PValue < 0.10 && e.NEffective >= model.MinPeriods:
-		status = "validated"
-		note = fmt.Sprintf("Beat the naive base-rate forecast out-of-sample (Brier skill %+.2f%%, AUC %.3f, %d independent periods, p=%.3f).", 100*e.BrierSkill, e.AUC, e.NEffective, e.PValue)
-	case e.BrierSkill > 0:
-		status = "weak"
-		reasons := []string{}
-		if e.AUC < 0.52 {
-			reasons = append(reasons, fmt.Sprintf("AUC only %.3f", e.AUC))
-		}
-		if e.PValue >= 0.10 {
-			reasons = append(reasons, fmt.Sprintf("edge not statistically significant (p=%.2f)", e.PValue))
-		}
-		if e.NEffective < model.MinPeriods {
-			reasons = append(reasons, fmt.Sprintf("only %d independent test periods", e.NEffective))
-		}
-		note = "Some out-of-sample skill, but " + strings.Join(reasons, "; ") + ". That isn't enough to call a direction."
-	default:
-		status = "no_edge"
-		note = fmt.Sprintf("Did NOT beat the naive base-rate forecast out-of-sample (Brier skill %+.2f%%). For this asset and horizon the method has no demonstrated edge — the probability is shown for transparency only.", 100*e.BrierSkill)
-	}
-	edge := p - base
-	if edge*(p-0.5) < 0 || p == 0.5 {
-		edge = 0
-	}
-	switch status {
-	case "no_edge":
-		signal = "NO EDGE"
-	case "validated":
-		switch {
-		case edge >= 0.10:
-			signal = "STRONG BUY"
-		case edge >= 0.04:
-			signal = "BUY"
-		case edge <= -0.10:
-			signal = "STRONG SELL"
-		case edge <= -0.04:
-			signal = "SELL"
-		default:
-			signal = "HOLD"
-		}
-	default:
-		// Weak evidence makes no call. Replays showed weak "BUY"s were mostly
-		// the base rate in disguise (BTC 1-year: right 21% of 14 times).
-		signal = "HOLD"
-	}
-	return
-}
-
 // trackAt finds "when the model was at least this confident" in the OOS table.
 func trackAt(v model.Validation, pRaw float64) *model.ConfidenceRow {
 	edge := math.Abs(pRaw - 0.5)
@@ -600,100 +541,4 @@ func conviction(status string, pUp, base float64, track *model.ConfidenceRow, v 
 		score *= 0.5
 	}
 	return int(math.Round(score)), parts
-}
-
-// riskPlan derives stop, target and position size from the forecast
-// distribution. Sizing is quarter-Kelly, capped at 20% of capital, and zero
-// unless the signal is a BUY (which needs a validated horizon).
-//
-// The stop is the 10th-percentile outcome and the target the 75th. When a
-// strong trend puts even bad outcomes above today's price (or good ones below
-// it), those would be a stop above the entry; the plan then steps out to the
-// 5th or 95th percentile, and leaves the level at 0 if that is no better.
-//
-// outcomes are the log returns behind q, so stop, target and size all come from
-// the one distribution shown to the person.
-func riskPlan(price, pUp float64, q map[string]float64, outcomes []float64, signal string) RiskPlan {
-	var rp RiskPlan
-	for _, k := range []string{"p10", "p05"} {
-		if q[k] < 0 {
-			rp.StopLoss = price * math.Exp(q[k])
-			break
-		}
-	}
-	for _, k := range []string{"p75", "p90", "p95"} {
-		if q[k] > 0 {
-			rp.TakeProfit = price * math.Exp(q[k])
-			break
-		}
-	}
-	if loss := price - rp.StopLoss; rp.StopLoss > 0 && rp.TakeProfit > 0 && loss > 0 {
-		rp.RewardRisk = (rp.TakeProfit - price) / loss
-	}
-	var win, lose, nw, nl float64
-	for _, x := range outcomes {
-		r := math.Exp(x) - 1
-		if r > 0 {
-			win += r
-			nw++
-		} else {
-			lose -= r
-			nl++
-		}
-	}
-	if nw > 0 && nl > 0 {
-		W, L := win/nw, lose/nl
-		rp.KellyFraction = pUp/L - (1-pUp)/W
-	}
-	if strings.Contains(signal, "BUY") && rp.KellyFraction > 0 {
-		rp.SuggestedSize = math.Min(0.20, rp.KellyFraction/4)
-		rp.Note = "The quarter-Kelly figure comes from the average gain and loss in the forecast range shown, capped at 20% of capital. It is a textbook sum, not a recommendation. Full Kelly is shown for comparison only: it is far too aggressive when the inputs are estimates."
-	} else {
-		rp.Note = "No quarter-Kelly figure is given: that needs a tested lean up and a positive Kelly result."
-	}
-	if rp.StopLoss == 0 {
-		rp.Note += " No poor-case price is given: even the poor outcomes in the forecast range are above today's price."
-	}
-	if rp.TakeProfit == 0 {
-		rp.Note += " No good-case price is given: even the good outcomes in the forecast range are below today's price."
-	}
-	return rp
-}
-
-// volAdjust forecasts volatility for the horizon with the HAR model and, only
-// if that beat the 63-day historical volatility out of sample, rescales the
-// forecast range around its median to the HAR forecast. It returns the factor
-// to widen by (1 = unchanged).
-func volAdjust(hf *HorizonForecast, mat *features.Matrix, last int) float64 {
-	f := vol.Model(mat.Close[:last+1], mat.Dates[:last+1], hf.Bars, int(market.BarsPerYear(mat.Class)))
-	if f == nil {
-		return 1
-	}
-	v := &VolView{Forecast: *f}
-	hf.Vol = v
-	old := mat.VolDaily[last] * math.Sqrt(float64(hf.Bars))
-	e := f.Eval
-	switch {
-	case !e.Better:
-		v.Note = fmt.Sprintf("Volatility forecast: about ±%.1f%% a day. It did not reliably beat the 63-day historical volatility in testing (forecast loss %.3f vs %.3f over %d independent periods), so the range keeps the old scaling.",
-			100*f.Daily, e.QLike, e.NaiveQLike, e.Independent)
-		return 1
-	case old <= 0:
-		return 1
-	}
-	v.Applied = true
-	v.Ratio = math.Max(0.5, math.Min(2, f.Over/old))
-	v.Note = fmt.Sprintf("Volatility forecast: about ±%.1f%% a day (63-day history: ±%.1f%%). In testing since %s it beat the historical estimate (forecast loss %.3f vs %.3f) and its 10–90%% ranges held %.0f%% of outcomes (target 80%%), so the forecast range is scaled to it (×%.2f).",
-		100*f.Daily, 100*f.NaiveDaily, e.TestFrom, e.QLike, e.NaiveQLike, 100*e.Coverage, v.Ratio)
-	return v.Ratio
-}
-
-// widen stretches log returns around their median by a factor.
-func widen(x []float64, factor float64) []float64 {
-	med := model.Quantile(x, 0.5)
-	out := make([]float64, len(x))
-	for i, v := range x {
-		out[i] = med + (v-med)*factor
-	}
-	return out
 }

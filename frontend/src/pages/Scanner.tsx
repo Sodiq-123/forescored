@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { api, ApiError, type RankModel, type ScanResult, type StrategyResults } from '../api'
 import { Loading } from '../components'
+import { useNow } from '../hooks'
 import { HowTested } from '../ideas/HowTested'
 import { countOf, firstIdea, ideasOf, meaning, modesty, type Idea } from '../ideas/ideas'
 import { IdeaWall } from '../ideas/IdeaWall'
@@ -15,6 +16,7 @@ export default function Scanner() {
   const [models, setModels] = useState<RankModel[] | null>(null)
   const [scan, setScan] = useState<ScanResult | null | undefined>(undefined)
   const [strat, setStrat] = useState<StrategyResults | null | undefined>(undefined)
+  const [retesting, setRetesting] = useState(false)
   const [err, setErr] = useState('')
   const [params, setParams] = useSearchParams()
   const { hash } = useLocation()
@@ -30,6 +32,24 @@ export default function Scanner() {
     api.strategies().then(setStrat).catch((e) => { setStrat(null); failed(e as Error) })
   }, [])
 
+  const unranked = models?.length === 0
+  useEffect(() => {
+    // No rankings: they may be training right now, and then they show up when they're done.
+    if (!unranked) return
+    let left = false
+    const check = async () => {
+      const on = await api.status().then((s) => !!s.training?.running).catch(() => false)
+      const found = await api.rankings().catch(() => null)
+      if (left) return
+      setRetesting(on)
+      if (found?.length) setModels(found)
+    }
+    void check()
+    const id = setInterval(check, 15000)
+    return () => { left = true; clearInterval(id) }
+  }, [unranked])
+
+  const now = useNow().getTime()
   const loaded = !!models && scan !== undefined && strat !== undefined // together, so the wall is set once
   const ideas = useMemo(() => (loaded ? ideasOf(models, scan, strat) : []), [loaded, models, scan, strat])
   const chosen = ideas.find((i) => i.id === picked) ?? firstIdea(ideas, { universe: params.get('universe'), horizon: params.get('h'), hash })
@@ -55,14 +75,14 @@ export default function Scanner() {
     })
   }
 
-  const count = countOf(ideas)
+  const count = countOf(ideas, retesting)
   return (
     <>
       <div className="sky">
         <div className={`wrap ideas-top ${loaded && ideas.length === 0 ? 'opening' : ''}`}>
           <div className="ideas-says">
             <h1>{!loaded ? 'Opportunities' : ideas.length === 0 ? 'Nothing has been tested yet.' : <>{count.lead} <span className="soft">{count.rest}</span></>}</h1>
-            {ideas.length > 0 && <p className="sm soft">{modesty(ideas)} Choose an idea to see the evidence.</p>}
+            {ideas.length > 0 && <p className="sm soft">{modesty(ideas, now, retesting)} Choose an idea to see the evidence.</p>}
           </div>
           {!loaded ? <Loading label="Getting the tests…" /> : ideas.length > 0 ? <IdeaWall ideas={ideas} chosen={chosen?.id} onPick={open} />
             : <p className="ideas-none">The first tests start by themselves and take a few minutes. They download the prices of about 110 stocks, funds, coins and commodities.</p>}
@@ -74,8 +94,8 @@ export default function Scanner() {
           <h2 id="idea">{chosen.text}</h2>
           <p className="ideas-means">{meaning(chosen)}</p>
           {chosen.model && <Siblings ideas={ideas} chosen={chosen} onPick={pick} />}
-          {chosen.model ? <RankingEvidence key={chosen.id} m={chosen.model} />
-            : chosen.id === 'scan' && scan ? <ScanEvidence scan={scan} />
+          {chosen.model ? <RankingEvidence key={chosen.id} m={chosen.model} now={now} />
+            : chosen.id === 'scan' && scan ? <ScanEvidence scan={scan} now={now} />
               : chosen.id === 'value' && strat?.results ? <ValueEvidence r={strat.results} />
                 : strat?.results && <LevelsEvidence r={strat.results} />}
         </section>

@@ -32,10 +32,11 @@ export function Wall({ statement, progress, ref }: Props) {
   const wanted = useRef({ progress, arrived: false, crossed: false })
 
   useLayoutEffect(() => {
-    const measure = () => setSize((was) => {
-      const { clientWidth: width, clientHeight: height } = wall.current!
-      return was.width === width && was.height === height ? was : { width, height }
-    })
+    const measure = () => {
+      if (!wall.current) return // the page has been left
+      const { clientWidth: width, clientHeight: height } = wall.current
+      setSize((was) => (was.width === width && was.height === height ? was : { width, height }))
+    }
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const watch = new ResizeObserver(measure)

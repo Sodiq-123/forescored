@@ -85,11 +85,17 @@ func valid(log *slog.Logger, w http.ResponseWriter, r *http.Request, v Validator
 	if len(problems) == 0 {
 		return true
 	}
-	var msgs []string
+	all := ""
 	for _, field := range slices.Sorted(maps.Keys(problems)) {
-		msgs = append(msgs, problems[field])
+		switch {
+		case strings.HasSuffix(all, "."):
+			all += " "
+		case all != "":
+			all += "; "
+		}
+		all += problems[field]
 	}
-	respond(log, w, r, http.StatusBadRequest, map[string]any{"error": strings.Join(msgs, "; "), "problems": problems})
+	respond(log, w, r, http.StatusBadRequest, map[string]any{"error": all, "problems": problems})
 	return false
 }
 
@@ -120,7 +126,7 @@ func serverError(log *slog.Logger, w http.ResponseWriter, r *http.Request, err e
 // storeError replies 404 for a missing row and 500 for anything else.
 func storeError(log *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
-		respondError(log, w, r, http.StatusNotFound, "not found")
+		respondError(log, w, r, http.StatusNotFound, "We couldn't find that. It may have been removed.")
 		return
 	}
 	serverError(log, w, r, err)
@@ -130,7 +136,7 @@ func storeError(log *slog.Logger, w http.ResponseWriter, r *http.Request, err er
 func pathID(log *slog.Logger, w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		respondError(log, w, r, http.StatusNotFound, "not found")
+		respondError(log, w, r, http.StatusNotFound, "We couldn't find that. It may have been removed.")
 		return 0, false
 	}
 	return id, true

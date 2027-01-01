@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/learn"
+	"github.com/sodiq/financial-market/backend/internal/say"
 	"github.com/sodiq/financial-market/backend/internal/store"
 )
 
@@ -207,7 +208,8 @@ func handlePracticeStart(log *slog.Logger, lrn *learn.Service, lim *limits) http
 		}
 		p, err := lrn.StartPractice(r.Context(), uid(r))
 		if err != nil {
-			respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+			log.Warn("practice set", "err", err)
+			respondError(log, w, r, http.StatusUnprocessableEntity, say.Words(err, "We couldn't get the prices for practice rounds. Try again in a minute."))
 			return
 		}
 		respond(log, w, r, http.StatusOK, p)

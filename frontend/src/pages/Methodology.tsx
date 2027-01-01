@@ -1,6 +1,9 @@
-import { useState, type ReactNode } from 'react'
-import { SECTIONS, WORDS } from '../how/content'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { publicApi } from '../api'
+import { LIMITS, SECTIONS, WORDS } from '../how/content'
 import { Decades, Scored, Scores, Tries, TwoModels } from '../how/Drawings'
+import { liveSoFar } from '../how/record'
 import { BigWords } from '../kit/BigWords'
 import { fitSize, useWidth } from '../kit/big'
 import { useViewport } from '../stage/hooks'
@@ -14,31 +17,32 @@ export default function Methodology() {
         <div className="wrap">
           <div className="method-top">
             <h1>No one can predict markets with certainty.</h1>
-            <p className="method-lead">So the app measures its own accuracy, and only shows what has earned trust.</p>
+            <p className="method-lead">So this app tests everything it says against simple guessing, keeps the results, and tells you when guessing was as good.</p>
             <dl>
-              <div><dt>51–56%</dt><dd>Honest accuracy for next-day direction on busy markets.</dd></div>
-              <div className="soft"><dt>70–90%</dt><dd>Anything claiming this is overfitted or peeking at the future.</dd></div>
+              <div><dt>How far</dt><dd>This it can often say better than guessing: whether a move is likely to be bigger than usual, a range for the price, and how bad a bad stretch can be.</dd></div>
+              <div className="soft"><dt>Which way</dt><dd>This it mostly can’t. On most assets our models are no better than always saying what usually happens. There, we make no call.</dd></div>
             </dl>
-            <p className="method-edge">The edge comes from acting only on tested signals, sizing small and cutting losers, not from being right every time.</p>
+            <p className="method-edge">So use it to see how much you could lose, more than to pick what will rise. Most days it has no view on which way, and that is the answer.</p>
           </div>
         </div>
       </div>
       <ol className="plain-list" aria-label="From data to a live score">
-        <Step n={1} title="Start with the past." text="Decades of daily prices, the market around each asset, earnings and news."><Decades /></Step>
+        <Step n={1} title="Start with the past." text="Daily prices as far back as they go, the market around each asset, and company earnings."><Decades /></Step>
         <Step n={2} title="Ask two models." text="One learns how each input has mattered; one finds the most similar past days."><TwoModels /></Step>
         <Step n={3} title="Test them on what they haven’t seen." text="Rebuilt about 40 times through history, each time seeing only what was known then."><Tries /></Step>
-        <Step n={4} title="Show only what passes." text="A signal shows only if it beat simple guessing in that test. Otherwise: no proven edge."><Scores /></Step>
+        <Step n={4} title="Show only what passes." text="We say up or down only if the model beat guessing by more than luck would give, counting everything we tried. Often nothing passes."><Scores /></Step>
         <li className="night method-last">
           <div className="wrap">
             <div className="method-last-head">
               <h2><span className="method-n">5</span> Then the price decides.</h2>
-              <p>Every forecast is saved and scored when its date arrives. Signals that slip get switched off.</p>
+              <p>Every forecast is saved and marked when its day comes. The wrong ones stay up with the right ones.</p>
             </div>
             <Scored />
           </div>
         </li>
       </ol>
       <div className="wrap method-body">
+        <Limits />
         <Marks />
         <section>
           <h2 className="section-title">Words you’ll see</h2>
@@ -59,9 +63,24 @@ function Step({ n, title, text, children }: { n: number; title: string; text: st
   )
 }
 
+/** The limits stand on the page, not behind a button. The live record is said from its own figures. */
+function Limits() {
+  const [live, setLive] = useState('')
+  useEffect(() => { publicApi.trackRecord().then((r) => setLive(liveSoFar(r))).catch(() => {}) }, []) // the link stands without them
+  return (
+    <section>
+      <h2 className="section-title">Before you lean on it</h2>
+      <dl className="method-words">
+        <div><dt>The live results so far</dt><dd>{live} <Link to="/track-record">See every one of them</Link></dd></div>
+        {LIMITS.map((l) => <div key={l.title}><dt>{l.title}</dt><dd>{l.body}</dd></div>)}
+      </dl>
+    </section>
+  )
+}
+
 const MARKS: [mark: string, gone: number, example: string, name: string, meaning: string][] = [
-  ['✓', 0, 'Still standing', 'Tested edge', 'Beat simple guessing out of sample, by enough to be unlikely to be luck.'],
-  ['◐', 0.5, 'Halfway gone', 'Weak evidence', 'Some sign of skill, not enough to rely on.'],
+  ['✓', 0, 'Still standing', 'Passed its test', 'Beat simple guessing on days it hadn’t seen, by more than luck is likely to give. It can still be wrong.'],
+  ['◐', 0.5, 'Halfway gone', 'Weak evidence', 'Some sign of skill, not enough to rely on, and possibly luck.'],
   ['○', 1, 'Crossed out', 'Not proven', 'Shown so you can see it, not to act on.'],
 ]
 

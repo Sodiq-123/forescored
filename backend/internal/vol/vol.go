@@ -1,20 +1,16 @@
 // Package vol forecasts volatility. Direction is mostly unpredictable but the
 // size of moves is not: volatility clusters, so recent turbulence predicts
 // near-term turbulence. The model is a HAR (heterogeneous autoregressive)
-// regression of future realised variance on daily, weekly and quarterly
-// realised variance, fitted directly for each horizon and scored walk-forward
-// against the engine's previous scaling (63-day historical volatility).
+// regression of future realised variance on weekly, monthly and quarterly
+// realised variance, fitted directly for each horizon. RangeFor turns it into
+// the range of prices to expect.
 package vol
 
-import (
-	"math"
-	"sort"
-)
+import "math"
 
 const (
 	eps        = 1e-10
-	trainYears = 3 // fitted rows before the first test point
-	testYears  = 5 // walk-forward test window (most recent years)
+	trainYears = 3 // of known outcomes before the first range
 )
 
 // windowsFor gives the bars in a week, a month and a quarter.
@@ -23,30 +19,6 @@ func windowsFor(barsPerYear int) [3]int {
 		return [3]int{7, 30, 90}
 	}
 	return [3]int{5, 22, 66}
-}
-
-// Eval is the walk-forward record of the HAR forecast against the naive one.
-type Eval struct {
-	N             int     `json:"n"`             // test forecasts
-	Independent   int     `json:"independent"`   // non-overlapping forecasts (N / horizon)
-	QLike         float64 `json:"qlike"`         // mean QLIKE loss (lower is better)
-	NaiveQLike    float64 `json:"naiveQlike"`    // same for 63-day historical volatility
-	R2            float64 `json:"r2"`            // R² of log realised variance
-	NaiveR2       float64 `json:"naiveR2"`       // same for the naive forecast
-	Coverage      float64 `json:"coverage"`      // share of outcomes inside the 10–90% range (target 80%)
-	NaiveCoverage float64 `json:"naiveCoverage"` // same with naive scaling
-	Better        bool    `json:"better"`        // HAR beat naive on loss without worse range coverage
-	TestFrom      string  `json:"testFrom,omitempty"`
-}
-
-// Forecast is the volatility outlook for one horizon.
-type Forecast struct {
-	Horizon      int     `json:"horizon"`      // bars
-	Daily        float64 `json:"daily"`        // forecast typical daily move (σ of daily log return)
-	Over         float64 `json:"over"`         // forecast σ of the log return over the whole horizon
-	NaiveDaily   float64 `json:"naiveDaily"`   // 63-day historical daily σ
-	LongRunDaily float64 `json:"longRunDaily"` // average daily σ over the full history
-	Eval         Eval    `json:"eval"`
 }
 
 type series struct {
@@ -78,16 +50,12 @@ func (s *series) x(t int) [4]float64 {
 	return [4]float64{1, math.Log(s.rv(t-s.win[0], t) + eps), math.Log(s.rv(t-s.win[1], t) + eps), math.Log(s.rv(t-s.win[2], t) + eps)}
 }
 
-// naive is the engine's previous scaling: 63-bar historical variance.
+// naive is the variance of the last 63 bars, the yardstick for the forecast.
 func (s *series) naive(t int) float64 { return s.rv(t-63, t) }
 
 type fit struct {
 	beta  [4]float64
 	smear float64 // mean exp(residual): bias correction from log to level
-	q10   float64 // quantiles of standardised outcomes in the training rows
-	q90   float64
-	nq10  float64 // same with naive scaling
-	nq90  float64
 }
 
 func (f *fit) predict(x [4]float64) float64 { return math.Exp(logDot(f.beta, x)) * f.smear }
@@ -111,18 +79,10 @@ func (s *series) train(lo, hi, h int) *fit {
 	}
 	f := &fit{beta: solve4(xtx, xty), smear: 1}
 	var sm float64
-	z, nz := make([]float64, 0, hi-lo+1), make([]float64, 0, hi-lo+1)
 	for t := lo; t <= hi; t++ {
 		sm += (s.rv(t, t+h) + eps) / math.Exp(logDot(f.beta, s.x(t)))
 	}
 	f.smear = sm / float64(hi-lo+1)
-	for t := lo; t <= hi; t++ {
-		ret := s.logp[t+h] - s.logp[t]
-		z = append(z, ret/math.Sqrt(f.predict(s.x(t))*float64(h)))
-		nz = append(nz, ret/math.Sqrt((s.naive(t)+eps)*float64(h)))
-	}
-	f.q10, f.q90 = quantile(z, 0.10), quantile(z, 0.90)
-	f.nq10, f.nq90 = quantile(nz, 0.10), quantile(nz, 0.90)
 	return f
 }
 
@@ -132,96 +92,6 @@ func logDot(b, x [4]float64) float64 {
 		v += b[j] * x[j]
 	}
 	return v
-}
-
-// Model fits the HAR forecast for an h-bar horizon on a daily close series,
-// scores it walk-forward and returns today's forecast. It returns nil when the
-// history is too short to fit. barsPerYear is 252, or 365 for crypto.
-func Model(closes []float64, dates []string, h, barsPerYear int) *Forecast {
-	s := newSeries(closes, windowsFor(barsPerYear))
-	first := s.win[2] + 1
-	minTrain, testBars, refitStep := trainYears*barsPerYear, testYears*barsPerYear, barsPerYear/4
-	last := s.n - 1
-	if h < 1 || last-h-first < minTrain {
-		return nil
-	}
-	fc := &Forecast{Horizon: h}
-
-	// Walk-forward evaluation over the most recent years, refitting quarterly
-	// on rows whose outcome was fully known at the time (purged by h bars).
-	start := max(first+minTrain+h, last-h-testBars)
-	var ql, nql, ss, nss, tss, inside, ninside float64
-	var ly []float64
-	var lf, nlf []float64
-	for b := start; b+h <= last; b += refitStep {
-		f := s.train(first, b-h, h)
-		for t := b; t < b+refitStep && t+h <= last; t++ {
-			y := s.rv(t, t+h) + eps
-			p := f.predict(s.x(t))
-			np := s.naive(t) + eps
-			ql += y/p - math.Log(y/p) - 1
-			nql += y/np - math.Log(y/np) - 1
-			ly, lf, nlf = append(ly, math.Log(y)), append(lf, math.Log(p)), append(nlf, math.Log(np))
-			ret := s.logp[t+h] - s.logp[t]
-			if z := ret / math.Sqrt(p*float64(h)); z >= f.q10 && z <= f.q90 {
-				inside++
-			}
-			if z := ret / math.Sqrt(np*float64(h)); z >= f.nq10 && z <= f.nq90 {
-				ninside++
-			}
-		}
-	}
-	n := len(ly)
-	if n > 0 {
-		m := 0.0
-		for _, v := range ly {
-			m += v
-		}
-		m /= float64(n)
-		for i := range ly {
-			ss += (ly[i] - lf[i]) * (ly[i] - lf[i])
-			nss += (ly[i] - nlf[i]) * (ly[i] - nlf[i])
-			tss += (ly[i] - m) * (ly[i] - m)
-		}
-		e := &fc.Eval
-		e.N, e.Independent = n, n/h
-		e.QLike, e.NaiveQLike = ql/float64(n), nql/float64(n)
-		if tss > 0 {
-			e.R2, e.NaiveR2 = 1-ss/tss, 1-nss/tss
-		}
-		e.Coverage, e.NaiveCoverage = inside/float64(n), ninside/float64(n)
-		if start < len(dates) {
-			e.TestFrom = dates[start]
-		}
-		// HAR must lower the forecast loss (QLIKE, the standard proper loss
-		// for variance forecasts) by at least 2%, be judged on at least 20
-		// non-overlapping periods, and not make the 80% ranges measurably
-		// worse calibrated (more than 1.5 standard errors of a coverage rate).
-		se := math.Sqrt(0.8 * 0.2 / float64(max(1, e.Independent)))
-		e.Better = e.Independent >= 20 && e.QLike < 0.98*e.NaiveQLike &&
-			math.Abs(e.Coverage-0.8) <= math.Abs(e.NaiveCoverage-0.8)+1.5*se
-	}
-
-	f := s.train(first, last-h, h)
-	fc.Daily = math.Sqrt(f.predict(s.x(last)))
-	fc.Over = fc.Daily * math.Sqrt(float64(h))
-	fc.NaiveDaily = math.Sqrt(s.naive(last))
-	fc.LongRunDaily = math.Sqrt(s.rv(0, last))
-	return fc
-}
-
-func quantile(x []float64, q float64) float64 {
-	if len(x) == 0 {
-		return math.NaN()
-	}
-	c := append([]float64(nil), x...)
-	sort.Float64s(c)
-	pos := q * float64(len(c)-1)
-	i := int(pos)
-	if i+1 >= len(c) {
-		return c[i]
-	}
-	return c[i] + (pos-float64(i))*(c[i+1]-c[i])
 }
 
 // solve4 solves a 4×4 linear system by Gaussian elimination with pivoting.

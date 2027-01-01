@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/market"
+	"github.com/sodiq/financial-market/backend/internal/pooled"
 	"github.com/sodiq/financial-market/backend/internal/store"
 )
 
@@ -166,5 +167,14 @@ func TestSettingsErrors(t *testing.T) {
 	cancel()
 	if err := s.SaveSettings(cancelled, u.ID, good); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("a database failure must not match ErrInvalid, got %v", err)
+	}
+}
+
+// The rankings are tested at the fees people pay in the journal.
+func TestRankingsPayTheJournalsFees(t *testing.T) {
+	for symbol, class := range map[string]market.AssetClass{"AAPL": market.ClassEquity, "BTC-USD": market.ClassCrypto} {
+		if got, want := pooled.RankCost(class), Defaults.FeeRate("asset", symbol); got != want {
+			t.Errorf("%s: tested at %v, charged %v", symbol, got, want)
+		}
 	}
 }

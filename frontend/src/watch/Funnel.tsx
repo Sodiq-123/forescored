@@ -8,6 +8,7 @@ import { useWidth } from '../kit/big'
 import { svgPath } from '../stage/geometry'
 import { useViewport } from '../stage/hooks'
 import { funnelLayout, type Column } from './funnelLayout'
+import { shareOfAll } from '../forecasts/howOften'
 
 const AHEAD = { '1d': 'a day', '1w': 'a week', '1m': 'a month', '1y': 'a year' }
 
@@ -16,7 +17,7 @@ export function Funnel({ subject: s, view, height, message }: { subject?: Subjec
   const [ref, width] = useWidth<HTMLDivElement>()
   const { fonts } = useViewport()
   const plan = useMemo(() => (s && fonts && width && height > 200 ? funnelLayout(s, width, height, width < 480) : null), [s, fonts, width, height])
-  const range = plan?.columns.some((c) => c.high || c.low), bigger = s ? HORIZONS.filter((k) => s.outlooks[k]?.bigger) : []
+  const range = plan?.columns.some((c) => c.high || c.low), out = plan?.columns.some((c) => c.missing === 'run out'), bigger = s ? HORIZONS.filter((k) => s.outlooks[k]?.bigger) : []
   return (
     <div className="watch-funnel">
       {s && (
@@ -42,8 +43,9 @@ export function Funnel({ subject: s, view, height, message }: { subject?: Subjec
       </div>
       {plan && (
         <p className="watch-funnel-foot sm soft">
-          {range ? 'We expect 8 in 10 prices to land inside the pale shape. Distances are squeezed so a day and a year both fit.' : 'We have no price range to show for this one.'}
+          {range ? `We expect ${shareOfAll(HORIZONS.flatMap((k) => (s?.outlooks[k]?.low != null ? [s.outlooks[k].often] : [])))} prices to land inside the pale shape. Distances are squeezed so a day and a year both fit.` : 'We have no price range to show for this one.'}
           {bigger.length > 0 && <> Expect a bigger move than usual {bigger.map((k) => `${AHEAD[k]} ahead`).join(' and ')}.</>}
+          {out && ' Where it says run out, the day it was for has closed. Refresh for a new one.'}
         </p>
       )}
     </div>

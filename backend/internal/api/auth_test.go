@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/journal"
 	"github.com/sodiq/financial-market/backend/internal/learn"
@@ -332,13 +333,13 @@ func TestBadRequestsSayWhatIsWrong(t *testing.T) {
 		code         int
 		says         string
 	}{
-		{"POST", "/api/journal", map[string]any{"symbol": " ", "openedAt": "4 Jan"}, 400, "need a positive quantity or amount"},
-		{"POST", "/api/journal/9/close", map[string]any{"exit": 5, "date": "tomorrow"}, 400, "invalid request"},
-		{"POST", "/api/journal/9/close", nil, 404, "not found"},
-		{"DELETE", "/api/journal/abc", nil, 404, "not found"},
+		{"POST", "/api/journal", map[string]any{"symbol": " ", "openedAt": "4 Jan"}, 400, "Say how much to buy"},
+		{"POST", "/api/journal/9/close", map[string]any{"exit": 5, "date": "tomorrow"}, 404, "couldn't find that"},
+		{"POST", "/api/journal/9/close", nil, 404, "couldn't find that"},
+		{"DELETE", "/api/journal/abc", nil, 404, "couldn't find that"},
 		{"POST", "/api/learn/event", map[string]any{"kind": "nonsense"}, 400, ""},
 		{"POST", "/api/admin/invites", map[string]any{"maxUses": 0, "days": 365}, 400, "between 1 and 90 days; uses must be"},
-		{"GET", "/api/nope", nil, 404, "no such API route"},
+		{"GET", "/api/nope", nil, 404, "couldn't find that"},
 	} {
 		var reply struct{ Error string }
 		if code := c.do(x.method, x.path, x.body, &reply); code != x.code || reply.Error == "" || !strings.Contains(reply.Error, x.says) {
@@ -367,11 +368,12 @@ func TestServerErrorsHideDetails(t *testing.T) {
 }
 
 func TestReplayDates(t *testing.T) {
-	if d, err := replayDates("2026-01-01", "2026-03-02", 30); err != nil || len(d) != 3 || d[2] != "2026-03-02" {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	if d, err := replayDates("2026-01-01", "2026-03-02", 30, now); err != nil || len(d) != 3 || d[2] != "2026-03-02" {
 		t.Errorf("%v %v", d, err)
 	}
-	for _, bad := range [][2]string{{"2026-03-01", "2026-01-01"}, {"x", "2026-01-01"}, {"0001-01-01", "9999-12-31"}} {
-		if d, err := replayDates(bad[0], bad[1], 1); err == nil {
+	for _, bad := range [][2]string{{"2026-03-01", "2026-01-01"}, {"x", "2026-01-01"}, {"0001-01-01", "2026-12-30"}, {"2026-12-01", "2031-01-01"}, {"2026-12-01", "2026-12-31"}} {
+		if d, err := replayDates(bad[0], bad[1], 1, now); err == nil {
 			t.Errorf("%v accepted: %d dates", bad, len(d))
 		}
 	}

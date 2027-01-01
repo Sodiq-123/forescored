@@ -144,3 +144,41 @@ func TestEventsReadFailureIsNotCovered(t *testing.T) {
 		t.Errorf("covered %v events %v", covered, evs)
 	}
 }
+
+// Only days downloaded lately count as checked, and an old download's dates are marked as such.
+func TestCheckedToStopsAtWhatIsOld(t *testing.T) {
+	ctx := context.Background()
+	s, st, c := open(t, weekdayAgo(3))
+	today := time.Now().UTC().Format("2006-01-02")
+	if got := s.CheckedTo(ctx, today, 30); got != "" {
+		t.Errorf("nothing was downloaded, yet checked to %s", got)
+	}
+	c.reply = fmt.Sprintf(row, "", "")
+	if err := s.RefreshUpcoming(ctx, 30); err != nil {
+		t.Fatal(err)
+	}
+	full := s.CheckedTo(ctx, today, 30)
+	if full < time.Now().UTC().AddDate(0, 0, 27).Format("2006-01-02") {
+		t.Fatalf("checked to %s", full)
+	}
+	old := time.Now().UTC().AddDate(0, 0, 14).Format("2006-01-02")
+	if _, err := st.DB().Exec(`UPDATE earnings_days SET fetched_at = now() - interval '35 days' WHERE date >= $1`, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CheckedTo(ctx, today, 30); got == "" || got >= old {
+		t.Errorf("checked to %s, though days from %s are old", got, old)
+	}
+	evs, _ := s.Events(ctx, "AAPL")
+	for _, e := range evs {
+		if e.Stale != (e.Date >= old) || e.Listed == "" {
+			t.Errorf("%+v, stale from %s", e, old)
+		}
+	}
+	// One day that failed to download ends it too.
+	if _, err := st.DB().Exec(`DELETE FROM earnings_days WHERE date > $1`, today); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CheckedTo(ctx, today, 30); got > today {
+		t.Errorf("checked past a missing day, to %s", got)
+	}
+}

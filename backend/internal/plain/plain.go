@@ -35,6 +35,7 @@ type Answer struct {
 }
 
 var phrase = map[string]string{"1d": "for the next trading day", "1w": "for the next week", "1m": "for the next month", "1y": "for the next year"}
+var stretch = map[string]string{"1d": "day", "1w": "week", "1m": "month", "1y": "year"}
 var later = map[string]string{"1d": "a day later", "1w": "a week later", "1m": "a month later", "1y": "a year later"}
 
 // Explain reads every available horizon. level is beginner | intermediate | advanced.
@@ -72,7 +73,7 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 
 	switch h.Status {
 	case "validated":
-		a.Tested, a.TestLabel = "proven", "Tested edge"
+		a.Tested, a.TestLabel = "proven", "Passed its test"
 	case "weak":
 		a.Tested, a.TestLabel = "weak", "Weak evidence"
 	default:
@@ -81,12 +82,16 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 
 	// The answer.
 	switch {
+	case h.Status == "validated" && down && p >= 0.5:
+		a.Say = "A weaker chance of a rise than usual " + ph + "."
+	case h.Status == "validated" && up && p <= 0.5:
+		a.Say = "A better chance of a rise than usual " + ph + "."
 	case h.Status == "validated" && up:
 		a.Say = "Likely higher " + ph + "."
 	case h.Status == "validated" && down:
 		a.Say = "Likely lower " + ph + "."
 	case h.Status == "validated":
-		a.Say = "No clear lean " + ph + ", from a model that has passed testing."
+		a.Say = "No clear lean " + ph + "."
 	case h.Status == "weak" && gap <= -0.03 && p >= 0.5:
 		a.Say = "A weaker chance of a rise than usual " + ph + ", but the evidence is weak."
 	case h.Status == "weak" && gap >= 0.03 && p <= 0.5:
@@ -120,6 +125,9 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 		cmp = fmt.Sprintf("%s the usual %s", word, pct(base))
 	}
 	more := []string{fmt.Sprintf("%s chance it's higher %s, %s.", pct(p), when, cmp)}
+	if h.Key == "1y" && (rep.Class == "equity" || rep.Class == "etf" || rep.Class == "fund") {
+		more = append(more, "Any dividends count towards that.")
+	}
 	k := h.Analogs
 	switch {
 	case k.K > 0 && p > 0.5 && k.UpRate < 0.4:
@@ -130,7 +138,9 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 	if h.CalibrationNote != "" {
 		more = append(more, fmt.Sprintf("There isn't enough past data to check that %s against what really happened, so treat it as a rough figure.", pct(p)))
 	}
-	if h.EarningsInside && rep.Earnings.Next != nil && h.Bars <= 21 {
+	if h.EarningsUnchecked {
+		more = append(more, h.EarningsNote)
+	} else if h.EarningsInside && rep.Earnings.Next != nil && h.Bars <= 21 {
 		more = append(more, fmt.Sprintf("%s's earnings report on %s makes this less predictable than usual.", name, dayMonth(rep.Earnings.Next.Date)))
 	}
 	if h.Status != "validated" && e.BaseAccuracy > e.Accuracy+0.05 {
@@ -141,19 +151,33 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 	// Reasons, most important first.
 	add := func(lead, text string) { a.Reasons = append(a.Reasons, Reason{lead, text}) }
 	tests := fmt.Sprintf(" In %s past tests on %s this method was right %s of the time; always guessing “%s” was right %s.", thousands(e.N), name, pct1(e.Accuracy), a.GuessWord, pct1(e.BaseAccuracy))
+	if e.NEffective > 0 && e.NEffective < e.N {
+		tests += fmt.Sprintf(" Many of those tests overlap, so they amount to about %s separate %ss.", thousands(e.NEffective), stretch[h.Key])
+	}
 	if level == "advanced" {
-		tests += fmt.Sprintf(" Brier skill %+.2f%%, AUC %.3f.", 100*e.BrierSkill, e.AUC)
+		tests += advancedStats(e.BrierSkill, e.AUC)
 	}
 	switch a.Tested {
 	case "proven":
-		add("A tested edge.", tests)
+		add("Passed its test on past prices.", tests+" That's a sign of skill, not a promise.")
 	case "weak":
 		add("Weak evidence.", tests)
 	default:
 		add("No proven edge.", tests)
 	}
-	if s := h.Size; s != nil && s.Tested {
-		add(sizeSay(s)+".", fmt.Sprintf(" There's a %s chance it moves more than its usual ±%s, up or down. In testing, calls like this were right %s of the time, against %s for guessing.", pct(s.PBigger), pct1(math.Expm1(s.Usual)), pct1(s.Right), pct1(s.Guess)))
+	if s := h.Size; s != nil && s.Tested && s.Limit > 0 && s.Record != nil {
+		lead, r := "No sign of a big move.", s.Record
+		text := fmt.Sprintf(" The chance of a move over %s, up or down, is %s. Normally it's %s.", pct1(math.Expm1(s.Limit)), s.Chance(), pct(r.Normal))
+		if s.Bigger {
+			lead = "Expect a bigger move than usual."
+			text += s.TrackRecord()
+		}
+		if s.Unchecked {
+			text += engine.Caveat
+		}
+		add(lead, text)
+	} else if s != nil && s.Tested && s.Limit == 0 { // made by method 2
+		add(sizeSay(s)+".", fmt.Sprintf(" There's a %s chance it moves more than its usual ±%s, up or down. In testing, across many assets, the model behind this was right %s of the time, against %s for guessing.", pct(s.PBigger), pct1(math.Expm1(s.Usual)), pct1(s.Right), pct1(s.Guess)))
 	}
 	if k.K > 0 {
 		lead := "Days like today were mixed."
@@ -177,9 +201,9 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 	}
 	if ca := h.CrossAsset; ca != nil {
 		if ca.Used {
-			add("A wider model is part of the answer.", fmt.Sprintf(" One trained on %d assets says %s and has beaten guessing in testing, so it's part of the answer.", ca.Assets, pct(ca.P)))
+			add("A wider model is part of the answer.", fmt.Sprintf(" One trained on %d assets says %s. It passed its test on past prices, so it's part of the answer.", ca.Assets, pct(ca.P)))
 		} else {
-			add("A wider model isn't used yet.", fmt.Sprintf(" One trained on %d assets says %s, but it hasn't beaten guessing in testing, so it's left out.", ca.Assets, pct(ca.P)))
+			add("A wider model isn't used yet.", fmt.Sprintf(" One trained on %d assets says %s, but it hasn't passed its test on past prices, so it's left out.", ca.Assets, pct(ca.P)))
 		}
 	}
 	if o := h.Options; o != nil && o.ImpliedMove > 0 {
@@ -208,7 +232,17 @@ func explain(rep *engine.Report, h *engine.HorizonForecast, level string, now ti
 	return a
 }
 
-// sizeSay is the size forecast in a few words.
+// advancedStats says two test figures in words: how much nearer the chances came
+// to what happened than guessing's did, and how well they told rises from falls.
+func advancedStats(skill, auc float64) string {
+	nearer := "nearer to"
+	if skill < 0 {
+		nearer = "further from"
+	}
+	return fmt.Sprintf(" Its chances came %.1f%% %s what happened than guessing's did, and it gave a rise a higher chance than a fall %.0f%% of the time, where a coin toss gets 50%%.", 100*math.Abs(skill), nearer, 100*auc)
+}
+
+// sizeSay is a method 2 size forecast in a few words.
 func sizeSay(s *engine.SizeView) string {
 	switch {
 	case s.PBigger >= 0.6:

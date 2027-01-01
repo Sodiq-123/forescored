@@ -196,7 +196,8 @@ func handleLLMUsage(log *slog.Logger, st *store.Store) http.Handler {
 func handleAlertTest(log *slog.Logger, alerts *alert.Notifier) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := alerts.Send(r.Context(), "✅ Forescored alerts are working."); err != nil {
-			respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+			log.Warn("test alert", "err", err)
+			respondError(log, w, r, http.StatusUnprocessableEntity, "The message didn't go out. Check the Telegram settings on the server; its log says what went wrong.")
 			return
 		}
 		respondOK(log, w, r)

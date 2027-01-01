@@ -50,16 +50,17 @@ func handleBusinessVsPrice(log *slog.Logger, eng *engine.Engine, fund *fundament
 		sym := strings.ToUpper(r.PathValue("symbol"))
 		c, err := fund.Get(r.Context(), sym, r.URL.Query().Get("refresh") == "1")
 		if errors.Is(err, fundamentals.ErrNoFilings) {
-			respondError(log, w, r, http.StatusNotFound, err.Error())
+			respondError(log, w, r, http.StatusNotFound, "This company has no filings with the US regulator. Only companies listed in the US do.")
 			return
 		}
 		if err != nil {
-			respondError(log, w, r, http.StatusBadGateway, err.Error())
+			log.Warn("company filings", "symbol", sym, "err", err)
+			respondError(log, w, r, http.StatusBadGateway, "We couldn't get this company's figures right now. Try again in a few minutes.")
 			return
 		}
 		ser, err := eng.Market.Series(r.Context(), sym, false)
 		if err != nil {
-			respondError(log, w, r, http.StatusBadGateway, err.Error())
+			lookupError(log, w, r, http.StatusBadGateway, err, sym)
 			return
 		}
 		prices := strategies.PricesOf(ser)
@@ -106,7 +107,7 @@ func handleChartLevels(log *slog.Logger, eng *engine.Engine, strat *strategies.S
 		sym := strings.ToUpper(r.PathValue("symbol"))
 		ser, err := eng.Market.Series(r.Context(), sym, false)
 		if err != nil {
-			respondError(log, w, r, http.StatusBadGateway, err.Error())
+			lookupError(log, w, r, http.StatusBadGateway, err, sym)
 			return
 		}
 		out := map[string]any{"symbol": sym, "view": levels.Analyse(strategies.Weekly(ser)), "breakEven": levels.BreakEven}

@@ -10,26 +10,28 @@ import { BusinessPanel, LevelsPanel } from './AssetExtras'
 import { AnalogsTab, BacktestTab, DriversTab, EarningsPanel, EvidencePanel, OptionsPanel, RiskTab, WhyTab } from './Asset'
 import { DEEPER, type DeeperTab } from './assetTabs'
 import type { useCitations } from './citations'
+import { past, times } from '../forecasts/howOften'
 
 const LABEL: Record<string, string> = { '1d': 'Day', '1w': 'Week', '1m': 'Month', '1y': 'Year' }
 // ---------- earnings notice ----------
 
 /** A report that is due, or has just come out, makes the ranges mean less. */
-export function EarningsNotice({ report }: { report: Report }) {
+export function EarningsNotice({ report, h }: { report: Report; h?: HorizonForecast }) {
   const [now] = useState(() => Date.now())
   const e = report.earnings
+  if (h?.earningsUnchecked) return <p className="asset-notice">{h.earningsNote}</p>
   if (!e?.covered) return null
   const name = shortName(report.name, report.symbol)
   const timing = (t: string) => (t === 'pre' ? ', before the market opens' : t === 'after' ? ', after the market closes' : '')
   const move = e.reactions >= 4 ? ` Past reports moved it about ${pct(e.avgAbsMove)} the next day, either way, so short-term ranges are wider than usual.` : ''
   const today = new Date(now).toISOString().slice(0, 10)
-  if (e.next && e.next.date < today) {
+  if (e.next && !e.next.estimated && e.next.date < today) {
     // The report came out after this analysis was made.
     return (
       <p className="asset-notice"><b>{name} reported on {shortDate(e.next.date)}, after this analysis was made.</b> Refresh to include the price reaction.{move}</p>
     )
   }
-  if (e.next && e.next.barsAway <= 3) {
+  if (e.next && !e.next.estimated && e.next.barsAway <= 3) {
     const days = Math.round((Date.parse(e.next.date) - Date.parse(today)) / 86400000)
     const when = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `on ${fmtDate(e.next.date, { weekday: 'long' })}`
     return (
@@ -79,7 +81,7 @@ export function ConeChart({ report, h }: { report: Report; h?: HorizonForecast }
   const x0 = x(last), y0 = y(closes[last]), x1 = x(n)
   const ticks = [0.15, 0.5, 0.85].map((f) => lo + (hi - lo) * f)
   const label = live
-    ? `${report.name} over the past ${histN} trading days, with a cone showing where 8 in 10 similar past cases ended up by ${live.targetDate}: between ${price(live.priceTargets.p10)} and ${price(live.priceTargets.p90)}, middle ${price(live.priceTargets.p50)}.`
+    ? `${report.name} over the past ${histN} trading days, with a cone showing where we expect it to end by ${live.targetDate}, ${times(live.range?.often)}: between ${price(live.priceTargets.p10)} and ${price(live.priceTargets.p90)}, middle ${price(live.priceTargets.p50)}.`
     : `${report.name} over the past ${histN} trading days.`
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
@@ -108,7 +110,7 @@ export function ConeChart({ report, h }: { report: Report; h?: HorizonForecast }
           </>
         )}
         <text x={padL} y={H - 6} style={{ fill: 'var(--faint)' }}>{shortDate(dates[0])}</text>
-        {(!live || x1 - x0 > 64) && <text x={x0 - 2} y={H - 6} textAnchor="end" style={{ fill: 'var(--faint)' }}>Today</text>}
+        {(!live || x1 - x0 > 64) && <text x={x0 - 2} y={H - 6} textAnchor="end" style={{ fill: 'var(--faint)' }}>{h?.runOut ? shortDate(dates[last]) : 'Today'}</text>}
         {hover != null && (
           <g pointerEvents="none">
             <line x1={x(hover)} x2={x(hover)} y1={padT} y2={H - padB} style={{ stroke: 'var(--border-strong)' }} />
@@ -137,13 +139,15 @@ export function HorizonRows({ report, sel, setSel }: { report: Report; sel: stri
             <span className="mono">{pct(x.pUp, 0)} <small className="faint">vs {pct(x.baseRate, 0)}</small></span>
           </button>
         ) : (
-          <div key={x.key} className="hrow off"><span className="hl">{LABEL[x.key] ?? x.label}</span><span className="small faint">Not enough history</span><span /></div>
+          <div key={x.key} className="hrow off"><span className="hl">{LABEL[x.key] ?? x.label}</span><span className="small faint">{x.runOut ? 'Has run out' : /history/i.test(x.reason ?? 'history') ? 'Not enough history' : 'No forecast'}</span><span /></div>
         ),
       )}
-      <p className="tiny faint" style={{ margin: '10px 4px 0', lineHeight: 1.5 }}>
-        Right: chance it's higher vs how often it usually is.{' '}
-        {report.horizons.some((x) => x.status === 'validated') ? 'Horizons with a tested edge say so above.' : 'None of these is a tested signal today.'}
-      </p>
+      {report.horizons.some((x) => x.available) && (
+        <p className="tiny faint" style={{ margin: '10px 4px 0', lineHeight: 1.5 }}>
+          Right: chance it's higher vs how often it usually is.{' '}
+          {report.horizons.some((x) => x.status === 'validated') ? 'Forecasts that passed their test say so above.' : 'None of these passed its test today.'}
+        </p>
+      )}
     </div>
   )
 }
@@ -250,7 +254,7 @@ export function NewsList({ report, cites }: { report: Report; cites: ReturnType<
   return (
     <section className="panel pad-card" id="news">
       <h2 style={{ marginBottom: 6 }}>News</h2>
-      {report.news.error && <div className="callout warn small" style={{ margin: '6px 0 10px' }}>{report.news.error}</div>}
+      {(report.news.error || report.news.scoredBy === 'lexicon') && <p className="small muted" style={{ margin: '6px 0 10px' }}>{report.news.error || 'A word list marked these up or down. No AI read them.'}</p>}
       {shown.map((a) => {
         const n = cites.num.get(a.id)
         return (
@@ -367,15 +371,12 @@ function TrackTab({ report, h, a }: { report: Report; h?: HorizonForecast; a?: P
 }
 
 function PlanTab({ report, h }: { report: Report; h: HorizonForecast }) {
-  const tested = h.status === 'validated'
   return (
-    <Panel title="If you hold it" sub="Deciding in advance where you'd sell is easier than deciding in the middle of a move.">
+    <Panel title="If you hold it" sub="Deciding in advance where you’d sell is easier than deciding in the middle of a move.">
       <div className="stack" style={{ gap: 14 }}>
         <p style={{ maxWidth: 760, lineHeight: 1.6 }}>
-          {h.risk.suggestedSize > 0
-            ? <>The quarter-Kelly formula, a textbook way to size a position, gives <strong>{pct(h.risk.suggestedSize)}</strong> of trading capital here. It’s a sum, not a recommendation.</>
-            : <><strong>No sizing figure here{tested ? '' : ': the forecast isn’t from a tested model'}.</strong></>}{' '}
-          {hasRange(h) && <>The lower edge of the range is about <strong className="mono">{money(h.priceTargets.p10, report.currency)}</strong> ({spct(h.returnRange.p10)}): only 1 in 10 similar cases ended below it. Some people use a level like that to decide in advance where they’d sell.</>}
+          <strong>We don’t say how much to buy.</strong> That depends on your own situation, and no forecast here is sure enough to size a purchase by.{' '}
+          {hasRange(h) && <>The lower edge of the range is about <strong className="mono">{money(h.priceTargets.p10, report.currency)}</strong> ({spct(h.returnRange.p10)}): about {past(h.range?.lowHolds)} end below it. Some people use a level like that to decide in advance where they’d sell. A stop there guarantees nothing: prices can jump past it.</>}
         </p>
         <RiskTab h={h} report={report} />
       </div>

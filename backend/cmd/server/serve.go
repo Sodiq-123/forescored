@@ -25,6 +25,7 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/pooled"
 	"github.com/sodiq/financial-market/backend/internal/research"
 	"github.com/sodiq/financial-market/backend/internal/scheduler"
+	"github.com/sodiq/financial-market/backend/internal/standing"
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/strategies"
 	"github.com/sodiq/financial-market/backend/internal/token"
@@ -47,6 +48,7 @@ func serve(
 	trainer *pooled.Trainer,
 	fund *fundamentals.Service,
 	strat *strategies.Service,
+	standings *standing.Keeper,
 ) error {
 	// Take the port first: if another copy is running, stop before starting
 	// any jobs.
@@ -74,7 +76,7 @@ func serve(
 	jr := &journal.Service{Store: st, Market: mkt, Tokens: tokens}
 	alerts := alert.New(cfg.TelegramToken, cfg.TelegramChat, cfg.AppURL, st, log)
 	sched := &scheduler.Scheduler{
-		Engine: eng, Scanner: scanner, Store: st, Tracker: trk, Log: log,
+		Engine: eng, Scanner: scanner, Store: st, Tracker: trk, Standings: standings, Log: log,
 		Times: cfg.RunTimes, TZ: cfg.Timezone, Scan: cfg.ScanOnSchedule,
 		Universes: cfg.ScanUniverses, Horizon: cfg.ScanHorizon,
 		Earnings: eng.Earnings, Pooled: trainer, Retrain: cfg.RetrainAfter,
@@ -150,6 +152,7 @@ func serve(
 	)
 	if cfg.BackgroundJobs {
 		background(sched.Start)
+		background(sched.KeepForecasting)
 		background(func(ctx context.Context) { catchUp(ctx, log, cfg, eng, trainer) })
 	}
 	log.Info("listening", "addr", ln.Addr().String(), "llm", eng.Analyst != nil, "schedule", cfg.RunTimes, "alerts", alerts.Enabled(), "tz", cfg.Timezone.String())
@@ -210,9 +213,21 @@ func setupCode(ctx context.Context, log *slog.Logger, cfg config.Config, st *sto
 	return code, nil
 }
 
-// catchUp downloads the earnings history (resuming where it left off), then
-// trains the models if they are missing or old.
+// catchUp trains the models if they are missing or old, and downloads the
+// earnings history (resuming where it left off). The calendar can take hours or
+// not answer at all, and the day's forecasts wait for the models, so only a new
+// install, which has no history to train on yet, downloads first.
 func catchUp(ctx context.Context, log *slog.Logger, cfg config.Config, eng *engine.Engine, trainer *pooled.Trainer) {
+	train := func() {
+		if ctx.Err() == nil && trainer.Age() > cfg.RetrainAfter {
+			if err := trainer.Train(ctx); err != nil {
+				log.Warn("initial model training failed", "err", err)
+			}
+		}
+	}
+	if eng.Earnings == nil || eng.Earnings.Progress().Events > 0 {
+		train()
+	}
 	if eng.Earnings != nil {
 		if err := eng.Earnings.RefreshUpcoming(ctx, upcomingDays); err != nil {
 			log.Warn("upcoming earnings", "err", err)
@@ -221,11 +236,7 @@ func catchUp(ctx context.Context, log *slog.Logger, cfg config.Config, eng *engi
 			log.Warn("earnings backfill incomplete; it resumes on next start", "err", err)
 		}
 	}
-	if ctx.Err() == nil && trainer.Age() > cfg.RetrainAfter {
-		if err := trainer.Train(ctx); err != nil {
-			log.Warn("initial model training failed", "err", err)
-		}
-	}
+	train()
 }
 
 // pastView is what the app said on a past day: the month-ahead forecast of a

@@ -57,7 +57,12 @@ type ScreenRow struct {
 	Cmp    *fundamentals.Comparison `json:"cmp"`
 }
 
+// rules numbers how the tests decide a status. Raise it when they change:
+// results by older rules aren't shown until the tests have been run again.
+const rules = 1
+
 type Results struct {
+	Rules       int                    `json:"rules"`
 	At          time.Time              `json:"at"`
 	Value       *fundamentals.Backtest `json:"value"`
 	Levels      *levels.Test           `json:"levels"`
@@ -88,7 +93,7 @@ func (s *Service) Results(ctx context.Context) *Results {
 	if err != nil {
 		s.Log.Warn("load strategy results", "err", err)
 	}
-	if err != nil || !ok {
+	if err != nil || !ok || max(1, r.Rules) != rules { // the first rules weren't numbered
 		return nil
 	}
 	return &r
@@ -175,7 +180,7 @@ func (s *Service) run(ctx context.Context) (*Results, error) {
 		p.Stage = "loading prices and SEC filings (first run downloads ~500 companies; about 10–20 minutes)"
 	})
 
-	res := &Results{At: time.Now().UTC()}
+	res := &Results{Rules: rules, At: time.Now().UTC()}
 	var weekly [][]levels.Bar
 	var items []fundamentals.Item
 	today := time.Now().UTC().Format("2006-01-02")
@@ -227,7 +232,7 @@ func (s *Service) run(ctx context.Context) (*Results, error) {
 	s.set(func(p *Progress) { p.Stage = "testing the stronger-business, lower-price pattern" })
 	res.Value = fundamentals.RunBacktest(items, fundamentals.DefaultRules, from)
 	res.Value.Notes = append(res.Value.Notes,
-		fmt.Sprintf("%d of %d stocks that were in the S&P 500 since 2012 had both prices and SEC data; %d were missing (often delisted or acquired companies, so results lean towards survivors).",
+		fmt.Sprintf("%d of %d stocks that were in the S&P 500 since 2012 had both prices and SEC data; %d were missing (often delisted or acquired companies, so so these results lean towards the survivors and look better than a real investor's would).",
 			res.FundStocks, len(syms), len(syms)-res.FundStocks),
 		"Figures only count from the trading day after they were filed with the SEC. The average stock is every index member with prices and SEC data on each date. Prices are split- and dividend-adjusted; no trading costs are deducted.")
 	if err := s.Store.SetSetting(ctx, resultsKey, res); err != nil {

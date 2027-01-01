@@ -31,8 +31,8 @@ export function sentence(o: Outlook, h: HorizonKey, level: Level): string {
   const range = `80% range: ${signed(o.low)} to ${signed(o.high)}.`
   if (o.chance == null || o.usualChance == null) return range
   const chance = `${Math.round(o.chance * 100)}%`, usual = `${Math.round(o.usualChance * 100)}%`
-  if (level === 'intermediate') return `${range} Chance of a bigger move than usual: ${chance}.`
-  return `${range} Chance of a move over ±${o.usual}%: ${chance}, against a base rate of ${usual}. The test statistics sit beside it.`
+  if (level === 'intermediate') return `${range} Chance of a big move for it, over ${o.limit}%: ${chance}.`
+  return `${range} Chance of a move over ±${o.limit}%: ${chance}, against a base rate of ${usual}. The test statistics sit beside it.`
 }
 
 const STARTER: [string, string[]][] = [['stocks', ['AAPL', 'MSFT', 'NVDA']], ['funds', ['SPY', 'QQQ']], ['crypto', ['BTC', 'ETH']]]

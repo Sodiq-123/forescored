@@ -48,6 +48,7 @@ describe('the funnel', () => {
   it('says when there is no range or no forecast', () => {
     const { columns } = funnelLayout(subject({ '1d': o(-1, 1), '1w': { up: 0.8, bigger: false } }), 640, 700, false)
     expect(columns.map((c) => c.missing)).toEqual([undefined, 'no range', 'no forecast', 'no forecast'])
+    expect(funnelLayout({ ...subject({ '1w': o(-2, 2) }), ranOut: { '1d': '2026-12-30' } }, 640, 700, false).columns[0].missing).toBe('run out')
   })
 })
 
@@ -57,7 +58,8 @@ describe('the sentence at the top', () => {
     [[], 0, 'Nothing here yet. Add the first thing you want to follow.'],
     [[item('Apple', 'no_edge')], 0, 'You follow one asset. We can’t say which way it will go.'],
     [[item('Apple', 'weak'), item('SPY', 'validated', 'NO EDGE')], 1, 'You follow two assets and one meme coin. We can’t say which way any of them will go.'],
-    [[item('Apple', 'validated'), item('SPY', 'no_edge')], 0, 'You follow two assets. We have a tested view on Apple.'],
+    [[item('Apple', 'validated'), item('SPY', 'no_edge')], 0, 'You follow two assets. A forecast that passed its test leans one way on Apple.'],
     [[], 2, 'You follow two meme coins. We check coins like these for danger and never forecast them.'],
-  ])('%#', (items, coins, says) => expect(following(items, coins).join(' ')).toBe(says))
+    [[{ ...item('Apple', 'validated'), horizons: [{ ...item('Apple', 'validated').horizons[0], runOut: true }] }], 0, 'You follow one asset. We can’t say which way it will go.'],
+  ])('%#', (items, coins, says) => expect(following(items, coins, 0).join(' ')).toBe(says))
 })

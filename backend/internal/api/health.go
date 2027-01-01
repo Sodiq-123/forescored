@@ -44,8 +44,8 @@ func handleStatus(log *slog.Logger, eng *engine.Engine, scanner *engine.Scanner,
 			"alerts":    alerts.Enabled(),
 			"scheduler": sched.Status(),
 			"scan":      scanner.Progress(),
-			"training":  models.Progress(),
-			"earnings":  earn.Progress(),
+			"training":  trainingProgress(models),
+			"earnings":  earningsProgress(earn),
 			"time":      time.Now(),
 		})
 	})
@@ -53,7 +53,7 @@ func handleStatus(log *slog.Logger, eng *engine.Engine, scanner *engine.Scanner,
 
 func handleNoSuchRoute(log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respondError(log, w, r, http.StatusNotFound, "no such API route")
+		respondError(log, w, r, http.StatusNotFound, "We couldn't find that.")
 	})
 }
 

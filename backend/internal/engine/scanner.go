@@ -2,9 +2,7 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -39,13 +37,18 @@ type ScanItem struct {
 	Score          float64 `json:"score"`
 	TopReason      string  `json:"topReason"`
 	PValue         float64 `json:"pValue"`
-	FDRPass        bool    `json:"fdrPass"` // survived the multiple-testing correction
+	FDRPass        bool    `json:"fdrPass"` // proven with every test we run counted
 	Note           string  `json:"note,omitempty"`
 	Error          string  `json:"error,omitempty"`
+
+	AsOf   string     `json:"asOf,omitempty"` // the day of the prices it was made from
+	EndsAt *time.Time `json:"endsAt,omitempty"`
+	RunOut bool       `json:"runOut"` // see Report.Settle
 }
 
 type ScanResult struct {
 	ID         int64      `json:"id"`
+	Method     int        `json:"method"` // the rules it was made by; 0 before they were saved
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt time.Time  `json:"finishedAt"`
 	Universes  []string   `json:"universes"`
@@ -78,9 +81,8 @@ func (s *Scanner) Progress() ScanProgress {
 }
 
 // Run analyses every symbol (without the LLM, for speed and cost) and ranks
-// them. Only horizons with a validated edge can rank as buys.
-// A cancelled scan returns an error, not a partial ranking: the correction for
-// multiple tests needs the full set.
+// them. Only horizons with a proven edge can rank as buys.
+// A cancelled scan returns an error, not a ranking of the symbols done so far.
 func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, horizon string, onReport func(*Report)) (*ScanResult, error) {
 	s.mu.Lock()
 	if s.prog.Running {
@@ -112,7 +114,7 @@ func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, h
 		s.mu.Unlock()
 	}()
 
-	res := &ScanResult{StartedAt: time.Now().UTC(), Universes: universes, Horizon: horizon}
+	res := &ScanResult{Method: Method, StartedAt: time.Now().UTC(), Universes: universes, Horizon: horizon}
 	var items []ScanItem
 	for _, sym := range syms {
 		if err := ctx.Err(); err != nil {
@@ -126,7 +128,8 @@ func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, h
 		s.prog.Done++
 		s.mu.Unlock()
 		if err != nil {
-			res.Failed = append(res.Failed, ScanItem{Symbol: sym, Error: err.Error()})
+			s.Engine.Log.Warn("scan: not analysed", "symbol", sym, "err", err)
+			res.Failed = append(res.Failed, ScanItem{Symbol: sym})
 			continue
 		}
 		if onReport != nil {
@@ -138,7 +141,6 @@ func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, h
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	applyFDR(items, 0.10)
 	for _, item := range items {
 		switch {
 		case item.Status == "no_edge" || item.Signal == "":
@@ -158,13 +160,13 @@ func (s *Scanner) Run(ctx context.Context, universes []string, extra []string, h
 }
 
 func toScanItem(rep *Report, horizon string) ScanItem {
-	it := ScanItem{Symbol: rep.Symbol, Name: rep.Name, Class: rep.Class, Price: rep.Price, Horizon: horizon}
+	it := ScanItem{Symbol: rep.Symbol, Name: rep.Name, Class: rep.Class, Price: rep.Price, Horizon: horizon, AsOf: rep.AsOf}
 	for _, h := range rep.Horizons {
 		if h.Key != horizon || !h.Available {
 			continue
 		}
 		e := h.Validation.Ensemble
-		it.PValue = e.PValue
+		it.PValue, it.FDRPass = e.PValue, h.Standing.Status == "validated"
 		it.Signal, it.Status, it.PUp, it.Conviction = h.Signal, h.Status, h.PUp, h.Conviction
 		it.ExpectedReturn, it.HitRate, it.BrierSkill = h.ExpectedReturn, e.Accuracy, e.BrierSkill
 		it.StrategyCAGR, it.BuyHoldCAGR = h.Validation.Strategy.CAGR, h.Validation.Strategy.BuyHoldCAGR
@@ -185,7 +187,7 @@ func toScanItem(rep *Report, horizon string) ScanItem {
 		}
 		if it.TopReason == "" {
 			for _, w := range h.Why {
-				if strings.HasPrefix(w, "Historical analogs") {
+				if strings.HasPrefix(w, similarDays) {
 					it.TopReason = w
 				}
 			}
@@ -199,41 +201,3 @@ type scanErr string
 func (e scanErr) Error() string { return string(e) }
 
 const ErrScanRunning = scanErr("a scan is already running")
-
-// applyFDR runs a Benjamini–Hochberg false-discovery-rate correction across
-// every item in a scan. Testing 100 assets at p < 0.10 would otherwise let
-// about 10 edgeless assets through by luck. Validated items that fail the
-// correction are demoted to weak, so they no longer call a direction.
-func applyFDR(items []ScanItem, alpha float64) {
-	var ps []float64
-	for _, it := range items {
-		if it.Signal != "" {
-			ps = append(ps, it.PValue)
-		}
-	}
-	m := len(ps)
-	if m == 0 {
-		return
-	}
-	sort.Float64s(ps)
-	cut := -1.0
-	for k := m; k >= 1; k-- {
-		if ps[k-1] <= float64(k)/float64(m)*alpha {
-			cut = ps[k-1]
-			break
-		}
-	}
-	for i := range items {
-		it := &items[i]
-		if it.Signal == "" {
-			continue
-		}
-		it.FDRPass = it.PValue <= cut
-		if !it.FDRPass && it.Status == "validated" {
-			it.Status = "weak"
-			it.Signal = "HOLD"
-			it.Conviction /= 2
-			it.Note = fmt.Sprintf("Demoted: p=%.3f is not significant once %d simultaneous tests are accounted for (Benjamini–Hochberg, 10%% FDR).", it.PValue, m)
-		}
-	}
-}

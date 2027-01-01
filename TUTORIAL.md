@@ -1,69 +1,66 @@
-# Forescored: how to use it for maximum value
+# Forescored: how to use it well
 
-This guide covers how to run the app, what to look at each day, how to read every screen, and how to test the system
-on the past before trusting it with money. Section 7 is a worked demo on real data.
+This guide covers how to run the app, what to look at each day, how to read every screen, and how to test it on the
+past before you trust it. Section 7 is a worked demo on real data.
 
 > **New to investing?** Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). It walks through Apple, Bitcoin and the
 > PUMP meme coin step by step, explaining every number in plain language and ending with how to reach a decision.
 
-> **The one rule:** only act on signals the system has *proven* on that asset and horizon, size them small, and let
-> the live track record, not any single forecast, decide how much you trust it.
+> **The one rule:** use it to see how much you could lose, more than to pick what will rise. On most assets it can't
+> tell which way the price will go, and it says so. Nothing here is financial advice.
 
 ---
 
-## 0. The short version: using it to its full strength
+## 0. The short version
 
-The platform has five engines. Each answers a different question; the strength comes from using them together, in
-this order:
+**What it can often do better than guessing:** say how far a price is likely to move, give a range for it, and show how
+bad a bad stretch has been.
 
-| # | Engine | Question it answers | Trust it when |
+**What it mostly can't do:** say which way. In the live record, the first method (used until 28 December 2026) did no
+better than guessing for a day, a week or a month ahead. Track record shows how the method in use now is doing.
+
+| # | Part | Question it answers | How far to trust it |
 |---|---|---|---|
-| 1 | **Rankings** (Opportunities) | *Which* assets should I hold right now? | The ranking's status is **Validated** |
-| 2 | **Direction forecast** (asset page) | Will *this* asset go up, by how much, and how wrong could I be? | The horizon says "Leans up" or "Leans down" with **Validated edge** |
-| 3 | **Risk plan, earnings and options** (asset page) | How big should the position be, where's the stop, and is an event coming? | Always: this is your risk control |
-| 4 | **News and AI narrative** (asset page) | Has something changed that the price models can't see yet? | As a warning light, not a signal |
-| 5 | **Replay and Track record** | Did any of this actually work? | Always: this is how you decide what to trust |
-| 6 | **Token safety report** (paste a contract address) | Is this meme coin a trap? | Always for meme coins; there is no forecast for them |
-| 7 | **Research** (button on any asset or token page) | What is this project or company really, and what has changed? | As a fact check with sources, never as a price signal |
-| 8 | **Business vs price** and **Chart levels** (US stock pages) and **Strategy tests** (Opportunities) | Is the company stronger than when the stock was higher? Where are the support and Fibonacci levels? Do these methods work? | Business data and support levels: as context. The tests found **no edge** in "stronger business, lower price" and nothing special about 0.618 |
-| 9 | **Journal** | Is my *portfolio* too risky, and are my decisions any good? | Always: record every idea here first |
+| 1 | **Ranges, size of move and risk plan** (asset page) | How far could this move, and how much could I lose? | The most useful part. Still, one outcome in five should fall outside the 80% range, and about one in four when an earnings report is due |
+| 2 | **Earnings and options** (asset page) | Is an event coming that could move it sharply? | As a warning |
+| 3 | **Up or down** (asset page) | Is it likelier to rise or fall than usual? | Only where it's marked ✓ **Passed its test**. Often nothing is, and passing is no promise |
+| 4 | **Rankings** (Opportunities) | Which of a group might do better than the rest? | Only where the idea is still standing, and check whether trading costs would eat the gain |
+| 5 | **News and written summary** (asset page) | Has something changed that prices don't show? | As something to read. It doesn't move the forecast |
+| 6 | **Coin safety report** (paste an address) | Is this coin a trap? | It finds known dangers. It can't show a coin is safe. Read the list of what it couldn't check |
+| 7 | **Research** (asset or coin page) | What is this project or company, and what has changed? | As facts with sources to check, never as a price signal |
+| 8 | **Business vs price** and **Chart levels** (US stock pages) | Is the business stronger than when the stock was higher? Where did it turn before? | As background. In our tests neither the first pattern nor the 0.618 level did better than the plain alternative |
+| 9 | **Journal, Replay and Track record** | Is my portfolio too risky, and did any of this work? | Always. Record every idea here first |
 
-**The playbook the evidence supports today:**
+**A way to use it:**
 
-1. **Pick from a validated ranking, not from gut feel.** Opportunities → Rankings → your universe → the *Next week*
-   horizon (the most consistent in testing). If the status is Validated, the top fifth is your candidate list. If no
-   ranking for your universe is validated, there is no trade this week.
-2. **Vet each candidate on its asset page** with the checklist in section 4. Drop anything with earnings inside your
-   holding period (unless you want that risk), a model range much narrower than the options-implied move, or bad
-   news the models can't see.
-3. **Size with the risk plan:** stop at the 10th-percentile outcome, and the "size that risks 1% of your account"
-   figure (1% ÷ distance to the stop). Record it in the **Journal**, which checks total risk (≤ 6%), position size
-   (≤ 20%) and positions that move together (which count as one bet).
-4. **Hold for the horizon, then re-rank.** A ranking predicts the next week, not forever. Rebalance on the same day
-   each week: keep names still in the top fifth, replace the rest. That's exactly what the ranking backtest simulates
-   (with costs), so your results can match the evidence.
-5. **Use direction signals as a filter, not a trigger.** A validated "Leans up" on a top-ranked asset is the
-   strongest setup. "No proven edge" on a top-ranked asset is fine. A validated "Leans down" on one means skip it.
-6. **Let the evidence update you.** Every week, check Track record (live hit rate by horizon and signal). Every
-   month, replay the assets you trade (section 6). Stop using anything whose live record falls below its backtest.
-7. **Paper-trade the first 4–8 weeks** in the Journal ("Record a paper trade" on any analysis or token page), then
-   compare the closed trades with what happened. The drift monitor automatically demotes any forecast whose live
-   record falls below the base rate. To learn faster, play **practice rounds** (Journal → Practice on past days):
-   decide on ten hidden real past days and see each month that followed at once. Your practice buys feed your
-   personal model (About you → What it's learned), which gives an early read from 10 trades and runs the full test
-   from 30.
-8. **Meme coins:** paste the contract address from the project's official source (never buy by name: the search
-   flags copycats and fakes), read the safety report, and treat anything you buy as a lottery ticket sized so that
-   losing all of it is acceptable.
+1. **Start with how much you could lose.** Read the 80% range and the poor case before the chance of a rise. If the poor
+   case would hurt, the position is too big, whatever the forecast says.
+2. **Look at what's coming.** A company report inside your holding period can move a share several times its usual day.
+3. **Read the direction last.** With no ✓, the app has no view, and the percentage is close to what usually happens.
+   With one, it has a small lead on past prices.
+4. **Treat rankings as a shortlist, not a list to buy.** They were tested on the group as a whole. A top place can still
+   fall, and so can the whole group.
+5. **Size it with the risk plan,** and remember that a stop guarantees nothing. When we replayed stops on stocks and
+   funds, about one in six of those reached sold at a loss more than a tenth bigger than planned, because prices jump.
+   The Journal checks total risk (up to 6%), position size (up to 20%) and positions that move together.
+6. **Practise first.** Record paper trades for the first 4 to 8 weeks. **Practice rounds** (Journal → Practice on past
+   days) are quicker: you decide on hidden real days and see the month that followed. They feed your personal model
+   (About you → What it's learned), which gives an early read from 10 trades and runs the full test from 30.
+7. **Check Track record.** Every result counts there, right or wrong. A few weeks prove little either way.
+8. **Meme coins:** get the address from the project's official site, never from a name. Read the report and what it
+   couldn't check. A coin with no warnings can still go to zero, so only use money you could lose entirely.
 
-**Make it stronger over time:**
-- **Turn on the AI analyst** (`ANTHROPIC_API_KEY` in `.env`). News judgments and the written narrative are much
-  better than the word list, and the track record measures whether news would improve the
-  forecasts. News isn't counted in them until it does.
+**What the past results leave out.** Many companies, funds and coins that failed have no price history to be had, so
+tests lean towards the survivors and look better than living through it would have been. Prices are adjusted for
+dividends, so "higher" counts them.
+
+**Getting more from it:**
+- **Turn on the AI analyst** (`ANTHROPIC_API_KEY` in `.env`). Claude reads each headline in context, which a
+  word list can't. The track record measures whether news would improve the forecasts. It isn't counted until it does.
 - **Add your assets** to the watchlist so they're analysed twice a day, and to the scanner lists in
   `backend/internal/engine/scanner.go` so the cross-asset models learn from them.
 - **Keep it running.** Models retrain daily, earnings dates stay current, and the track record only grows while the
-  server runs. A week of live forecasts is worth more than any backtest.
+  server runs. Live results are the only ones nobody could have tuned, but it takes months of them to say much.
 - **Turn on Telegram alerts** (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) to hear about signal changes, demotions and
   journal stops without opening the app.
 - **Settings worth knowing** (`.env`): `RUN_TIMES` (when it runs), `LLM_EFFORT` (Claude cost vs depth),
@@ -91,10 +88,10 @@ PATH="/opt/homebrew/bin:$PATH" make run      # then open http://localhost:8080
 
 | When | Where | What to do |
 |---|---|---|
-| Morning, after the 07:30 run | **Watchlist** | Scan the badges. Ignore every "No proven edge". Note any "Leans up" or "Leans down" whose status is "Validated edge". |
-| | **Opportunities → Rankings** | Pick the universe you trade and the horizon you hold for (a week suits most people). Only use a ranking whose status is **Validated**. The top of the list is your candidate shortlist. |
+| Morning, after the 07:30 run | **Watchlist** | See what moved more than usual and where a bigger move than usual is expected. Note any ✓. Most days there is none. |
+| | **Opportunities → Rankings** | See which ideas still stand. If the ranking for your group is crossed out, don't pick from it. |
 | For each candidate | **Asset page** | Run the pre-trade checklist below. Click **Run full analysis** first if the report is more than a few hours old. |
-| Weekly | **Track record** | Check the hit rate by horizon and by signal. If a horizon's live record is below its backtest after 50+ forecasts, stop trading it. |
+| Weekly | **Track record** | See how forecasts turned out against guessing. Forecasts for a week or a month overlap, so 50 of them are far fewer separate tests. |
 | Monthly | **Replay → Replay many dates** | Re-test the assets you trade most. |
 
 ---
@@ -103,27 +100,30 @@ PATH="/opt/homebrew/bin:$PATH" make run      # then open http://localhost:8080
 
 ### Watchlist
 Each horizon shows a **signal** and the **probability the price is higher** at that horizon.
-- **Leans strongly up / Leans up / Leans down / Leans strongly down**: the method beat a naive forecast on this asset at this horizon in
-  out-of-sample testing, and today's probability is far enough from 50/50.
+- **Leans strongly up / Leans up / Leans down / Leans strongly down**: on past days it hadn't seen, the method beat
+  guessing by more than luck is likely to give, counting everything we tried, and today's chance is far enough from the
+  usual one.
 - **No clear lean**: no strong view today.
 - **Weak lean up / Weak lean down**: only on reports from before 28 December 2026. Weak evidence now shows as no clear
   lean.
-- **No proven edge**: the method has *not* proven itself here. The number is shown for transparency only. Don't trade it.
+- **No proven edge**: the method did no better than guessing here. The number is shown so you can see it, not to act on.
 
 ### Asset page, top to bottom
-1. **Horizon cards.** Probability, status badge, conviction (0–100), expected move, 80% range, median price target,
+1. **Horizon cards.** Probability, status badge, conviction (0–100), expected move, 80% range (left out when
+   it hasn't been tested enough or didn't hold), median price target,
    base rate, and the options market's implied move. An orange **earnings** tag means a report falls inside the
    horizon.
 2. **"Why the model says…" panel**, with five tabs:
    - **Why:** the reasoning chain in plain English, plus *how the probability is built* (base rate → each model →
      blend → calibration → final). The news shift is shown but not counted.
-     It also says whether the move should be bigger or smaller than usual, when that model passed its test.
+     It also warns when a big move is likelier than usual, up or down, where that model passed its test.
    - **Drivers:** each input's push up or down in percentage points. Click a row for its explanation. Below that is
-     the cross-asset model's view, marked "in the blend" or "not used: no proven skill yet".
+     the cross-asset model's view, which says whether it counts in the answer or is left out.
    - **Analogs:** the most similar past days and what happened next.
-   - **Backtest:** *the most important tab.* Hit rate against the naive guess, calibration, accuracy at each
+   - **Backtest:** *how we know.* Hit rate against the naive guess, calibration, accuracy at each
      confidence level, and whether trading the signals would have beaten buy-and-hold.
-   - **Risk plan:** the poor-case and good-case prices, how they compare, and textbook sizing sums (not recommendations).
+   - **Risk plan:** the poor-case and good-case prices, how likely the price is to end past each or touch it on the way, and
+     textbook sizing sums (not recommendations).
 3. **Price chart** with the selected horizon's 10th / median / 90th percentile lines.
 4. **Analyst narrative and news.** Each headline shows its direction, relevance and reasoning. News doesn't
    change the forecast.
@@ -134,20 +134,22 @@ Each horizon shows a **signal** and the **probability the price is higher** at t
 ### Opportunities
 - **Rankings** answer "which of these will beat their peers?", measured after removing market exposure (beta), so
   a high-volatility stock can't win just by being high-volatility. Check four things:
-  1. The status is **Validated**.
+  1. The idea is **still standing**, which means it passed its test.
   2. The **decile chart** slopes upward (higher-ranked assets really did better).
   3. The **top-fifth basket** beat the universe after costs.
   4. The **beta-neutral edge** is positive.
-- **Direction scan** runs each asset's own model across a list and keeps proven, positive-expectancy signals,
-  after a correction for testing many assets at once (the p (FDR) column).
+- **Direction scan** runs each asset's own model across a list and keeps only forecasts that passed their test, after
+  allowing for how many were tried. It often finds none.
 
 ### Track record
-Every forecast is stored unchanged and scored when its date passes. This is the only fully honest test, and it
-outranks every backtest. It also shows whether counting the news would have helped.
+Every forecast is stored unchanged and scored when its date passes. Nobody can tune a model to results that
+haven't happened yet, so this is the fairest test there is. It is also slow. It also shows whether counting the news would have helped.
 
-The rules changed on 28 December 2026, so forecasts from before and after are scored separately. For the newer ones it
-shows how often calls up or down were right, how forecasts with no call did, and how often "bigger or smaller move than
-usual" was right.
+The rules changed on 28 and 31 December 2026, and each method is scored separately. For the one in use it shows how good its
+chances of a rise were, how often a big move followed a warning, and how often the price ended inside the range.
+
+"Better than guessing?" gives each method a verdict. The line shows where the true lead could be, and only a line wholly past
+the guessing mark counts. With fewer than 20 separate days, weeks or months it says "Too early to tell".
 
 ### Replay
 A time machine: pick a symbol and a past date to see what the system would have said that day, next to what
@@ -159,7 +161,7 @@ actually happened. Section 6 explains how to use it properly.
 
 Only consider a trade when **all** of these are true:
 
-- [ ] The signal is **Leans up** or **Leans down** (not a weak lean, "No clear lean" or "No proven edge") and the status is **Validated edge**.
+- [ ] The forecast says **Leans up** or **Leans down** and is marked ✓ **Passed its test**.
 - [ ] **Backtest tab:** at *today's* confidence level (the highlighted row) the hit rate clearly beats the naive
       guess on at least ~200 forecasts.
 - [ ] **Backtest tab:** the strategy column shows the signals earned more than holding, or similar returns with a
@@ -169,9 +171,10 @@ Only consider a trade when **all** of these are true:
       typical move.
 - [ ] The options market's implied move isn't far wider than the model's range. If it is, the market knows about a
       risk the model can't see.
-- [ ] For stocks, the asset ranks in the top part of a **validated** ranking for your horizon. Two independent views
-      agreeing is worth more than either alone.
-- [ ] You have decided how much you could lose, where you would sell, and what size fits that.
+- [ ] If a ranking for its group is still standing, the asset isn't near the bottom of it. The two views share much of
+      the same data, so agreement adds less than it seems to.
+- [ ] You have decided how much you could lose, where you would sell, and what size fits that, allowing for a price
+      that jumps past your stop.
 
 If you can't tick every box, the right trade is no trade. Sitting out is a position.
 
@@ -180,10 +183,10 @@ If you can't tick every box, the right trade is no trade. Sitting out is a posit
 ## 5. Risk rules
 
 1. Risk at most 1–2% of your capital per trade between entry and stop. Position size = risk ÷ (entry − stop).
-2. Never move a stop further away.
+2. Never move a stop further away, and don't count on it to the penny. Prices can jump past it.
 3. Don't hold through earnings unless that is your plan.
 4. Several crypto coins that lean up at once are really one bet: crypto moves together. Treat them as a single position.
-5. Start with paper trades (track them, no money) for 4–8 weeks. Go live only with what has worked live.
+5. Start with paper trades (track them, no money) for 4–8 weeks. A few good weeks can be luck.
 
 ---
 
@@ -222,7 +225,7 @@ Open `http://localhost:8080/replay?symbol=SPY&date=2025-04-08`.
 
 | Horizon | What it said on 8 Apr 2025 | What happened | Verdict |
 |---|---|---|---|
-| Next day | 55% up, **No proven edge** | +10.5% (the tariff-pause rally) | Leaned the right way; correctly not a tested signal |
+| Next day | 55% up, **No proven edge** | +10.5% (the tariff-pause rally) | Leaned the right way, with no tested view |
 | Next week | 61% up, **Weak lean up** | +8.3% | Right direction, but not proven enough to say "Leans up" |
 | Next month | 64% up, **No proven edge** | +13.8% | Leaned right; base rate was 67% anyway |
 | Next year | 78% up, **No proven edge** | +38.4% | Leaned right; base rate was 83% anyway |
@@ -232,6 +235,8 @@ Lessons:
   why stops and position sizing matter more than any single forecast.
 - "Leaned right" alone proves little when the base rate already points up. The Backtest tab shows that for SPY the
   1-month method was right 63.7% of the time vs 64.2% for always guessing "up". No skill, so "No proven edge" was the honest call.
+
+*The figures in 7.2 were made with the ranges in use before 31 December 2026, kept as an example.*
 
 ### 7.2 Many dates: a stock, an ETF and a crypto, every 30 days from Sep 2024 to Aug 2026 (24 dates each)
 
@@ -244,46 +249,43 @@ Lessons:
 
 What the demo shows:
 1. **No hidden skill in single-asset direction.** On every asset, "probability side right" equals the "went up" rate:
-   the model mostly leans with the base rate. That's the honest result for daily price data, and it's why those
+   the model mostly leans with the base rate. That is common for daily price data, and it's why those
    horizons show "No proven edge".
-2. **The ranges are mostly honest:** 79–88% of outcomes landed inside the 80% range at day, week and month
+2. **The ranges mostly held:** 79–88% of outcomes landed inside the 80% range at day, week and month
    horizons. They are too narrow for crypto at one year (57%): treat long crypto ranges as optimistic.
 3. **The demo changed the system.** The first run issued 24 one-year BTC **up calls** on "weak evidence"; they
    were right only 21% of the 14 times we could check (BTC was lower a year later). Weak evidence was just the base
    rate in disguise, so since this demo only *validated* horizons can say "Leans up" or "Leans down", and weak
-   evidence showed **Weak lean up / Weak lean down** (not a trade; since 28 December 2026 it shows no lean at all). Over these two years, the system now issues **no** directional trade calls
+   evidence showed **Weak lean up / Weak lean down** (since 28 December 2026 it shows no lean at all). Over these two years, the system now issues **no** directional trade calls
    on SPY, NVDA or BTC, which would have kept you out of the bad BTC trades.
 
-### 7.3 Where the actionable edge is: rankings (trained 5 Oct 2026)
+### 7.3 Rankings: what happened when the test got stricter
 
-Out-of-sample results, after 0.1% costs, with the market's overall move removed (beta-neutral):
+On 5 October 2026 two crypto rankings passed. On 31 December the test was rebuilt: it averages every day a basket could
+start, needs the later half of the test to pass alone, and allows for all the rankings tried. Later that day it was
+tightened again, after the results had been seen: the top fifth's lead after fees, with the market's own moves taken out,
+now has to be too large for luck as well, and has to beat simply buying the calmest fifth.
 
-| Universe | Horizon | Status | Rank correlation (IC) | Top fifth vs universe | Top-fifth basket a year vs universe |
-|---|---|---|---|---|---|
-| **Crypto (16 coins)** | 1 day | **Validated** | 0.078 (t 11.1) | +0.07% a day | +8.1% vs −1.0% |
-| **Crypto (16 coins)** | 1 week | **Validated** | 0.097 (t 5.0) | +0.26% a week | +17.8% vs −1.2% |
-| Crypto | 1 month | No edge | 0.047 (t 1.3) | −0.81% | |
-| ETFs and sectors (24) | 1 day / 1 week | Weak | 0.033 / 0.028 | +0.04% / +0.02% | |
-| S&P 500, point-in-time (596) | 1 day | Weak | 0.027 (t 7.4) | +0.01% | |
-| S&P 500, point-in-time (596) | 1 week / 1 month | No edge | 0.027 / 0.025 | −0.02% / −0.18% | |
-| Commodities (10) | all | Weak or no edge | ≤ 0.05 | | |
-| Meme coins (24) | 1 day | Weak | 0.109 (t 10.3) | +0.48% a day, but break-even cost 0.45% vs 0.5% assumed | −42% vs −26% (after 0.5% costs) |
-| Meme coins (24) | 1 week | Weak | 0.056 (t 1.9) | +0.65% | −47% vs −47% |
+| Ranking | 5 October | 31 December |
+|---|---|---|
+| Crypto, a week | Passed | Weak: its top fifth's lead after fees could be luck, and calm coins did about as well |
+| Crypto, a day | Passed | Weak: the basket lost 17% a year after fees |
+| Commodities, a week and a month | Passed on some days, not on others | Weak: the lead after fees could be luck |
+| ETFs, a month | Passed on some days, not on others | Not proven |
+| S&P 500 stocks | Weak or not proven | Weak or not proven |
 
-Boosted trees were deployed only for ETFs at 1 day. Everywhere else they didn't beat the linear model, so it ranks
-alone. The crypto basket earned more per unit of risk (Sharpe 0.56 vs 0.31) but **fell 69% at its worst, just like
-the coins themselves**. A good ranking chooses *which* coins to hold; it doesn't protect you from a crypto crash. For
-stocks, picking the S&P 500's relative winners from price data alone showed no tradable edge once survivorship bias
-and market exposure were removed.
+**None passes now.** Weekly crypto still orders 16 surviving coins better than guessing, and its basket made 4.2% a year
+after fees while the group lost 10.4%. But its lead with the market's moves taken out, 0.14% a week, is well within
+luck, and always buying the calmest coins did about as well (0.11%). A good ranking chooses *which* coins to hold; it
+doesn't protect you from a crypto crash.
 
 ## 8. Getting more out of it
 
-- **Add the assets you actually trade** to the watchlist. Analysis is per asset, and some assets have an edge while
-  others don't.
-- **Use the weekly horizon first.** In testing so far, the weekly rankings were the most consistent, and next-day
-  rankings often lost their edge to trading costs.
-- **Trust the ranking more than the direction call** for stocks. Predicting "up or down" is close to a coin flip for
-  most stocks; picking the relatively stronger ones is easier.
+- **Add the assets you own or follow** to the watchlist. A first forecast needs about 1,090 days of trading, which is
+  over four years for a stock, and a year-ahead one needs about six years.
+- **Read rankings and direction as different questions.** A ranking says which of a group may do better than the others.
+  It doesn't say any of them will rise.
+- **Mind the costs.** Rankings for a day ahead often lose their lead to trading costs.
 - **Watch the Claude spend** under Opportunities → Models & data, and adjust `RUN_TIMES` or `LLM_EFFORT` if needed.
-- **Re-read DECISIONS.md section 7** for the next upgrades (§8.8 covers the meme-coin reports, volatility forecasts,
-  drift monitor, journal and alerts).
+- **Re-read DECISIONS.md section 7** for the next upgrades (§8.8 covers the coin reports, forecasts of move size, the
+  check on tested forecasts, the journal and alerts).

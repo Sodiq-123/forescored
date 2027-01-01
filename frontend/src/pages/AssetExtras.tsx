@@ -34,8 +34,9 @@ export function BusinessPanel({ symbol }: { symbol: string }) {
       <div className="stack">
         {c && (
           <>
-            <div className={`callout ${c.signal ? 'good' : 'info'}`}>
-              <strong>{c.signal ? '✓ Stronger business, lower price.' : 'Pattern not present.'}</strong>{' '}
+            <div className="callout info">
+              <strong>{c.signal ? 'Stronger business, lower price.' : 'Not a stronger business at a lower price.'}</strong>{' '}
+              {c.signal && bt && <>{bt.note} </>}
               The stock is {spct(c.fromPeak)} from its {fmtDate(c.peakDate, { month: 'short', year: 'numeric' })} high of {price(c.peakPrice)}.
               Since then, 12-month revenue is {spct(c.revenueChange)}, operating profit {spct(c.opIncomeChange)}, net profit {spct(c.netIncomeChange)} and free cash flow {spct(c.fcfChange)}.
               {c.peThen != null && c.peNow != null && <> Price-to-earnings went from about {c.peThen.toFixed(0)} to {c.peNow.toFixed(0)}.</>}
@@ -119,7 +120,7 @@ export function LevelsPanel({ report }: { report: Report }) {
   const f618 = t?.levels.find((l) => l.ratio === 0.618)
   const hist = v.history ?? []
   return (
-    <Panel title="Chart levels (weekly)" sub="Fibonacci retracements of the last major up-leg (+30% or more within three years), support zones from weekly lows, and the 0.618 zone with its stop, with a test of whether these levels have worked.">
+    <Panel title="Chart levels (weekly)" sub="Fibonacci retracements of the last major up-leg (+30% or more within three years), support zones from weekly lows, and the 0.618 zone with its stop, with our test of the 0.618 level.">
       <div className="stack">
         {!v.swing ? (
           <p className="small muted">{v.note}</p>
@@ -129,14 +130,14 @@ export function LevelsPanel({ report }: { report: Report }) {
               <Stat label="Up-leg" value={`${price(v.swing.low)} → ${price(v.swing.high)}`} hint={`${v.swing.lowDate} → ${v.swing.highDate}`} />
               <Stat label="Retraced so far" value={pct(v.retracement, 0)} hint="0% = at the high, 100% = back at the low" />
               {v.plan && <Stat label="0.618 zone" value={`${price(v.plan.zoneLow)}–${price(v.plan.zoneHigh)}`} hint={v.plan.state === 'above' ? 'price is above the zone' : v.plan.state === 'in_zone' ? 'price is IN the zone' : 'price is below the zone'} tone={v.plan.state === 'in_zone' ? 'up' : ''} />}
-              {v.plan && <Stat label="Stop (next support below)" value={price(v.plan.stop)} tone="down" hint={`${spct(v.plan.riskFromMid)} from the middle of the zone`} />}
+              {v.plan && <Stat label="Where a stop might go" value={price(v.plan.stop)} tone="down" hint={`${spct(v.plan.riskFromMid)} from the middle of the zone, not guaranteed`} />}
             </div>
             {v.plan && <p className="small faint">Stop: {v.plan.stopReason}.</p>}
             <LevelsChart report={report} lines={lines} />
           </>
         )}
         <div className="callout info">
-          <strong>Do these levels work?</strong>{' '}
+          <strong>Is 0.618 special?</strong>{' '}
           {t && f618 ? (
             <>
               Across {t.stocks} stocks ({t.from.slice(0, 4)}–{t.to.slice(0, 4)}), price bounced from the 0.618 level {pct(f618.bounceRate, 0)} of the time ({f618.touches.toLocaleString()} touches)
@@ -145,7 +146,7 @@ export function LevelsPanel({ report }: { report: Report }) {
           ) : (
             <>Not tested yet: run the strategy tests under <Link to="/scanner#strategies">Opportunities → Strategy tests</Link>.</>
           )}{' '}
-          For this stock: {v.summary.touches} past 0.618 touch{v.summary.touches === 1 ? '' : 'es'}, {v.summary.bounces} bounced, {v.summary.stopped} broke down.
+          For this stock: {v.summary.touches} past 0.618 touch{v.summary.touches === 1 ? '' : 'es'}, {v.summary.bounces} bounced, {v.summary.stopped} broke down. Turning up from a level isn’t the same as a profit.
         </div>
         {hist.length > 0 && (
           <details>

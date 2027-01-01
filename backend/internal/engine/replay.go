@@ -25,7 +25,8 @@ type ReplayOutcome struct {
 	WentUp      bool    `json:"wentUp"`
 	Correct     *bool   `json:"correct,omitempty"` // nil for NO EDGE / HOLD (no directional call)
 	DirectionOK bool    `json:"directionOk"`       // probability side (>50%) matched the outcome
-	InRange     bool    `json:"inRange"`           // finished inside the forecast 10–90% range
+	HasRange    bool    `json:"hasRange"`          // a range was given
+	InRange     bool    `json:"inRange"`           // finished inside it (the 10th to the 90th percentile)
 	HitFirst    string  `json:"hitFirst"`          // "target" | "stop" | "neither" (closing prices)
 	MaxGain     float64 `json:"maxGain"`
 	MaxDrawdown float64 `json:"maxDrawdown"`
@@ -64,8 +65,9 @@ func buildReplay(full *market.Series, r *Report) *ReplayInfo {
 			c := strings.Contains(h.Signal, "BUY") == o.WentUp
 			o.Correct = &c
 		}
-		lo, hi := h.ReturnRange["p10"], h.ReturnRange["p90"]
-		o.InRange = o.Return >= lo && o.Return <= hi
+		if h.Range.Shown {
+			o.HasRange, o.InRange = true, o.Return >= h.ReturnRange["p10"] && o.Return <= h.ReturnRange["p90"]
+		}
 		o.HitFirst = "neither"
 		for i := start + 1; i <= end; i++ {
 			p := full.Bars[i].Close
@@ -95,6 +97,7 @@ type ReplayRow struct {
 	Complete    bool    `json:"complete"`
 	Correct     *bool   `json:"correct,omitempty"`
 	DirectionOK bool    `json:"directionOk"`
+	HasRange    bool    `json:"hasRange"`
 	InRange     bool    `json:"inRange"`
 }
 
@@ -107,7 +110,8 @@ type ReplaySummary struct {
 	Calls         int     `json:"calls"`         // BUY/SELL signals issued
 	CallHit       float64 `json:"callHit"`       // share of those calls that were right
 	AvgCallReturn float64 `json:"avgCallReturn"` // average return in the call's direction
-	InRange       float64 `json:"inRange"`       // share finishing inside the 10–90% range (≈80% if calibrated)
+	Ranges        int     `json:"ranges"`        // dates it gave a range on
+	InRange       float64 `json:"inRange"`       // share of those that finished inside it (80% if the ranges are right)
 }
 
 type ReplaySeries struct {
@@ -121,8 +125,8 @@ type ReplaySeries struct {
 func (e *Engine) ReplayMany(ctx context.Context, symbol string, dates []string) *ReplaySeries {
 	out := &ReplaySeries{Symbol: strings.ToUpper(symbol)}
 	agg := map[string]*struct {
-		n, dirHit, up, calls, callHit, inRange int
-		callRet                                float64
+		n, dirHit, up, calls, callHit, ranges, inRange int
+		callRet                                        float64
 	}{}
 	var order []string
 	seen := map[string]bool{} // a weekend and the Friday before it are one replay
@@ -145,15 +149,15 @@ func (e *Engine) ReplayMany(ctx context.Context, symbol string, dates []string) 
 				continue
 			}
 			out.Rows = append(out.Rows, ReplayRow{Date: rep.AsOf, Horizon: h.Key, Signal: h.Signal, Status: h.Status, PUp: h.PUp,
-				Return: o.Return, Complete: o.Complete, Correct: o.Correct, DirectionOK: o.DirectionOK, InRange: o.InRange})
+				Return: o.Return, Complete: o.Complete, Correct: o.Correct, DirectionOK: o.DirectionOK, HasRange: o.HasRange, InRange: o.InRange})
 			if !o.Complete {
 				continue
 			}
 			a := agg[h.Key]
 			if a == nil {
 				a = &struct {
-					n, dirHit, up, calls, callHit, inRange int
-					callRet                                float64
+					n, dirHit, up, calls, callHit, ranges, inRange int
+					callRet                                        float64
 				}{}
 				agg[h.Key] = a
 				order = append(order, h.Key)
@@ -164,6 +168,9 @@ func (e *Engine) ReplayMany(ctx context.Context, symbol string, dates []string) 
 			}
 			if o.WentUp {
 				a.up++
+			}
+			if o.HasRange {
+				a.ranges++
 			}
 			if o.InRange {
 				a.inRange++
@@ -185,7 +192,10 @@ func (e *Engine) ReplayMany(ctx context.Context, symbol string, dates []string) 
 		a := agg[k]
 		s := ReplaySummary{Horizon: k, Dates: a.n, Calls: a.calls}
 		if a.n > 0 {
-			s.DirectionHit, s.UpRate, s.InRange = float64(a.dirHit)/float64(a.n), float64(a.up)/float64(a.n), float64(a.inRange)/float64(a.n)
+			s.DirectionHit, s.UpRate = float64(a.dirHit)/float64(a.n), float64(a.up)/float64(a.n)
+		}
+		if s.Ranges = a.ranges; a.ranges > 0 {
+			s.InRange = float64(a.inRange) / float64(a.ranges)
 		}
 		if a.calls > 0 {
 			s.CallHit, s.AvgCallReturn = float64(a.callHit)/float64(a.calls), a.callRet/float64(a.calls)

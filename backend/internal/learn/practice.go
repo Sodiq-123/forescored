@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/market"
+	"github.com/sodiq/financial-market/backend/internal/say"
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/token"
 )
@@ -55,8 +56,8 @@ type AppSaid struct {
 	Signal    string  `json:"signal"` // the month-ahead signal, as the app showed it
 }
 
-var statusMark = map[string]string{"validated": "✓ tested edge", "weak": "◐ weak evidence", "no_edge": "○ not proven"}
-var statusWords = map[string]string{"validated": "a tested edge", "weak": "weak evidence", "no_edge": "no proven edge"}
+var statusMark = map[string]string{"validated": "✓ passed its test", "weak": "◐ weak evidence", "no_edge": "○ not proven"}
+var statusWords = map[string]string{"validated": "from a model that passed its test", "weak": "on weak evidence", "no_edge": "with no proven edge"}
 
 // AppSaidFrom builds what the app said from the month-ahead forecast.
 func AppSaidFrom(available bool, signal, status string, pUp, base float64) AppSaid {
@@ -304,7 +305,7 @@ func (s *Service) StartPractice(ctx context.Context, uid int64) (*PracticeState,
 		}
 	}
 	if s.Bars == nil {
-		return nil, errors.New("practice rounds need price history, which isn't available")
+		return nil, say.Errorf("Practice rounds need past prices, and this server has none.")
 	}
 	set++
 	rng := s.rng()
@@ -330,7 +331,7 @@ func (s *Service) StartPractice(ctx context.Context, uid int64) (*PracticeState,
 		rounds = append(rounds, store.PracticeRound{Set: set, N: len(rounds) + 1, Symbol: g.sym, Day: day, Body: body})
 	}
 	if len(rounds) == 0 {
-		return nil, errors.New("couldn't load any price history for practice rounds; try again in a minute")
+		return nil, say.Errorf("We couldn't get the prices for practice rounds. Try again in a minute.")
 	}
 	// Another copy of the server may have made this set meanwhile: use that one.
 	if err := s.Store.AddPracticeSet(ctx, uid, rounds); err != nil && !errors.Is(err, store.ErrPracticeSetExists) {
@@ -565,7 +566,7 @@ func appLine(a AppSaid, b roundBody) string {
 	if (a.Lean == "up") == (later > 0) {
 		right = " One right call proves little either way."
 	}
-	return fmt.Sprintf("%s call, with %s. %s%s", map[string]string{"up": "An up", "down": "A down"}[a.Lean], statusWords[a.Status], move, right)
+	return fmt.Sprintf("%s call, %s. %s%s", map[string]string{"up": "An up", "down": "A down"}[a.Lean], statusWords[a.Status], move, right)
 }
 
 // Practice returns the practice page's data.

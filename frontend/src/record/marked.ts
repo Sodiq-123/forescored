@@ -10,10 +10,11 @@ export function parseRecord(csv: string): PublicForecast[] {
     const cells = line.split(',')
     const get = (name: string) => cells[columns.indexOf(name)] ?? ''
     const optional = (name: string) => (get(name) === '' ? undefined : Number(get(name)))
+    const yes = (name: string) => (get(name) === '' ? undefined : get(name) === 'true')
     return {
       symbol: get('symbol'), horizon: get('horizon'), madeOn: get('madeOn'), scoredOn: get('scoredOn'), signal: get('signal'), status: get('status'),
       pUp: Number(get('pUp')), return: Number(get('return')), right: get('right') === 'true', method: Number(get('method')), called: get('called') === 'true',
-      pBigger: optional('pBigger'), usualMove: optional('usualMove'), sizeRight: get('sizeRight') === '' ? undefined : get('sizeRight') === 'true',
+      sizeChance: optional('sizeChance'), sizeLimit: optional('sizeLimit'), sizeWarned: yes('sizeWarned'), sizePassed: yes('sizePassed'),
     }
   })
 }

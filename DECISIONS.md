@@ -168,7 +168,9 @@ overconfidence, never amplify it**. It needs 50 forecasts and about 20 independe
 left as it is and the page says so (§8.22). Reported backtest metrics are on the *uncalibrated* blend, so calibration can't
 flatter them.
 
-### The validation gate (`classify` in `engine/explain.go`)
+### The validation gate (`engine/family.go`; replaced on 31 Dec 2026, §8.27)
+The table shows the rules before forecast method 3, which now corrects for every asset and horizon together.
+
 | Status | Rule |
 |---|---|
 | **validated** | Brier skill > 0 **and** AUC ≥ 0.52 **and** p < 0.10 **and** ≥ 20 independent test periods |
@@ -189,7 +191,7 @@ ranked SPY as a BUY with −0.2% expected return.
 model agreement. Halved for weak evidence; zero for no edge. The components are shown in the UI so it's never a black
 box.
 
-### Price ranges and risk plan
+### Price ranges and risk plan (replaced on 31 Dec 2026, §8.27)
 The forward-return distribution is built from the analog days' outcomes, each **rescaled by today's volatility ÷ the
 volatility then** (a calm-period analog shouldn't understate today's risk). It gives the 5th–95th percentile price
 targets. Stop = 10th percentile, target = 75th percentile, and size = **quarter-Kelly capped at 20%**, only for BUY
@@ -446,7 +448,23 @@ the current ones, and explains why the stock average here (+21.9%) was wrong.
   a horizon, the forecast range widens by √(1 + earnings-move² ÷ (daily vol² × bars)), STRONG signals on ≤ 1-week
   horizons are capped to plain BUY/SELL, and suggested size is halved.
 
-### 8.4 Scan statistics — `engine/scanner.go: applyFDR`
+- **When the calendar doesn't answer** (31 Dec 2026). From this machine Nasdaq last answered on 26 Nov 2026, and "no report
+  on record" was being read as "none due". Now:
+  - A downloaded day is believed for a week (`freshFor`, a judgement, not a measured figure). `CheckedTo` is the last day
+    before the first missing or older one. It is the same for every company, because one download covers them all.
+  - Without a fresh listing, the next date is an estimate: the one Nasdaq last listed, or else last year's report plus 364
+    days. Of 52,932 reports since 2024, 94% had one to go by; it was right to the day for 40% and within a week for 91%.
+    A fresh listing always beats an estimate, and so does a fresh "nothing listed". Every estimate says where it comes from.
+  - For a day, week or month that runs past `CheckedTo` without a fresh date, the app says it couldn't check. An estimated
+    date inside it still widens the range (too wide is the safer mistake) and still goes into the big-move warning. With
+    no date inside, neither changes. Wherever the test record is quoted, it adds that the dates were known in those tests.
+    Warnings aren't withheld: with only last year's dates they did a little worse in testing, but still beat the
+    yardsticks (§8.28).
+  - Stocks listed outside the US have no dates at all, and now say so. Their ranges were tested without dates too.
+  - Yahoo has the dates, but only behind a session token (401 "Invalid Crumb"). The app has never had one, so it isn't used.
+  - Not covered: `earn_soon` still reads old listings, and reports since the last download are missing from the inputs.
+
+### 8.4 Scan statistics (replaced by one correction for everything, §8.27)
 
 A Benjamini–Hochberg false-discovery correction at 10% runs across every asset in a scan. Validated items whose
 p-value doesn't survive are demoted to weak (STRONG → plain, conviction halved) with an explanation. One subtlety the
@@ -614,7 +632,7 @@ The risk plan now also gives the **1% rule** size: the position at which hitting
 (1% ÷ distance to stop). The page caps it at a 20% maximum position, because tight 1-day stops otherwise suggest
 putting almost the whole account in.
 
-**Drift monitor (roadmap 14; `tracker/drift.go`).** For each symbol and horizon it takes the last 100 resolved live
+**Drift monitor (roadmap 14; `tracker/drift.go`; replaced on 31 Dec 2026, §8.26, because it could never fire for a week or longer).** For each symbol and horizon it takes the last 100 resolved live
 forecasts (one per day: twice-daily runs on the same bar are one piece of evidence). If there are at least 30 of
 them, covering at least 10 non-overlapping periods, and they scored worse than the base rate *by more than one
 standard error*, the horizon is demoted to NO EDGE with an explanation. The live record overrides the backtest. The
@@ -1277,7 +1295,7 @@ record scores each method separately, so the old results stay as they were and s
 3. **A new forecast: will the move be bigger or smaller than usual?** Direction is close to a coin toss, but the size of
    moves comes in spells. "Usual" is the asset's own middle move over that horizon in the past year. One small logistic
    model per asset class and horizon, tested walk-forward (`pooled/size.go`).
-4. **The same 106 assets every day** (`scheduler.forecastPublic`). Before, an asset was forecast only when someone
+4. **The same 106 assets every day** (since §8.26, `scheduler/forecasts.go`). Before, an asset was forecast only when someone
    followed it or a scan ran, so the mix changed with use. These forecasts are saved without a report and without news.
    A day the server is off is a day with no forecasts: they're never filled in afterwards.
 
@@ -1299,6 +1317,256 @@ about an hour.
 It says nothing about direction, so it helps with how much to risk, not with what to buy. It isn't shown in replays,
 because the model has seen what came after a past day.
 
+### 8.26 Daily forecasts, a drift monitor that can fire, and a record that shows its uncertainty (31 Dec 2026)
+
+**Every public asset, every trading day (`scheduler/forecasts.go`).** The daily forecasts used to be the last step of a
+scheduled run, after training, the watchlists and the scan. A run whose time passed while the app was off never happened,
+and the forecasts went with it. Now each asset has its own timetable, separate from the runs:
+
+- It is forecast 15 minutes after its trading day ends at the exchange (midnight there), or soon after the app starts.
+- A failure is retried after 5 minutes, then 10, 20, 40 and every hour. Each forecast is saved as soon as it is made, so an
+  interrupted pass goes on where it stopped.
+- It rests on a final close (`Options.OnClose`). Coins always have a day in progress, and forecasts used to take its
+  half-made price as a close. Such forecasts are still saved for the reader but no longer count (`predictions.on_close`).
+- It is never back-dated. Stocks and funds have until the next opening; coins and commodities, which trade around the
+  clock, until midday at the exchange. After that the day is written down as missed (`forecast_days`) and stays so.
+- The track record says how many of the 106 have a forecast and how many days fell short.
+
+**One way of measuring luck (`internal/evidence`).** Forecasts made on one day are right or wrong together, and so are
+overlapping weeks. So results are averaged by day; the variance allows for days whose horizons overlap (Newey-West with
+fixed-b critical values, and Student's t on the number of separate periods); and the range is a confidence sequence, which
+holds however often somebody looks. An ordinary 95% range is wrong sooner or later when checked daily. It costs about half
+as much width again.
+
+**The rule for a verdict, fixed before the methods in use had results (`tracker/judge.go`).** "Better than guessing": the
+error score beats always giving the usual rate, with the whole range above zero, over at least 20 separate periods. "Too
+early to tell": fewer than 20. "No better than guessing": enough, and no such lead; also a method that was replaced before
+it showed one. The share right is shown but doesn't decide. A year ahead would need 20 years, so it is never judged.
+Forecasts save their 10–90% range from now on, and how often the price ends inside is judged the same way against 80%.
+
+**Drift monitor (`tracker/drift.go`).** The old one looked at 100 days and wanted 10 separate periods, which a week ahead
+(20) could reach but a month (4) and a year never could. It also asked for only one standard error, at every daily look.
+Now the same estimate as above decides. Each asset is checked alone for a day ahead (last 2 years), and stocks and funds,
+crypto and commodities are checked as groups for a day (2 years), a week (3) and a month (5). Only the method in use is
+judged. Simulated over 8 years, 600 runs each, with weekly looks (`SIMULATE=1 go test -run Rates -v ./internal/evidence`):
+
+| Check | False alarms in 8 years | Useless, 5 points off the usual rate | 10 points off | 15 points off |
+|---|---|---|---|---|
+| One asset, a day ahead | 0.5–0.8% | 6% found in 8 years | 7.6 years | 2.4 years |
+| 16 coins, a day | 2.3–3.0% | 3.5 years | 0.8 years | 0.4 years |
+| 64 stocks, a day | 3.0–4.0% | 1.7 years | 0.4 years | 0.2 years |
+| 16 coins, a week | 1.0–1.7% | 29% found in 8 years | 3.8 years | 1.8 years |
+| 64 stocks, a week | 1.3–1.8% | 7.8 years | 2.0 years | 1.0 year |
+| 16 coins, a month | 0.3–0.7% | 8% found in 8 years | 35% found in 8 years | 5.7 years |
+| 64 stocks, a month | 0.8–1.3% | 16% found in 8 years | 6.3 years | 3.2 years |
+
+All checks together: roughly one false alarm in nine years. The times are medians. Real forecasts stay within 1 to 3 points
+of the usual rate on average, and being wrong by so little can't be found in any useful time. The monitor catches a method
+that has broken, not one that is slightly worse than guessing.
+
+### 8.27 Forecast method 3: ranges that are tested, and labels that are strict (31 Dec 2026)
+
+A review found that the range on screen was not the one whose record was quoted, and that "validated" needed only one
+asset's own p < 0.10. Of 315 tests about 4 would pass by luck; 9 did.
+
+**Ranges (`vol/ranges.go`, `engine/ranges.go`).** One walk through the history makes both today's range and its record. All
+past days count, scaled by the HAR volatility forecast, and each edge moves out after misses and in after holds. Targets,
+median and expected return come from the same distribution. Four ways were compared on forecasts that ended before 2022;
+this one had the best error score and was kept, although plain 63-day scaling came slightly closer to 80% on later data.
+
+| Share held (aim 80%) | Before | Now (95% interval) | Width |
+|---|---|---|---|
+| Day | 78.9% | 80.7% (78.5–83.1) | ×1.02 |
+| Week | 78.1% | 80.7% (78.4–82.8) | ×0.98 |
+| Month | 76.1% | 80.0% (77.8–82.2) | ×0.99 |
+| Year | 63.8% | 87.2% (83.1–92.0) | ×1.56 |
+
+A range is shown only with at least 20 separate periods, a record within 5 points of 80% (or 12 if the interval contains
+80%), and a top edge at most 4 times the bottom one. That leaves 55 of the 106 public assets with a range for a year.
+Around earnings reports, week and month ranges still held about 75% (widened since, §8.29). Repeat it all with `go run ./cmd/rangecheck`.
+
+**Poor and good case.** They now have matched odds (1 in 10) and show how often the price touches them on the way: 19–24%
+for the lower edge, against 6–10% ending below it. The reward-to-risk ratio is gone, because it compared a 1-in-4 outcome
+with a 1-in-10 one.
+
+**Labels (`engine/family.go`, `internal/standing`).** One Benjamini–Hochberg correction covers every public asset and
+horizon, and every page reads its status from the same table. Losing a status takes a clearly worse result than winning it
+did, so that badges don't flip on noise. **On 31 December 2026 nothing passed:** the best false-discovery rate among 343
+countable tests was 0.72, against the 0.10 needed. So no direction is called. Until 90% of the list has been tested, and in
+replays, the stricter Bonferroni bar applies.
+
+### 8.28 Big-move warnings, no "high confidence" calls, and rankings that keep their status (31 Dec 2026)
+
+**Big-move warnings (`pooled/warn.go`, `pooled/warninputs.go`)** replace the "bigger than usual" chance of §8.25. A big move
+is one above the 80th percentile of the asset's own past year. One logistic model per group and distance (averaged with
+boosted trees for commodities) reads recent swings, day ranges, implied volatility and earnings dates. The app warns at 30%.
+The plan was written before any result: six candidates were compared for nine groups on data to the end of 2022, then the
+chosen one was tested once on 2023 to 2026. To ship, it had to beat the base rate, a guess that knows only the limit, and a
+simple rule (this month's swings against the year's), after a Holm correction for all nine.
+
+| 2023–2026 | Forecasts | Big move after a warning | Any day | Beats the simple rule |
+|---|---|---|---|---|
+| Stocks and funds, day | 80,080 | 39.8% | 19.7% | yes |
+| Stocks and funds, week | 79,760 | 43.4% | 20.0% | yes |
+| Stocks and funds, month | 19,613 (16 quarters) | 37.9% | 20.3% | yes |
+| Crypto, day | 23,360 | 36.7% | 18.9% | yes |
+| Commodities, day | 10,040 | 37.9% | 19.9% | yes |
+| Commodities, week | 10,000 | 35.6% | 20.7% | yes |
+
+Crypto a week or a month ahead and commodities a month ahead failed, and make no call. On 511 past S&P 500 members the models
+never saw, warnings did about as well (38.2%, 40.0% and 33.8%), so today's lists flatter them little. Using only report dates
+that could have been guessed a year before lowers the gains for stocks but doesn't remove them. Above about 50% the chances
+are too high. Models are refit daily, so the record in the app differs by up to a point or two.
+
+**No "high confidence" direction call.** Calling only on the surest 5%, 10% or 20% of days was tried for nine groups and
+distances, 27 slices. None beat always calling the commoner direction after a Holm correction (best p = 0.041; 0.0019 was
+needed).
+
+**Rankings (`pooled/rank.go`).** The training window began "16 years before today", so its sampled dates shifted daily and
+badges flipped: monthly ETFs were validated on 4 of 10 days in a row, weak on 5 and nothing on 1. Now the window starts on
+1 January 2010 and grows, models are refit at fixed half-years, and results average every day a basket could start, with
+Newey-West errors. "Validated" needs p ≤ 0.05/15, a basket that made money and beat its group after costs, and a later half
+that passes alone at 0.05. Boosted trees are gone from rankings: choosing them on test results was another source of flips.
+Over the same 10 days no status changed. Only **weekly crypto** was validated (no longer, see §8.29), with or without funding rates. Its test starts
+in February 2022, on 16 coins that survived. Commodities, weekly and monthly, lost the badge: their edge doesn't show in the
+later half (p = 0.28 and 0.19). This was the third version of the test, and the first two had
+been run before it was settled. As first written, periods began at the first half-year after the warm-up, which left out
+crypto's crash of spring 2022: daily crypto passed too, weekly crypto earned 28.6% a year instead of 7.3%, and no commodity
+ranking passed. Starting straight after the warm-up let weekly and monthly commodities in and put daily crypto out. The
+fixed start and the later-half rule then took commodities out again. Weekly crypto passed all three.
+
+### 8.29 What an outside review of method 3 changed (31 Dec 2026)
+
+The method stays 3: no forecast had been saved under it yet. A second look on 1 January 2027 found the next three parts wanting,
+and they say so. These rules were tightened **after** results had been seen, so
+they can only take a claim away, and the figures below are not a fresh test.
+
+**Rankings: none passes (`pooled/rank.go`, `rankRules` 4).** Weekly crypto's order was better than guessing, but the money it
+made was never tested against luck. "Validated" now also needs the top fifth's lead over the group, after fees and with the
+market's moves taken out, to clear p ≤ 0.05/15 and 0.05 in the later half alone (Newey-West), and to beat buying the calmest
+fifth on the same dates. Fees are the journal's: 0.2% a side for coins (it was 0.1%), 0.1% for the rest.
+
+| Weekly crypto | Model | Calmest fifth |
+|---|---|---|
+| Rank correlation | 0.079 | 0.098 |
+| Lead after fees, a week | 0.14% (t 0.80, p 0.21) | 0.11% (t 0.68) |
+| Later half alone | p 0.60 | p 0.14 |
+
+The coins are those that exist today. Before a ranking is called tested again, it should also hold on 20 or more new weeks.
+
+**Warnings quote their own strength (`pooled/warn.go`, `warnRules` 3).** One average, about 4 in 10, was attached to every
+warning. Now each shows its own chance and the record of warnings in the same band: 30–35, 35–40, 40–50 and 50% up, fixed
+before looking. A band with under 200 warnings or 20 separate months joins the next. Those with and without a report due are
+kept apart where both have enough. The test is given only report dates that could have been guessed a year before. All six
+warning models still pass on it.
+
+| Came true (stocks and funds) | 30–35% | 35–40% | 40–50% | 50% and up |
+|---|---|---|---|---|
+| Day, no report | 32.0% | 36.8% | 40.5% | 48.8% |
+| Day, report due | 45.5% (30–50% together) | | | 46.8% |
+| Week, no report | 32.5% | 37.3% | 47.1% (40% and up) | |
+| Week, report due | 31.1% | 36.9% | 43.3% | 44.7% |
+| Month, no report | 35.1% (all) | | | |
+| Month, report due | 34.9% | 37.2% | 43.1% (40% and up) | |
+
+So chances above 50% are still too high, and the page shows both figures side by side.
+
+**Which assets (`Covers`).** Pool members, plus US-listed shares and funds at $5 or more that trade at least $20 million on
+the middle day of three months. Limits were set before their results were seen. Under $5 we had only about 30 assets, too few
+to vouch for: no call, and the page says why. Indices weren't tested either.
+
+**Whose record (`WarnModel.Outside`, 1 January 2027).** Until now every share was quoted the pool's record, and this section said
+the others did about as well. That averaged warnings with and without a report due, and hid a gap. Each training now also tests
+the same half-yearly refits on the S&P 500 members outside the pool (562 shares, nothing fitted on them; it adds seconds,
+as their prices are loaded anyway), and they are quoted that record by name. Figures from the training of 1 January 2027:
+
+| Came true, no report due | 30–35% | 35–40% | 40–50% | 50% and up |
+|---|---|---|---|---|
+| Day: pool / others | 32.0 / 29.4% | 36.8 / 33.7% | 40.5 / 36.4% | 48.8 / 48.0% |
+| Week: pool / others | 32.5 / 28.1% | 37.3 / 27.6% | 47.1% (40% and up) / 27.6% | with the last / 37.6% |
+| Month: pool / others | 35.1% (all) / 26.5% | with the first / 28.9% | with the first / 26.6% (40% and up) | |
+
+95% margins for the others, by month: day ±2.0, 2.5, 3.3, 6.8 points; week ±3.7, 4.0, 2.0, 1.6; month ±8 to 13. With a report due the
+two are close (others: day 38–50%, week 33–43%, month 33–39%). The usual share is 20–21% in both. So a week-ahead warning
+without a report still means more than usual, but little of what its chance says. Only two outside tickers were classed as
+funds, so a fund outside the pool gets no call, and the page says why.
+
+**No warning where its own record falls short (`engine/method.go` → `doubt`).** We warn of moves that are at least 30% likely, so
+a warning is given only when those as strong as it, on assets like it, came true at least 30% of the time, rounded. By the table
+above that takes away, for shares outside the pool with no report due: every month-ahead one, week-ahead ones under 50%, and
+day-ahead ones under 35%. The page says the model sees signs of a big move and how seldom one followed. The next-day range is still
+widened, since that was measured on all such days. This rule only removes warnings; no new test was run for it.
+
+*Tried and not used: correcting the chance itself for those shares.* Two forms (two settings, or three with one for a report),
+refitted each half-year on earlier outside days and checked on 2023–2026. The squared error fell 0.31% ±0.20 a day ahead, 0.36%
+±0.38 a week and 0.04% ±0.16 a month (two settings; 0.31, 0.29 and −0.05 with three), and chances of 50% and up still said
+57–62% where 41–51% came true. One of three distances beyond luck, for little, isn't enough to change a number people read.
+
+**Ranges with a report inside (`vol/ranges.go` → `reportExtra`).** The day-ahead figures first given here, 83.5% held since 2022, were wrong. Nearly every report on
+record before 2026 lacks its time of day. The range then counted the two days around it, and for companies that report before the
+market opens it was widened, and scored, the night after. `features.SettleTimes` now reads the time off the company's earlier
+reports: whether the price moved more that day or the next. On the 427 reports whose time is known it was right for 398, wrong
+for 23 and silent for 6. The chance of a big move on the nights it marks is 70%, against 52% on those marked before.
+
+On the right nights the old widening held far less often, so it was fitted again the same way: the smallest tenth that
+brought ranges to 80% before 2022. One number now does for all three distances, 1.6 times past reactions (it was 1, 1.2
+and 1.3). Thirteen sizes were tried, each with every past report and with the last eight only. Those gave no better score over the
+three distances. The later figures were printed in the same runs, but didn't decide.
+
+| Held, report inside | Before 2022: old → new | Since 2022: old → new | Since 2022, other US shares |
+|---|---|---|---|
+| Day | 73.1% → 81.1% | 66.6% → 75.8% (±3.1) | 74.0% (±1.9) |
+| Week | 76.7% → 80.4% | 73.4% → 77.0% (±2.5) | 75.4% (±1.6) |
+| Month | 79.0% → 80.1% | 74.8% → 75.8% (±3.0) | 75.9% (±1.9) |
+
+It still falls short, because reactions have grown, so the words follow the record: "8 times in 10" only between 77.5% and 85%, else
+"3 times in 4" and so on (`howOften`). With a report inside, a company's own record may not claim more than the lower of the last
+two columns (`sinceReports`; update them when the range rules change). The old "82 in 100" came from §8.14's test of an earlier formula,
+over both days around a report.
+
+**Ranges when we warn (`vol/ranges.go` → `Range.Warn`, 1 January 2027).** A review found next-day ranges on shares holding 76% when a
+warning was on, and 71% when its chance was 50% or more. Much of the second was the report times above. What was left is now
+widened: the variance grows by 1.4 for each unit of the chance above the usual 20%, so 7% wider at 30% and 19% at 50%. That is one
+setting, fitted on the pool's warned days from 2013 to November 2022 (chances from models that knew only the time before) and
+checked on later ones. A report inside widens the range already, so the two never add up. Days without a warning don't change.
+
+| Day ahead, no report inside | 2013–2022, pool (used to fit) | Since 2023, pool | Since 2023, other US shares |
+|---|---|---|---|
+| No warning | 80.7% (±0.9) | 80.4% (±0.9) | 80.3% (±0.8) |
+| Warning | 75.1% → 80.6% (±3.0) | 77.0% (±1.9) → 81.7% (±1.6) | 78.7% (±1.7) → 83.1% (±1.5) |
+| Warning of 50% and up | 68.9% → 78.1% (±8.7) | 77.5% (±4.1) → 84.8% (±3.8) | 76.2% (±3.5) → 84.3% (±3.4) |
+
+So later ranges are now a little too wide, above all on shares outside the pool, and by the score that weighs width against misses they are
+0.7% (pool) and 1.1% (others) worse than unwidened ones. We took the wider: too narrow on a day we call rough is the worse
+mistake. Three forms were tried, each with up to 17 settings: one factor for all warnings (1.15), this one, and a power of the chance (0.2).
+This one had the best score before 2023. It was fitted twice: first before the report times were put right, with the same answer.
+
+A week ahead nothing is widened: with a warning, ranges held 79.6% (±2.4) in the pool and 82.4% (±1.7) outside it, and the same fit would have taken
+them to 82% and 85%. Chances of 50% and up held 76.0% (±4.3) in the pool, on 888 days, and 81.4% (±1.8) outside.
+Crypto (79.0%) and commodities (79.2% a day ahead, 81.1% a week) hold up too. Month-ahead ranges hold about 82%.
+
+All of these rules were changed after seeing results, this time in the direction of wider ranges and lower claims. Live
+forecasts are the fresh test. Repeat the tables with `go run ./cmd/rangecheck` and `go run ./cmd/rangecheck warnings` (two
+minutes each; the second needs the models trained once).
+
+**Futures days without volume are real (`market/yahoo.go`).** A rule added on 31 December dropped a last day with one price and
+no volume as a placeholder. On that day copper rose 10%, as did the CPER fund, while the page showed the day before's price. Since
+2015, 1,239 such days in platinum followed the PPLT fund as closely (correlation 0.92) as traded days did. The rule is gone.
+One thing remains: Yahoo's live quote is for the busiest contract and its history for the nearest, so until it publishes the
+day, a move can be off by the gap between them (copper 10.9% shown, 10.1% real).
+
+**Old verdicts (`engine/outdated.go`).** Rankings and warnings judged by older rules aren't used, and are trained again at
+once. Saved analyses, scans and direction tests from an older method can no longer show anything as passed.
+
+**A close is only a price read after the day ended (`market/final.go`, `Meta.Early`, 1 January 2027).** The first scheduled coin
+forecasts started from prices up to 1% off the close. Yahoo can leave a coin's day out for a while after midnight. The top-up
+then kept the price read earlier that evening, and its new download time made it look final. Days like that are now remembered
+as early until a download brings their close. No scheduled forecast starts from one and no result is marked with one: the forecaster
+asks again every hour until midday, and then records the day as missed. Older coin results may hold such prices:
+`go run ./cmd/server -rescore` lists any that would change, and `-apply` corrects them.
+A day left out altogether, as when the computer slept through it, goes in once a later download has it, and a coin's result
+is only marked with the price of the very day its forecast was for.
+
 ## 9. Where to change things
 
 | Want to change | File |
@@ -1309,10 +1577,13 @@ because the model has seen what came after a past day.
 | Starting up and shutting down | `backend/cmd/server/run.go`, `serve.go` |
 | Settings and their defaults | `backend/internal/config/config.go` |
 | Database tables | `backend/internal/store/schema/*.sql` (one file per area, applied in order) |
-| Validation thresholds / signal cut-offs | `backend/internal/engine/explain.go` → `classify` |
+| Which tests pass, and the correction for how many there are | `backend/internal/engine/family.go`; the table in `backend/internal/standing` |
+| How price ranges are made, and when one is shown | `backend/internal/vol/ranges.go` → `InUse`; `backend/internal/engine/ranges.go` → `viewRange` |
 | News influence caps and decay (recorded, not counted) | `backend/internal/news/lexicon.go` → `horizonNews` |
 | The forecast method's number: raise it when the rules change | `backend/internal/engine/method.go` → `Method` |
-| "Bigger or smaller move than usual": inputs, gate | `backend/internal/pooled/size.go` → `newSizeInputs`, `Skilled` |
+| Big-move warnings: inputs | `backend/internal/pooled/warninputs.go` → `warnKeys`, `buildWarnTable` |
+| Big-move warnings: when to warn, which groups may, which assets | `backend/internal/pooled/warn.go` → `WarnAt`, `warnPassed`, `Shipped`, `Covers`; the strengths quoted: `warnBands`. Raise `warnRules` with any of them |
+| How often a range is said to hold | `backend/internal/engine/ranges.go` → `howOften`, `sinceReports`, `sinceWarnings`; `frontend/src/forecasts/howOften.ts` |
 | Assets scored in public every day | `backend/internal/tracker/public_assets.go` |
 | Claude prompt / schema | `backend/internal/news/llm.go` |
 | Model inputs | `backend/internal/features/features.go` |
@@ -1320,7 +1591,7 @@ because the model has seen what came after a past day.
 | Scanner universes | `backend/internal/engine/scanner.go` → `Universes` |
 | Benchmarks per exchange | `backend/internal/market/service.go` → `Benchmark` |
 | Cross-asset blend gate | `backend/internal/pooled/direction.go` → `Skilled` |
-| Ranking universes / gate | `backend/internal/pooled/trainer.go` → `RankUniverses`; `rank.go` → `evaluateRank` |
+| Ranking universes / gate | `backend/internal/pooled/trainer.go` → `RankUniverses`; `rank.go` → `rankStatus`; raise `rankRules` with it |
 | Earnings effects on forecasts | `backend/internal/engine/earnings.go` → `applyEarnings` |
 | Claude prices used for cost tracking | `backend/internal/news/llm.go` → `rates` |
 | Batch polling / timeout for scheduled runs | `backend/internal/engine/engine.go` → `AnalyzeBatch` |
@@ -1328,8 +1599,10 @@ because the model has seen what came after a past day.
 | Schedule, model, effort, keys | `.env` (see `.env.example`) |
 | Token safety thresholds and scoring | `backend/internal/token/assess.go` (contract checks in `token.go` → `security`) |
 | Copycat rules in search | `backend/internal/token/token.go` → `classifySearch`; identity check in `identity.go`; CoinGecko address book in `registry.go` |
-| Volatility model and its gate | `backend/internal/vol/vol.go` → `Model` (`Better`) |
+| Volatility model behind the ranges | `backend/internal/vol/vol.go` |
 | Drift monitor thresholds | `backend/internal/tracker/drift.go` (constants at the top) |
+| The rule for "better than guessing" | `backend/internal/tracker/judge.go`, `backend/internal/evidence` |
+| When the daily public forecasts are made | `backend/internal/scheduler/forecasts.go` (constants at the top) |
 | Journal risk rules and warnings | `/journal` page (rules); `backend/internal/journal/journal.go` → `warnings` |
 | Meme-coin list (tickers ↔ CoinGecko ids) | `backend/internal/market/meme.go` |
 | Meme ranking cost and validation start | `backend/internal/pooled/trainer.go` → `MemeTradeCost`, `trainMeme` |

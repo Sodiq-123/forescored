@@ -10,8 +10,10 @@ import { Earlier } from '../asset/Earlier'
 import type { Tried } from '../asset/Field'
 import { HeldLately } from '../asset/Held'
 import { Top } from '../asset/Top'
+import { past, times } from '../forecasts/howOften'
 import '../asset/asset.css'
 import { dayMonth, fullDay } from '../forecasts/days'
+import { lastEnd, live } from '../forecasts/runOut'
 import { fromReport, hasRange } from '../forecasts/subject'
 import { HORIZONS, type HorizonKey } from '../stage/forecast'
 import { AnalystCard, ConeChart, Deeper, EarningsNotice, HorizonRows, NewsList, WhyCard } from './AssetParts'
@@ -19,12 +21,13 @@ import { DEEPER, type DeeperTab } from './assetTabs'
 import { useCitations } from './citations'
 import { DriverList, Panel, Stat } from '../components'
 import { pct, pp, price, signalText, spct, statusLabel, tone } from '../format'
-import { useLatest } from '../hooks'
+import { useLatest, useNow } from '../hooks'
 import { FoldTable } from '../kit/FoldTable'
 import type { Column } from '../kit/columns'
 
 const OLD_TABS: Record<string, DeeperTab> = { Why: 'reasoning', Drivers: 'drivers', Analogs: 'sim', Backtest: 'track', 'Risk plan': 'plan' }
 const NONE: string[] = []
+const NO_HORIZONS: HorizonForecast[] = []
 const EMPTY = { news: { articles: [] }, bullCase: [], bearCase: [], catalysts: [], risks: [], narrative: '' } as unknown as Report
 
 /** Each asset gets its own page state, so an analysis still running for the
@@ -35,7 +38,9 @@ export default function Asset({ status }: { status: Status | null }) {
 }
 
 function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
-  const [report, setReport] = useState<Report | null>(null)
+  const [saved, setReport] = useState<Report | null>(null)
+  const ended = lastEnd(saved?.horizons ?? NO_HORIZONS, useNow())
+  const report = useMemo(() => saved && live(saved, ended), [saved, ended])
   const [running, setRunning] = useState(false)
   const [err, setErr] = useState('')
   const [params, setParams] = useSearchParams()
@@ -113,8 +118,8 @@ function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
           </>
         ) : (
           <>
-            <p className="asset-says" role="alert">We couldn’t get a forecast for {sym}. {err}</p>
-            <button onClick={() => run(true, true)}>Try again</button>
+            <p className="asset-says" role="alert">{err}</p>
+            <button style={{ marginTop: 12 }} onClick={() => run(true, true)}>Try again</button>
           </>
         )}
       </div></div>
@@ -131,15 +136,16 @@ function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
     <>
       <Top
         report={report} subject={subject} horizon={sel} onHorizon={setSel} tried={tried} onTry={setTried} earlier={earlier}
+        running={running} onFresh={() => run(true, true)}
         actions={<Actions symbol={report.symbol} running={running} hasLLM={!!status?.llm} onRun={run} />}
         notice={<>
           {err && <p className="asset-notice" role="alert"><b>That didn’t work.</b> {err}</p>}
-          <EarningsNotice report={report} />
+          <EarningsNotice report={report} h={h} />
         </>}
       />
       <div className="wrap asset-more">
-        {sel === '1d' && day && <HeldLately name={subject.name} closes={report.chart.close} dates={report.chart.dates} range={day} />}
-        <Backing rows={rows} crossed={tried?.crossed.map((c) => c.id) ?? NONE} />
+        {sel === '1d' && day && !h?.runOut && <HeldLately name={subject.name} closes={report.chart.close} dates={report.chart.dates} range={day} />}
+        {!h?.runOut && <Backing rows={rows} crossed={tried?.crossed.map((c) => c.id) ?? NONE} />}
         {report.warnings && report.warnings.length > 0 && (
           <div className="callout warn">
             <strong>Data notes</strong>
@@ -148,26 +154,26 @@ function AssetPage({ sym, status }: { sym: string; status: Status | null }) {
         )}
         <section className="chart-card">
           <div style={{ minWidth: 0 }}>
-            <h2>The longer view{h?.available ? `, to ${sel === '1y' ? fullDay(h.targetDate) : dayMonth(h.targetDate)}` : ''}</h2>
-            <p className="soft">{!h?.available ? 'We have no forecast this far ahead.' : hasRange(h) ? 'The shaded part is where 8 in 10 similar past cases ended up. The dashed line is the middle one.' : NO_RANGE}</p>
+            <h2>The longer view{h?.available ? `, to ${report.daysSure === false ? 'about ' : ''}${sel === '1y' ? fullDay(h.targetDate) : dayMonth(h.targetDate)}` : ''}</h2>
+            <p className="soft">{!h?.available ? h?.reason ?? 'We have no forecast this far ahead.' : hasRange(h) ? `We expect the price to end inside the shaded part ${times(subject.outlooks[sel]?.often)}. The dashed line is the middle.` : noRange(h)}</p>
             <ConeChart report={report} h={h} />
           </div>
           <HorizonRows report={report} sel={sel} setSel={setSel} />
         </section>
-        <div className={`why-grid ${report.usedLlm && (report.bullCase?.length || report.bearCase?.length) ? '' : 'one'}`}>
+        {!h?.runOut && <div className={`why-grid ${report.usedLlm && (report.bullCase?.length || report.bearCase?.length) ? '' : 'one'}`}>
           <WhyCard key={sel} a={plainFor} />
           <AnalystCard report={report} cites={cites} />
-        </div>
+        </div>}
         <Deeper report={report} h={h} a={plainFor} tab={tab} setTab={setTab} />
         <NewsList report={report} cites={cites} />
-        {report.class !== 'crypto' && <p className="soft sm">Past closes are adjusted for dividends.</p>}
+        {(report.class === 'equity' || report.class === 'etf') && <p className="soft sm">Prices are adjusted for dividends, so “higher” counts them.</p>}
       </div>
       <Earlier symbol={report.symbol} horizon={sel} />
     </>
   )
 }
 
-const NO_RANGE = 'We leave out the price range here, because it doesn’t agree with the chance of a rise.'
+const noRange = (h: HorizonForecast) => (h.range && !h.range.shown ? h.range.note : 'We leave out the price range here, because it doesn’t agree with the chance of a rise.')
 
 const PARTS: Record<string, string> = { agreement: 'Models agree', edge: 'Strength of edge', significance: 'Statistical significance', trackRecord: 'Past accuracy' }
 const STATUS_CODE = /\b(VALIDATED|WEAK|NO_EDGE)\b/g
@@ -257,8 +263,8 @@ export function BacktestTab({ h }: { h: HorizonForecast; report?: Report }) {
       </p>
       <div className="grid grid-4">
         <Stat label="Hit rate" value={pct(v.ensemble.accuracy)} hint={`naive guess ${pct(v.ensemble.baseAccuracy)}`} tone={v.ensemble.accuracy > v.ensemble.baseAccuracy ? 'up' : 'down'} />
-        <Stat label="Brier skill" value={spct(v.ensemble.brierSkill, 2)} hint=">0 means better than the base rate" tone={tone(v.ensemble.brierSkill)} />
-        <Stat label="AUC" value={v.ensemble.auc.toFixed(3)} hint="0.5 = coin flip" />
+        <Stat label="Closer than guessing" value={spct(v.ensemble.brierSkill, 2)} hint="how much nearer its chances came to what happened; below 0 is worse" tone={tone(v.ensemble.brierSkill)} />
+        <Stat label="Telling a rise from a fall" value={pct(v.ensemble.auc)} hint="how often it gave a rise the higher chance; a coin toss gets 50%" />
         <Stat label="Chance it's luck" value={pct(v.ensemble.pValue)} hint={`${v.ensemble.nEffective.toLocaleString()} independent periods`} />
       </div>
       <div className="grid grid-2">
@@ -317,9 +323,9 @@ export function BacktestTab({ h }: { h: HorizonForecast; report?: Report }) {
       </div>
       <details>
         <summary>Component models</summary>
-        <FoldTable across={2} style={{ marginTop: 8 }} head={['Model', ['Hit rate', 'r'], ['Brier skill', 'r'], ['AUC', 'r'], ['Log loss', 'r']]}>
+        <FoldTable across={2} style={{ marginTop: 8 }} head={['Model', ['Hit rate', 'r'], ['Closer than guessing', 'r'], ['Telling a rise from a fall', 'r']]}>
               {([['Ensemble', v.ensemble], ['Linear factor (logistic)', v.logistic], ['Historical analogs (k-NN)', v.analogs], ...(v.external ? [['Cross-asset model (on this asset)', v.external] as const] : [])] as const).map(([n, m]) => (
-                <tr key={n}><td>{n}</td><td className="num r">{pct(m.accuracy)}</td><td className="num r">{spct(m.brierSkill, 2)}</td><td className="num r">{m.auc.toFixed(3)}</td><td className="num r">{m.logLoss.toFixed(4)}</td></tr>
+                <tr key={n}><td>{n}</td><td className="num r">{pct(m.accuracy)}</td><td className="num r">{spct(m.brierSkill, 2)}</td><td className="num r">{pct(m.auc)}</td></tr>
               ))}
             </FoldTable>
         <p className="tiny faint" style={{ marginTop: 6 }}>Training rows {v.trainRows.toLocaleString()} · ridge λ {v.lambda.toFixed(1)}</p>
@@ -328,54 +334,61 @@ export function BacktestTab({ h }: { h: HorizonForecast; report?: Report }) {
   )
 }
 
-// levelHint describes a stop or target: how far it is from the price and which
-// forecast percentile it sits at. A level of 0 means the forecast range has no
-// sensible one, so there is nothing to describe.
-function levelHint(level: number, h: HorizonForecast, report: Report) {
-  if (level <= 0) return undefined
-  const at = Object.entries(h.priceTargets).find(([, t]) => Math.abs(t / level - 1) < 1e-6)
-  const change = spct(level / report.price - 1)
-  return at ? `${change} (${Number(at[0].slice(1))}th percentile outcome)` : change
-}
-
 const PERCENTILES = ['p05', 'p10', 'p25', 'p50', 'p75', 'p90', 'p95']
 
+/** How far a level is from the price, and how often the price ends past it. */
+const levelHint = (level: number, now: number, side: string, holds?: number) => (level > 0 ? `${spct(level / now - 1)}. About ${past(holds)} end ${side} it` : undefined)
+
 export function RiskTab({ h, report }: { h: HorizonForecast; report: Report }) {
-  const { stopLoss, takeProfit, rewardRisk, onePctSize } = h.risk
+  const { stopLoss, takeProfit } = h.risk
+  const seen = h.range?.shown ? h.range : undefined
   const plan = new URLSearchParams({ symbol: report.symbol })
   if (stopLoss > 0) plan.set('stop', stopLoss.toPrecision(6))
   if (takeProfit > 0) plan.set('target', takeProfit.toPrecision(6))
   plan.set('signal', `${h.label}: ${h.signal}`)
   return (
     <div className="stack">
-      <div className="grid grid-4">
-        <Stat label="Last price" value={price(report.price)} hint={report.currency} />
-        <Stat label="Poor-case price" value={stopLoss > 0 ? price(stopLoss) : '—'} tone={stopLoss > 0 ? 'down' : ''} hint={levelHint(stopLoss, h, report)} />
-        <Stat label="Good-case price" value={takeProfit > 0 ? price(takeProfit) : '—'} tone={takeProfit > 0 ? 'up' : ''} hint={levelHint(takeProfit, h, report)} />
-        <Stat label="Good case : poor case" value={rewardRisk > 0 ? rewardRisk.toFixed(2) : '—'} />
-      </div>
-      <div className="grid grid-3">
-        <Stat label="Size where the poor case costs 1%" value={onePctSize > 0 ? pct(Math.min(onePctSize, 0.2)) : '—'} hint={onePctSize <= 0 ? undefined : onePctSize > 0.2 ? `${pct(onePctSize)} from the poor case alone, capped at 20%` : 'of an account, if the price ends at the poor case'} />
-        <Stat label="Quarter-Kelly figure" value={h.risk.suggestedSize > 0 ? pct(h.risk.suggestedSize) : '—'} hint="a textbook sum, capped at 20%; not a recommendation" />
-        <Stat label="Full Kelly (for comparison)" value={h.risk.suggestedSize > 0 ? pct(h.risk.kellyFraction) : '—'} hint="too aggressive: the inputs are estimates" />
-      </div>
-      <p className="small muted">{h.risk.note} The 1% sum works for any forecast: 1% of the account ÷ the distance to the poor case. A wide range gives a small size. None of this takes your situation into account.</p>
-      {h.vol && (
+      {(stopLoss > 0 || takeProfit > 0) && (
         <div className="grid grid-4">
-          <Stat label="Forecast daily move" value={`±${pct(h.vol.daily, 2)}`} hint={`63-day history ±${pct(h.vol.naiveDaily, 2)}; long-run ±${pct(h.vol.longRunDaily, 2)}`} />
-          <Stat label={`Forecast move over ${h.label.toLowerCase()}`} value={`±${pct(Math.exp(h.vol.over) - 1, 1)}`} hint="one standard deviation" />
-          <Stat label="Volatility model" value={h.vol.applied ? 'In use' : 'Not used'} tone={h.vol.applied ? 'up' : ''} hint={`forecast loss ${h.vol.eval.qlike.toFixed(3)} vs ${h.vol.eval.naiveQlike.toFixed(3)} (lower is better)`} />
-          <Stat label="Range held the outcome" value={pct(h.vol.eval.coverage, 0)} hint={`target 80%; old scaling ${pct(h.vol.eval.naiveCoverage, 0)} · ${h.vol.eval.independent} independent periods`} />
+          <Stat label="Poor-case price" value={stopLoss > 0 ? price(stopLoss) : '—'} hint={levelHint(stopLoss, report.price, 'below', seen?.lowHolds)} />
+          {seen && stopLoss > 0 && <Stat label="It gets there on the way" value={pct(seen.touchLow, 0)} hint={`of the time, since ${seen.from.slice(0, 4)}`} />}
+          <Stat label="Good-case price" value={takeProfit > 0 ? price(takeProfit) : '—'} hint={levelHint(takeProfit, report.price, 'above', seen?.highHolds)} />
+          {seen && takeProfit > 0 && <Stat label="It gets there on the way" value={pct(seen.touchHigh, 0)} hint={`of the time, since ${seen.from.slice(0, 4)}`} />}
         </div>
       )}
-      {h.vol && <p className="small muted">{h.vol.note}</p>}
-      <div className="row"><Link className="btn" to={`/journal?${plan}`}>Record a paper trade with these levels →</Link></div>
-      {!hasRange(h) ? <p className="small muted">{NO_RANGE}</p> : (
-        <FoldTable head={['Outcome percentile', ...PERCENTILES.map((k): Column => [`${Number(k.slice(1))}th`, 'r'])]}>
-          <tr><td className="muted">Return</td>{PERCENTILES.map((k) => <td key={k} className={`num r ${tone(h.returnRange[k])}`}>{spct(h.returnRange[k])}</td>)}</tr>
-          <tr><td className="muted">Price</td>{PERCENTILES.map((k) => <td key={k} className="num r">{price(h.priceTargets[k])}</td>)}</tr>
-        </FoldTable>
+      {seen && stopLoss > 0 && (
+        <p className="asset-stops">
+          <b>A price is touched more often than it’s ended past.</b> Selling at the poor case the moment it’s touched would have sold {pct(seen.touchLow, 0)} of the time, while only {pct(seen.below, 0)} ended below it.
+          {' '}{seen.slipped >= 0.005
+            ? `And a stop order can fill below its price: ${pct(seen.slipped, 0)} of those times the day opened at least a tenth further down.`
+            : 'And a stop order can fill below its price when the market moves fast.'}
+        </p>
       )}
+      {stopLoss > 0 && stopLoss < report.price && <LossSum fall={1 - stopLoss / report.price} past={past(seen?.lowHolds)} />}
+      {h.vol && <p className="small muted">{h.vol.note}</p>}
+      <div className="row"><Link className="btn" to={`/journal?${plan}`}>{stopLoss > 0 ? 'Record a paper trade with these levels →' : 'Record a paper trade →'}</Link></div>
+      {!hasRange(h) ? <p className="small muted">{noRange(h)}</p> : (
+        <>
+          <FoldTable head={['Share that end below', ...PERCENTILES.map((k): Column => [`${Number(k.slice(1))}%`, 'r'])]}>
+            <tr><td className="muted">Return</td>{PERCENTILES.map((k) => <td key={k} className={`num r ${tone(h.returnRange[k])}`}>{spct(h.returnRange[k])}</td>)}</tr>
+            <tr><td className="muted">Price</td>{PERCENTILES.map((k) => <td key={k} className="num r">{price(h.priceTargets[k])}</td>)}</tr>
+          </FoldTable>
+          {h.range && <p className="small muted">{h.range.note}</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** What a poor case would cost the person, from an amount they type. It starts empty: any figure of ours would read as advice on how much to buy. */
+export function LossSum({ fall, past }: { fall: number; past: string }) {
+  const [text, setText] = useState('')
+  const amount = Number(text.replace(/[\s,]/g, ''))
+  const sum = (x: number) => x.toLocaleString('en-GB', { maximumFractionDigits: x < 100 ? 2 : 0 })
+  return (
+    <div className="asset-loss">
+      <label>If you had <input value={text} onChange={(e) => setText(e.target.value)} inputMode="decimal" placeholder="your amount" autoComplete="off" aria-label="An amount you hold, in any currency" /> in it,</label>{' '}
+      <span role="status">{amount > 0 ? <>ending at the poor case would lose you <b>{sum(amount * fall)}</b>. About {past} end lower still.</> : text ? 'type the amount as a number.' : 'what would a poor case lose you?'}</span>
     </div>
   )
 }
@@ -413,13 +426,13 @@ export function CrossAssetDrivers({ ca }: { ca: NonNullable<HorizonForecast['cro
     <div style={{ marginTop: 20 }}>
       <h3>
         Cross-asset model: {pct(ca.p)}{' '}
-        {ca.used ? <span className="badge up">in the blend</span> : <span className="badge none" title="It joins the forecast only after beating the base rate out-of-sample (p < 0.10)">not used: no proven skill yet</span>}
+        {ca.used ? <span className="badge up">in the blend</span> : <span className="badge none" title="It joins the forecast only once it has beaten guessing on prices it hadn’t seen">not used: no proven skill yet</span>}
       </h3>
       <p className="small muted" style={{ margin: '4px 0 10px' }}>
         Trained on {ca.assets} {ca.pool} assets{ca.inSample ? ' (including this one)' : ''}. Inputs are measured relative to each asset's own
-        last two years, so the model learns patterns that hold across many assets. Out-of-sample {ca.testFrom} → {ca.testTo}: hit rate{' '}
-        {pct(ca.overall.accuracy)} vs {pct(ca.overall.baseAccuracy)} naive, Brier skill {spct(ca.overall.brierSkill, 2)}
-        {ca.onAsset ? `; on this asset ${pct(ca.onAsset.accuracy)} hit rate over ${ca.onAsset.n.toLocaleString()} forecasts` : ''}.
+        last two years, so the model learns patterns that hold across many assets. Tested on days it hadn’t seen, {ca.testFrom} to {ca.testTo}, it was right{' '}
+        {pct(ca.overall.accuracy)} of the time, against {pct(ca.overall.baseAccuracy)} for guessing
+        {ca.onAsset ? `; on this asset, ${pct(ca.onAsset.accuracy)} of ${ca.onAsset.n.toLocaleString()} forecasts` : ''}.
       </p>
       {(ca.drivers ?? []).slice(0, 10).map((d) => {
         const w = (Math.abs(d.probImpact) / max) * 50
@@ -444,7 +457,7 @@ export function EarningsPanel({ report }: { report: Report }) {
     <Panel title="Earnings" sub={e.note || (e.coveredFrom ? `Reports since ${e.coveredFrom} from the Nasdaq earnings calendar` : '')}>
       <div className="stack">
         <div className="grid grid-4">
-          <Stat label="Next report" value={e.next ? e.next.date : '—'} hint={e.next ? `${timing(e.next.time)} · ${e.next.barsAway} trading day${e.next.barsAway === 1 ? '' : 's'} away${e.next.epsForecast != null ? ` · EPS est. $${e.next.epsForecast.toFixed(2)}` : ''}` : 'none scheduled in the next ~6 weeks'} />
+          <Stat label="Next report" value={e.next ? `${e.next.estimated ? 'about ' : ''}${e.next.date}` : '—'} hint={e.next?.estimated ? (e.next.listedOn ? `listed on ${e.next.listedOn}, not checked since` : 'our estimate, from last year’s date') : e.next ? `${timing(e.next.time)} · ${e.next.barsAway} trading day${e.next.barsAway === 1 ? '' : 's'} away${e.next.epsForecast != null ? ` · EPS est. $${e.next.epsForecast.toFixed(2)}` : ''}` : e.checkedTo ? `none listed up to ${e.checkedTo}` : 'we couldn’t check'} />
           <Stat label="Typical earnings move" value={e.reactions ? `±${pct(e.avgAbsMove)}` : '—'} hint={e.reactions ? `vs ±${pct(e.normalMove, 2)} on a normal day · ${e.reactions} reports` : ''} />
           <Stat label="Beat rate" value={e.reactions ? pct(e.beatRate, 0) : '—'} hint="share of reports above consensus EPS" />
           <Stat label="Drift after beat / miss" value={e.driftBeat != null || e.driftMiss != null ? `${spct(e.driftBeat)} / ${spct(e.driftMiss)}` : '—'} hint="average 20-day move after the reaction" />

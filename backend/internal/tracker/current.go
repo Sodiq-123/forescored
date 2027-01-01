@@ -18,39 +18,24 @@ type CurrentRecord struct {
 	// only give a chance, so what matters for them is Brier against BaseBrier.
 	Calls  Stats `json:"calls"`
 	NoCall Stats `json:"noCall"`
-
-	Size          SizeStats            `json:"size"`
-	SizeByHorizon map[string]SizeStats `json:"sizeByHorizon"`
 }
 
-// SizeStats scores the forecasts of a bigger or smaller move than usual, from
-// models that had beaten guessing when they made them.
-type SizeStats struct {
-	N         int     `json:"n"`
-	Open      int     `json:"open"`
-	HitRate   float64 `json:"hitRate"`
-	Guess     float64 `json:"guess"` // how often a guess that ignored current conditions was right
-	Brier     float64 `json:"brier"`
-	BaseBrier float64 `json:"baseBrier"` // Brier of that guess
-	Bigger    float64 `json:"bigger"`    // share of moves that were bigger
-	SureN     int     `json:"sureN"`     // forecasts at least 10 points from 50%
-	SureHit   float64 `json:"sureHit"`
-}
-
-// splitMethods separates the forecasts made by the current rules from the rest.
-func splitMethods(ps []store.Prediction) (old, now []store.Prediction) {
+// splitMethods picks out the first method's forecasts and those made by the
+// current rules. Methods in between are only in Record.Methods.
+func splitMethods(ps []store.Prediction) (first, now []store.Prediction) {
 	for _, p := range ps {
-		if p.Method >= engine.Method {
+		switch {
+		case p.Method >= engine.Method:
 			now = append(now, p)
-		} else {
-			old = append(old, p)
+		case p.Method <= 1:
+			first = append(first, p)
 		}
 	}
-	return old, now
+	return first, now
 }
 
 func currentRecord(res, open []store.Prediction) CurrentRecord {
-	c := CurrentRecord{Method: engine.Method, Total: len(res), Open: len(open), SizeByHorizon: map[string]SizeStats{}}
+	c := CurrentRecord{Method: engine.Method, Total: len(res), Open: len(open)}
 	var calls, rest []store.Prediction
 	for _, p := range res {
 		if engine.Called(p.Signal) {
@@ -61,68 +46,41 @@ func currentRecord(res, open []store.Prediction) CurrentRecord {
 	}
 	final := func(p store.Prediction) float64 { return p.PUp }
 	c.Calls, c.NoCall = stats(calls, final), stats(rest, final)
-	byH := map[string][2][]store.Prediction{}
-	for i, list := range [2][]store.Prediction{res, open} {
+	for _, list := range [2][]store.Prediction{res, open} {
 		for _, p := range list {
 			if day := p.CreatedAt[:10]; c.Since == "" || day < c.Since {
 				c.Since = day
 			}
-			g := byH[p.Horizon]
-			g[i] = append(g[i], p)
-			byH[p.Horizon] = g
-		}
-	}
-	c.Size = sizeStats(res, open)
-	for h, g := range byH {
-		if s := sizeStats(g[0], g[1]); s.N+s.Open > 0 {
-			c.SizeByHorizon[h] = s
 		}
 	}
 	return c
 }
 
-// sized reports whether a forecast called the size of the move.
-func sized(p store.Prediction) bool {
-	return p.PBigger != nil && p.UsualMove != nil && p.SizeTested != nil && *p.SizeTested
+// sizeCall is a tested forecast of how far the price would move, and how it
+// turned out. Method 2 gave the chance of a move bigger than the asset's middle
+// one; since method 3 it's the chance of a big one, and the app warns when that
+// chance is high enough.
+type sizeCall struct {
+	chance, base float64 // base is what guessing gives
+	limit        float64 // the move asked about, as an absolute log return
+	warned       bool    // the app said to expect a bigger move than usual
+	passed       bool    // the move went beyond the limit
 }
 
-// wasBigger says whether the price moved more than usual, whichever way.
-func wasBigger(p store.Prediction) bool {
-	return math.Abs(math.Log1p(*p.RealizedReturn)) > *p.UsualMove
-}
-
-func sizeStats(res, open []store.Prediction) SizeStats {
-	var s SizeStats
-	for _, p := range open {
-		if sized(p) {
-			s.Open++
-		}
+// sizeCallOf returns the size forecast of a scored prediction; ok is false
+// without a tested one.
+func sizeCallOf(p store.Prediction) (c sizeCall, ok bool) {
+	z := p.Size()
+	if z == nil || !z.Tested || p.RealizedReturn == nil {
+		return c, false
 	}
-	for _, p := range res {
-		if !sized(p) || p.RealizedReturn == nil {
-			continue
+	c = sizeCall{chance: z.PBigger, base: z.Base, limit: z.Usual, warned: z.Bigger}
+	if z.Limit > 0 {
+		if p.BigBase == nil {
+			return c, false
 		}
-		y, pb, base := b2f(wasBigger(p)), *p.PBigger, 0.5
-		if p.BiggerBase != nil {
-			base = *p.BiggerBase
-		}
-		hit := b2f((pb > 0.5) == (y == 1))
-		s.N++
-		s.HitRate += hit
-		s.Guess += b2f((base > 0.5) == (y == 1))
-		s.Brier += (pb - y) * (pb - y)
-		s.BaseBrier += (base - y) * (base - y)
-		s.Bigger += y
-		if math.Abs(pb-0.5) >= 0.1 {
-			s.SureN++
-			s.SureHit += hit
-		}
+		c.chance, c.base, c.limit = z.PBig, *p.BigBase, z.Limit
 	}
-	if n := float64(s.N); n > 0 {
-		s.HitRate, s.Guess, s.Brier, s.BaseBrier, s.Bigger = s.HitRate/n, s.Guess/n, s.Brier/n, s.BaseBrier/n, s.Bigger/n
-	}
-	if s.SureN > 0 {
-		s.SureHit /= float64(s.SureN)
-	}
-	return s
+	c.passed = math.Abs(math.Log1p(*p.RealizedReturn)) > c.limit
+	return c, true
 }

@@ -29,7 +29,7 @@ describe('the setup’s example', () => {
   })
   it('claims no range where the example has none', () => {
     expect(sentence(exampleOf(['crypto'], '1y')!.outlooks['1y']!, '1y', 'advanced')).toMatch(/show no range/)
-    expect(sentence(exampleOf([], '1m')!.outlooks['1m']!, '1m', 'intermediate')).toBe('80% range: −24% to +27%. Chance of a bigger move than usual: 78%.')
+    expect(sentence(exampleOf([], '1m')!.outlooks['1m']!, '1m', 'intermediate')).toBe('80% range: −24% to +27%. Chance of a big move for it, over 13%: 38%.')
   })
   it('lists the starters', () => expect(starters(['crypto', 'funds'])).toEqual(['SPY', 'QQQ', 'BTC', 'ETH']))
 })

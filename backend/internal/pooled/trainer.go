@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +30,15 @@ var RankUniverses = map[string][]string{
 	"commodities": {"commodities"},
 }
 
+// WarnSource supplies what the big-move warnings read besides an asset's own
+// prices. The engine provides it.
+type WarnSource interface {
+	// WarnMarket returns the series named in WarnSymbols.
+	WarnMarket(ctx context.Context) (map[string]*market.Series, error)
+	// ReportDates returns a symbol's earnings dates, past and scheduled, oldest first.
+	ReportDates(ctx context.Context, symbol string) []string
+}
+
 // ModelStore persists trained models (the Postgres store implements it).
 type ModelStore interface {
 	SaveModel(ctx context.Context, name, kind string, trainedAt time.Time, v any) error
@@ -38,6 +48,7 @@ type ModelStore interface {
 // Trainer trains, stores and serves pooled models.
 type Trainer struct {
 	Source    Source
+	Warn      WarnSource // nil: no big-move warnings
 	Models    ModelStore
 	Log       *slog.Logger
 	Config    DirConfig
@@ -46,8 +57,10 @@ type Trainer struct {
 	mu   sync.RWMutex
 	dir  map[string]*DirModel  // key pool/horizon
 	rank map[string]*RankModel // key universe/horizon
-	size map[string]*SizeModel // key pool/horizon
+	warn map[string]*WarnModel // key pool/horizon
 	prog Progress
+
+	outdated bool // a stored model was left out because the rules it was tested by have changed
 }
 
 type Progress struct {
@@ -62,7 +75,7 @@ type Progress struct {
 
 func NewTrainer(src Source, models ModelStore, universes map[string][]string, log *slog.Logger) *Trainer {
 	t := &Trainer{Source: src, Models: models, Log: log, Config: DefaultDirConfig(), Universes: universes,
-		dir: map[string]*DirModel{}, rank: map[string]*RankModel{}, size: map[string]*SizeModel{}}
+		dir: map[string]*DirModel{}, rank: map[string]*RankModel{}, warn: map[string]*WarnModel{}}
 	t.load()
 	return t
 }
@@ -80,7 +93,7 @@ func (t *Trainer) setProg(f func(*Progress)) {
 }
 
 // Age returns how long ago models were last trained (large if never, or if a
-// kind of model added since has never been).
+// kind of model added since has never been, or was judged by older rules).
 func (t *Trainer) Age() time.Duration {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -90,7 +103,7 @@ func (t *Trainer) Age() time.Duration {
 			oldest = m.TrainedAt
 		}
 	}
-	if oldest.IsZero() || len(t.size) == 0 {
+	if oldest.IsZero() || t.outdated || t.Warn != nil && len(t.warn) == 0 {
 		return 1 << 62
 	}
 	return time.Since(oldest)
@@ -111,7 +124,7 @@ func (t *Trainer) RanksFor(symbol string) []SymbolRank {
 	for _, m := range t.rank {
 		for _, it := range m.Live {
 			if it.Symbol == symbol {
-				out = append(out, SymbolRank{Universe: m.Universe, Horizon: m.Horizon, Status: m.Validation.Status, Item: it})
+				out = append(out, SymbolRank{Universe: m.Universe, Horizon: m.Horizon, Status: m.Validation.Status, Rules: m.Validation.Rules, Item: it})
 			}
 		}
 	}
@@ -123,8 +136,12 @@ type SymbolRank struct {
 	Universe string   `json:"universe"`
 	Horizon  string   `json:"horizon"`
 	Status   string   `json:"status"`
+	Rules    int      `json:"rules"` // the rankRules behind the status
 	Item     RankItem `json:"item"`
 }
+
+// Current reports whether today's rules gave the status.
+func (r SymbolRank) Current() bool { return r.Rules == rankRules }
 
 func hOrder(h string) int { return strings.Index("1d1w1m1y", h) }
 
@@ -234,12 +251,13 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 	}
 	// The stock ranking universe is the S&P 500 as it was on each date.
 	windowStart := addYears(time.Now().UTC().Format("2006-01-02"), -t.Config.Years)
-	compactFrom := addDaysStr(windowStart, -400) // a year of warm-up for betas
+	rankStart := min(windowStart, rankWindow(t.Config.Years))
+	compactFrom := addDaysStr(rankStart, -400) // a year of warm-up for betas
 	members, merr := t.sp500Membership(ctx)
 	if merr != nil {
 		t.Log.Warn("S&P 500 membership unavailable; stock ranking falls back to the large-cap list", "err", merr)
 	}
-	for _, s := range members.symbolsSince(windowStart) {
+	for _, s := range members.symbolsSince(rankStart) {
 		if !seen[s] {
 			seen[s] = true
 			syms = append(syms, s)
@@ -247,6 +265,8 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 	}
 	t.setProg(func(p *Progress) { p.Total = len(syms) })
 	assets := map[string]*Asset{}
+	prices := map[string]*market.Series{} // for the warnings, which read more than closes
+	var outside []*market.Series          // shares the warnings are only tested on
 	stocks := []*Asset{}
 	var failed []string
 	for _, s := range syms {
@@ -264,6 +284,7 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 			}
 			if directional[s] {
 				assets[s] = FromMatrix(s, ser.Meta.Name, class, mat)
+				prices[s] = ser
 			}
 			ivs := members.intervalsFor(s, mat.Dates[0])
 			if WrongCompany(mat.Dates, mat.Close, func(d string) bool { return d >= compactFrom && members.MemberOn(s, d) }) {
@@ -274,6 +295,9 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 				a := FromMatrixCompact(s, ser.Meta.Name, class, mat, compactFrom)
 				a.Member = ivs
 				stocks = append(stocks, a)
+				if !directional[s] {
+					outside = append(outside, since(ser, s, warnOutsideFrom))
+				}
 			}
 		}
 		t.setProg(func(p *Progress) { p.Done++ })
@@ -285,22 +309,12 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 	for _, a := range assets {
 		pools[PoolFor(a.Class)] = append(pools[PoolFor(a.Class)], a)
 	}
-	newDir, newSize := map[string]*DirModel{}, map[string]*SizeModel{}
+	newDir := map[string]*DirModel{}
 	for pool, list := range pools {
 		sort.Slice(list, func(i, j int) bool { return list[i].Symbol < list[j].Symbol })
 		for _, h := range market.HorizonsFor(classOfPool(pool)) {
 			if h.Bars >= 252 {
 				continue // see skipYearly
-			}
-			t.setProg(func(p *Progress) { p.Stage = fmt.Sprintf("size-of-move model: %s %s", pool, h.Key) })
-			if sm, err := TrainSize(ctx, pool, h, list, t.Config); ctx.Err() != nil {
-				return ctx.Err()
-			} else if err != nil {
-				t.Log.Warn("pooled: size train failed", "pool", pool, "h", h.Key, "err", err)
-			} else {
-				newSize[pool+"/"+h.Key] = sm
-				t.save(ctx, "size-"+pool+"-"+h.Key, "size", sm.TrainedAt, sm)
-				t.Log.Info("pooled size", "pool", pool, "h", h.Key, "assets", len(list), "acc", sm.Validation.Accuracy, "bss", sm.Validation.BrierSkill, "p", sm.Validation.PValue, "used", sm.Skilled())
 			}
 			t.setProg(func(p *Progress) { p.Stage = fmt.Sprintf("direction model: %s %s", pool, h.Key) })
 			m, err := TrainDir(ctx, pool, h, list, t.Config)
@@ -315,6 +329,11 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 			t.save(ctx, "dir-"+pool+"-"+h.Key, "dir", m.TrainedAt, m)
 			t.Log.Info("pooled direction", "pool", pool, "h", h.Key, "assets", len(list), "acc", m.Validation.Accuracy, "bss", m.Validation.BrierSkill, "auc", m.Validation.AUC)
 		}
+	}
+
+	newWarn, err := t.trainWarn(ctx, pools, prices, outside)
+	if err != nil {
+		return err
 	}
 
 	// Ranking universes.
@@ -361,12 +380,13 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 	for k, v := range newDir {
 		t.dir[k] = v
 	}
-	for k, v := range newSize {
-		t.size[k] = v
+	for k, v := range newWarn {
+		t.warn[k] = v
 	}
 	for k, v := range newRank {
 		t.rank[k] = v
 	}
+	t.outdated = false
 	t.mu.Unlock()
 	if err := t.trainMeme(ctx); err != nil {
 		t.Log.Warn("pooled: meme ranking", "err", err)
@@ -375,6 +395,82 @@ func (t *Trainer) Train(ctx context.Context) (err error) {
 		return fmt.Errorf("no pooled model could be trained (%d assets loaded, %d failed)", len(assets), len(failed))
 	}
 	return nil
+}
+
+// trainWarn trains the big-move warnings on the direction pools' assets. Without
+// the market series there are none that day: the last ones stay in use. Those
+// for shares are also tested on the outside ones.
+func (t *Trainer) trainWarn(ctx context.Context, pools map[string][]*Asset, prices map[string]*market.Series, outside []*market.Series) (map[string]*WarnModel, error) {
+	out := map[string]*WarnModel{}
+	if t.Warn == nil {
+		return out, nil
+	}
+	mkt, err := t.Warn.WarnMarket(ctx)
+	if err != nil {
+		t.Log.Warn("pooled: no market series for the big-move warnings", "err", err)
+		return out, ctx.Err()
+	}
+	var others []WarnInput
+	for _, s := range outside {
+		others = append(others, WarnInput{Meta: s.Meta, Bars: s.Bars, Reports: t.Warn.ReportDates(ctx, s.Meta.Symbol), Market: mkt})
+	}
+	for pool, list := range pools {
+		var ins, unseen []WarnInput
+		if pool == PoolEquity {
+			unseen = others
+		}
+		for _, a := range list {
+			meta := prices[a.Symbol].Meta
+			meta.Symbol, meta.Class = a.Symbol, a.Class
+			ins = append(ins, WarnInput{Meta: meta, Bars: prices[a.Symbol].Bars, Reports: t.Warn.ReportDates(ctx, a.Symbol), Market: mkt})
+		}
+		for _, h := range market.HorizonsFor(classOfPool(pool)) {
+			if h.Bars >= 252 {
+				continue // see skipYearly
+			}
+			t.setProg(func(p *Progress) { p.Stage = fmt.Sprintf("big-move warnings: %s %s", pool, h.Key) })
+			m, err := TrainWarn(ctx, pool, h, ins, unseen)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err != nil {
+				t.Log.Warn("pooled: warning train failed", "pool", pool, "h", h.Key, "err", err)
+				continue
+			}
+			out[pool+"/"+h.Key] = m
+			t.save(ctx, "warn-"+pool+"-"+h.Key, "warn", m.TrainedAt, m)
+			t.Log.Info("pooled warnings", "pool", pool, "h", h.Key, "warned", m.Record.Warned, "follows", m.Record.Follows, "normal", m.Record.Normal, "bands", bandLog(m.Record.Bands), "used", m.Shipped())
+			if o := m.Outside; o != nil {
+				t.Log.Info("pooled warnings on shares outside the pool", "h", h.Key, "assets", o.Assets, "warned", o.Warned, "follows", o.Follows, "normal", o.Normal, "bands", bandLog(o.Bands))
+			}
+		}
+	}
+	return out, nil
+}
+
+// warnOutsideFrom leaves enough before warnTestFrom for a year's moves and the
+// eight reports the inputs look back on.
+const warnOutsideFrom = "2020-01-01"
+
+// since is a copy of a series without its older days, so that the rest of a long
+// history can be freed.
+func since(s *market.Series, symbol, from string) *market.Series {
+	i := sort.Search(len(s.Bars), func(i int) bool { return s.Bars[i].Date >= from })
+	out := &market.Series{Meta: s.Meta, Bars: slices.Clone(s.Bars[i:])}
+	out.Meta.Symbol = symbol
+	return out
+}
+
+func bandLog(bs []WarnBand) string {
+	var out []string
+	for _, b := range bs {
+		due := ""
+		if b.Report != nil {
+			due = map[bool]string{true: " report", false: " no report"}[*b.Report]
+		}
+		out = append(out, fmt.Sprintf("%.0f-%.0f%%%s: %.1f%% of %d in %d periods", 100*b.From, 100*b.To, due, 100*b.Follows, b.N, b.Periods))
+	}
+	return strings.Join(out, "; ")
 }
 
 // MemeTradeCost is the assumed cost per trade, each side, for meme coins.
@@ -487,13 +583,17 @@ func (t *Trainer) load() {
 		}
 		t.dir[m.Pool+"/"+m.Horizon] = &m
 	}
-	for _, b := range bodies["size"] {
-		var m SizeModel
+	for _, b := range bodies["warn"] {
+		var m WarnModel
 		if err := json.Unmarshal(b, &m); err != nil {
-			t.Log.Warn("pooled: skip unreadable size model", "err", err)
+			t.Log.Warn("pooled: skip unreadable warning model", "err", err)
 			continue
 		}
-		t.size[m.Pool+"/"+m.Horizon] = &m
+		if m.Rules != warnRules {
+			t.outdated = true
+			continue
+		}
+		t.warn[m.Pool+"/"+m.Horizon] = &m
 	}
 	for _, b := range bodies["rank"] {
 		var m RankModel
@@ -501,6 +601,13 @@ func (t *Trainer) load() {
 			t.Log.Warn("pooled: skip unreadable ranking model", "err", err)
 			continue
 		}
+		if m.Validation.Rules != rankRules {
+			t.outdated = true
+			continue
+		}
 		t.rank[m.Universe+"/"+m.Horizon] = &m
+	}
+	if t.outdated {
+		t.Log.Info("pooled: some stored models were tested by older rules, so they aren't used until the next training")
 	}
 }

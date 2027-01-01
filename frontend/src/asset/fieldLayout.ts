@@ -66,9 +66,9 @@ export function fieldLayout(s: Subject, h: HorizonKey, width: number, screen: nu
 }
 
 function noteFor(id: string, o: Outlook): string {
-  if (id === 'calm') return `${percent(o.chance)} chance, usually ${percent(o.usualChance)}`
+  if (id === 'calm') return o.limit ? `${percent(o.chance)} chance of over ${o.limit.toFixed(1)}%` : `${percent(o.chance)} chance, usually ${percent(o.usualChance)}`
   if (id === 'call') return `${percent(o.call === 'up' ? o.up : 1 - (o.up ?? 0.5))} chance`
-  return '90% chance, a rough guide'
+  return `${percent((id === 'high' ? o.highHolds : o.lowHolds) ?? 0.9)} chance`
 }
 const percent = (chance = 0) => `${Math.round(chance * 100)}%`
 

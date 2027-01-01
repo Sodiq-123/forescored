@@ -1,12 +1,14 @@
 package today
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/plain"
+	"github.com/sodiq/financial-market/backend/internal/pooled"
 	"github.com/sodiq/financial-market/backend/internal/token"
 )
 
@@ -59,7 +61,7 @@ func TestBriefingLines(t *testing.T) {
 	if l[2].Text != "Apple rose 1.5% on the last trading day. Everything else moved less than 1%." {
 		t.Errorf("moves line = %q", l[2].Text)
 	}
-	if !strings.Contains(l[3].Text, "No reliable signals") {
+	if !strings.HasPrefix(l[3].Text, "We can't say which way") {
 		t.Errorf("signals line = %q", l[3].Text)
 	}
 	seen := now.Add(-48 * time.Hour)
@@ -77,7 +79,7 @@ func TestAdvancedVoice(t *testing.T) {
 	if !strings.Contains(l[0].Text, "±6.1%") || !strings.Contains(l[0].Text, "ordinary") {
 		t.Errorf("advanced earnings text = %q", l[0].Text)
 	}
-	if l[3].Text != "No validated signals on any horizon." {
+	if l[3].Text != "No direction forecast on your list passed its test, at any distance." {
 		t.Errorf("advanced signals text = %q", l[3].Text)
 	}
 }
@@ -227,11 +229,11 @@ func TestMixedSignals(t *testing.T) {
 		}
 		return Line{}
 	}
-	if l := line(); l.Tone != "up" || l.Text != "NVIDIA: a tested lean up for the next trading day." {
+	if l := line(); l.Tone != "up" || l.Text != "NVIDIA: a lean up for the next trading day, from a model that passed its test." {
 		t.Errorf("one buy: %+v", l)
 	}
 	set(0, "STRONG SELL")
-	if l := line(); l.Tone != "down" || l.Text != "NVIDIA: a tested strong lean down for the next trading day." {
+	if l := line(); l.Tone != "down" || l.Text != "NVIDIA: a strong lean down for the next trading day, from a model that passed its test." {
 		t.Errorf("one strong sell: %+v", l)
 	}
 	set(0, "BUY")
@@ -302,5 +304,105 @@ func TestMarked(t *testing.T) {
 	old := Input{Now: now, Assets: []Asset{{Symbol: "NVDA"}}, Scored: []Scored{{Symbol: "NVDA", Date: "2026-11-01"}}}
 	if got := marked(old); got == nil || len(got) != 0 {
 		t.Errorf("an old result = %+v, want an empty list", got)
+	}
+}
+
+// A verdict this page doesn't know must never read as the mildest one.
+func TestUnknownVerdictIsNotMild(t *testing.T) {
+	for v, want := range map[string]int{"": 0, "Something new": 0, "Not fully checked": 2, "Fewer warning signs (still a high-risk asset class)": 1, "Very high risk": 4} {
+		if got, words := riskLevel(v); got != want || (want != 1 && strings.Contains(words, "Fewer")) {
+			t.Errorf("%q reads as %d, %q", v, got, words)
+		}
+	}
+}
+
+func TestBigMoves(t *testing.T) {
+	record := &pooled.WarnRecord{Follows: 0.43, Normal: 0.2}
+	warn := func(p float64, tested bool) *engine.SizeView {
+		return &engine.SizeView{Usual: 0.01, Limit: 0.05, PBig: p, Tested: tested, Record: record}
+	}
+	asset := func(sym, target string, sizes ...*engine.SizeView) Asset {
+		r := rep(sym, 0, "")
+		for i := range r.Horizons {
+			r.Horizons[i].TargetDate, r.Horizons[i].Size = target, nil
+			if i < len(sizes) {
+				r.Horizons[i].Size = sizes[i]
+			}
+		}
+		return Asset{Symbol: sym, Report: r}
+	}
+	day := now.Format(time.DateOnly)
+	reports := asset("REPORTS", day, nil, warn(0.62, true))
+	due := true
+	reports.Report.Horizons[1].Size.Like = &pooled.WarnBand{From: 0.5, To: 1, Follows: 0.61, Report: &due}
+	reports.Report.Earnings.Next = &engine.EarningsNext{Date: day}
+	over := asset("OVER", day, warn(0.9, true))
+	over.Report.Horizons[0].RunOut = true
+	got := Build(Input{Now: now, Assets: []Asset{
+		asset("LIKELY", day, warn(0.35, true), warn(0.7, true)),
+		asset("CALM", day, warn(0.29, true)),
+		asset("UNTESTED", day, warn(0.9, false)),
+		over,
+		asset("OLD-METHOD", day, &engine.SizeView{PBigger: 0.9, Base: 0.5, Tested: true}),
+		{Symbol: "WAITING"},
+		reports,
+	}}).BigMoves
+	if len(got) != 2 || got[0].Symbol != "REPORTS" || got[0].Report != day || got[1].Symbol != "LIKELY" || got[1].Horizon != "1d" || got[1].Report != "" {
+		t.Fatalf("warnings: %+v", got)
+	}
+	if b := got[1]; b.Chance != 0.35 || b.Follows != 0 || b.Normal != 0.2 || math.Abs(b.Limit-math.Expm1(0.05)) > 1e-12 {
+		t.Errorf("one with no record of its strength must not quote the average of all: %+v", b)
+	}
+	if b := got[0]; b.Follows != 0.61 || b.LikeFrom != 0.5 || b.LikeTo != 1 || b.LikeReport == nil || !*b.LikeReport {
+		t.Errorf("its record: %+v", b)
+	}
+}
+
+// A forecast that has run out is no reason to act, and shows as over.
+func TestARunOutForecastIsNoSignal(t *testing.T) {
+	in := base()
+	in.Horizon = "1d"
+	h := &in.Assets[0].Report.Horizons[0]
+	h.Status, h.Signal, h.PUp = "validated", "BUY", 0.7
+	h.Size = &engine.SizeView{Usual: 0.01, Limit: 0.05, PBig: 0.9, Tested: true, Record: &pooled.WarnRecord{Follows: 0.43, Normal: 0.2}}
+	says := func() bool {
+		for _, l := range Build(in).Lines {
+			if strings.Contains(l.Strong+l.Text, "passed its test") {
+				return true
+			}
+		}
+		return false
+	}
+	if !says() || !Build(in).Rows[0].Ranges[0].Bigger {
+		t.Fatal("a live signal isn't mentioned")
+	}
+	h.RunOut = true
+	if g := Build(in).Rows[0].Ranges[0]; says() || !g.RunOut || g.Bigger {
+		t.Errorf("a run-out forecast still counts: %+v", g)
+	}
+}
+
+// A date nobody confirmed is no news of a report, and no date is no all-clear.
+func TestSaysWhenReportsWereNotChecked(t *testing.T) {
+	in := base()
+	e := &in.Assets[0].Report.Earnings
+	e.Covered, e.Next.Estimated = true, true
+	for _, c := range []struct {
+		checkedTo string
+		says      bool
+	}{{"", true}, {"2026-11-20", true}, {"2027-01-01", false}} {
+		e.CheckedTo = c.checkedTo
+		var got []string
+		for _, l := range Build(in).Lines {
+			if l.Tag == "EARNINGS" {
+				got = append(got, l.Strong)
+			}
+		}
+		if want := "We couldn't check whether NVIDIA will report in the next week."; c.says != (len(got) == 1 && got[0] == want) || !c.says && len(got) > 0 {
+			t.Errorf("checked to %q: %q", c.checkedTo, got)
+		}
+	}
+	if s := Build(in).Step; s != nil && strings.HasPrefix(s.ID, "earnings:") {
+		t.Errorf("a step rests on an unconfirmed date: %+v", s)
 	}
 }

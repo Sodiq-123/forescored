@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest'
+import type { PublicTrackRecord } from '../api'
+import { liveSoFar } from './record'
 import { across, alike, edge, endingAt, fall, madeUp } from './madeUp'
+
+const judged = (verdict: string) => ({ verdict })
+const method = (inUse: boolean, chances?: string, size?: string) => ({ inUse, horizons: [{ horizon: '1d', chances: chances && judged(chances), size: size && judged(size) }, { horizon: '1w', chances: chances && judged('early') }] })
+const record = (...methods: object[]) => ({ methods }) as unknown as PublicTrackRecord
+
+describe('the live record in words', () => {
+  it('says plainly when an earlier method did no better than guessing', () => {
+    expect(liveSoFar(record(method(true), method(false, 'level')))).toBe('On whether the price rises, the method in use now has too few results to judge. What we used before it did no better than guessing at up or down, which is why we replaced it.')
+  })
+  it('claims a lead only where the record page does', () => {
+    expect(liveSoFar(record(method(true, 'level', 'better')))).toBe('On whether the price rises, the method in use now has done no better than guessing. On whether a big move is coming, the method in use now has done better than guessing, for a day ahead.')
+  })
+  it('leaves out an earlier method that was never marked', () => {
+    expect(liveSoFar(record(method(true), method(false)))).not.toContain('before')
+  })
+})
 
 describe('the made-up prices', () => {
   const prices = madeUp(200, 41)

@@ -91,7 +91,7 @@ func addRoutes(
 	api.Handle("POST /api/replay/{symbol}", handleReplay(log, st, eng, lim))
 	api.Handle("POST /api/replay/{symbol}/series", handleReplaySeries(log, eng, lim))
 	api.Handle("GET /api/watchlist", handleWatchlist(log, st))
-	api.Handle("POST /api/watchlist", handleWatchAdd(log, st, tokens))
+	api.Handle("POST /api/watchlist", handleWatchAdd(log, st, eng, tokens))
 	api.Handle("DELETE /api/watchlist/{symbol}", handleWatchRemove(log, st))
 	api.Handle("GET /api/watchlist/tokens", handleWatchTokens(log, st))
 

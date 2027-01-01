@@ -57,7 +57,7 @@ func TestAppSaid(t *testing.T) {
 	}
 	// A round stored with the old wording is reworded when read.
 	old := store.PracticeRound{Body: []byte(`{}`), App: []byte(`{"available":true,"text":"✓ tested edge · sell call · 40% chance higher in a month (usually 54%).","lean":"down","status":"validated","pUp":0.4,"baseRate":0.54}`)}
-	if _, app := decode(old); app.Text != "✓ tested edge · down call · 40% chance higher in a month (usually 54%)." {
+	if _, app := decode(old); app.Text != "✓ passed its test · down call · 40% chance higher in a month (usually 54%)." {
 		t.Fatalf("old wording shown: %q", app.Text)
 	}
 	if d := AppSaidFrom(true, "HOLD", "weak", 0.4958, 0.54); d.Lean != "" {

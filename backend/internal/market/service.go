@@ -118,12 +118,14 @@ func (s *Service) Series(ctx context.Context, symbol string, force bool) (*Serie
 		return ser, nil
 	}
 	var errs []string
-	stub := false // the full-history provider no longer has the history
+	missing, denied := 0, false // providers that don't know it; whether the main one is among them
+	stub := false               // the full-history provider no longer has the history
 	for _, p := range s.providers {
 		if s.coolingDown(p.Name()) {
 			errs = append(errs, p.Name()+": cooling down after rate limit")
 			continue
 		}
+		asked := time.Now()
 		ser, err := p.Fetch(ctx, symbol)
 		if err == nil && Coarse(ser) {
 			err = fmt.Errorf("prices are rounded too coarsely to analyse (%s)", p.Name())
@@ -134,6 +136,9 @@ func (s *Service) Series(ctx context.Context, symbol string, force bool) (*Serie
 			s.log.Warn("provider rate-limited; skipping it for a while", "provider", p.Name(), "for", providerCooldown)
 		}
 		if err == nil && len(ser.Bars) > 0 {
+			if ser.FetchedAt.After(asked) { // the answer may be from before a midnight it came back after
+				ser.FetchedAt = asked
+			}
 			// Prefer a longer cached history over a short fallback history
 			// (e.g. CoinGecko's 365 days) by splicing the fresh tail on. Only
 			// a full download from the cache's own full-history provider
@@ -148,6 +153,12 @@ func (s *Service) Series(ctx context.Context, symbol string, force bool) (*Serie
 			}
 			stub = stub || full
 			err = fmt.Errorf("only %d bars, against %d stored", len(ser.Bars), len(cached.Bars))
+		}
+		if errors.Is(err, ErrNotFound) {
+			missing++
+			if _, main := p.(RecentFetcher); main {
+				denied = true
+			}
 		}
 		errs = append(errs, fmt.Sprintf("%s: %v", p.Name(), err))
 		if ctx.Err() != nil {
@@ -167,7 +178,12 @@ func (s *Service) Series(ctx context.Context, symbol string, force bool) (*Serie
 		s.log.Warn("serving stale cache", "symbol", symbol, "age", time.Since(cached.FetchedAt).Round(time.Minute), "errors", errs)
 		return cached, nil
 	}
-	return nil, fmt.Errorf("no provider could serve %s (%s)", symbol, strings.Join(errs, "; "))
+	err := fmt.Errorf("no provider could serve %s (%s)", symbol, strings.Join(errs, "; "))
+	// The main provider lists every exchange the others do, but not every coin.
+	if missing > 0 && (missing == len(s.providers) || denied && !IsCrypto(symbol)) {
+		err = errors.Join(ErrUnknownSymbol, err)
+	}
+	return nil, err
 }
 
 const (
@@ -213,6 +229,7 @@ func (s *Service) topUp(ctx context.Context, symbol string, cached *Series) (*Se
 	if err != nil {
 		return nil, false
 	}
+	asked := time.Now()
 	recent, err := rf.FetchRecent(ctx, symbol, last.AddDate(0, 0, -21))
 	if errors.Is(err, ErrRateLimited) {
 		s.markRateLimited(name)
@@ -224,11 +241,11 @@ func (s *Service) topUp(ctx context.Context, symbol string, cached *Series) (*Se
 	for i, b := range cached.Bars {
 		idx[b.Date] = i
 	}
-	overlap, lastDate := 0, cached.Last().Date
+	overlap, firstDate, lastDate := 0, cached.Bars[0].Date, cached.Last().Date
 	for _, b := range recent.Bars {
-		// The cached last bar may have been an unfinished session, so it is
-		// not used to check adjustments.
-		if i, ok := idx[b.Date]; ok && b.Date != lastDate {
+		// A cached bar may be from an unfinished session, as the last one often
+		// is. Those aren't used to check adjustments.
+		if i, ok := idx[b.Date]; ok && b.Date != lastDate && cached.Final(i) {
 			if math.Abs(cached.Bars[i].Close/b.Close-1) > 1e-6 {
 				return nil, false // history was re-adjusted: full refetch
 			}
@@ -243,15 +260,17 @@ func (s *Service) topUp(ctx context.Context, symbol string, cached *Series) (*Se
 	for _, b := range recent.Bars {
 		if i, ok := idx[b.Date]; ok {
 			out.Bars[i] = b
-		} else if b.Date > lastDate {
+		} else if b.Date > firstDate { // newer, or a day the provider had left out before
 			out.Bars = append(out.Bars, b)
 		}
 	}
+	slices.SortFunc(out.Bars, byDate)
 	// Everything but the name: the UTC offset in particular changes with
 	// daylight saving, and features use it to order market closes.
 	out.Meta = recent.Meta
 	out.Meta.Name = firstNonEmpty(cached.Meta.Name, recent.Meta.Name)
-	out.FetchedAt = time.Now()
+	out.Meta.Early = stillEarly(cached, recent)
+	out.FetchedAt = asked
 	s.put(symbol, &out)
 	return &out, true
 }
@@ -290,10 +309,16 @@ func splice(old, fresh *Series) *Series {
 	for _, b := range fresh.Bars {
 		freshClose[b.Date] = b.Close
 	}
-	// The last cached bar may be an unfinished session: prefer the fresh one.
-	kept := old.Bars
-	if _, ok := freshClose[old.Last().Date]; ok {
-		kept = kept[:len(kept)-1]
+	// The last cached bar may be an unfinished session, and so may an earlier
+	// one (see Meta.Early): prefer the fresh ones.
+	var kept []Bar
+	replaced := map[string]bool{}
+	for i, b := range old.Bars {
+		if _, ok := freshClose[b.Date]; ok && (i == len(old.Bars)-1 || !old.Final(i)) {
+			replaced[b.Date] = true
+		} else {
+			kept = append(kept, b)
+		}
 	}
 	var ratios []float64 // old price / fresh price, latest shared days
 	for i := len(kept) - 1; i >= 0 && len(ratios) < maxShared; i-- {
@@ -316,16 +341,26 @@ func splice(old, fresh *Series) *Series {
 	for _, b := range kept {
 		out.Bars = append(out.Bars, scaled(b, oldScale))
 	}
-	lastKept := kept[len(kept)-1].Date
+	// Recent days the old copy lacks were left out when it was downloaded. Further
+	// back, the two providers may simply not agree on which days had trading.
+	recent := max(0, len(kept)-20)
+	have := map[string]bool{}
+	for _, b := range kept[recent:] {
+		have[b.Date] = true
+	}
 	for _, b := range fresh.Bars {
-		if b.Date > lastKept {
+		if replaced[b.Date] || b.Date > kept[recent].Date && !have[b.Date] {
 			out.Bars = append(out.Bars, scaled(b, freshScale))
 		}
 	}
+	slices.SortFunc(out.Bars, byDate)
+	out.Meta.Early = stillEarly(old, fresh)
 	out.Meta.Price *= freshScale
 	out.Meta.Name = firstNonEmpty(old.Meta.Name, fresh.Meta.Name)
 	return &out
 }
+
+func byDate(a, b Bar) int { return strings.Compare(a.Date, b.Date) }
 
 func scaled(b Bar, k float64) Bar {
 	b.Open, b.High, b.Low, b.Close = b.Open*k, b.High*k, b.Low*k, b.Close*k

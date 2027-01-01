@@ -35,7 +35,7 @@
 .admin-make .who > input::placeholder { font-size: 21px; letter-spacing: 0; }
 .admin-make select { appearance: none; background: linear-gradient(45deg, transparent 50%, var(--ink) 0) calc(100% - 26px) 50% / 7px 7px no-repeat, linear-gradient(-45deg, transparent 50%, var(--ink) 0) calc(100% - 19px) 50% / 7px 7px no-repeat; }
 .admin-warning { margin-top: 16px; max-width: 52em; }
-.admin-secret { margin-top: 24px; padding: 24px; border-radius: 6px; }
+.admin-secret { margin-top: 24px; padding: 24px 0 0; border-top: 1px solid var(--ink); }
 .admin-secret p { font-size: 20px; line-height: 28px; max-width: 40em; }
 .admin-secret code { display: block; margin: 16px 0 20px; font: inherit; font-size: clamp(18px, 2.2vw, 28px); line-height: 1.25; letter-spacing: -.02em; overflow-wrap: anywhere; user-select: all; }
 
@@ -61,5 +61,5 @@
   .admin-make .slab:nth-child(4) { grid-column: 1 / -1; }
   .admin-make .slab > :is(input, select) { height: 80px; padding-top: 32px; font-size: 24px; }
   .admin-make .who > input::placeholder { font-size: 18px; }
-  .admin-secret { padding: 18px 16px 16px; }
+  .admin-secret { padding-top: 18px; }
 }

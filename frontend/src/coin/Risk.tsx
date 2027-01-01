@@ -27,7 +27,8 @@ export function Risk({ r, symbol }: { r: TokenRisk; symbol: string }) {
         <Fact label="Swings over a year" value={pct(r.annualVol, 0)} more="Bitcoin about 40–60%, Apple 25–30%" />
       </dl>
       <p className="coin-lead">
-        <b>One time in 20 it was worse than this:</b> {fall(r.bad1in20Day)} in a day, or {fall(r.bad1in20Week)} in a week.
+        {r.sizeFor1Pct > 0 ? <b>One time in 20 it was worse than this:</b> : <>With only {r.days} days of prices we can’t say how bad an unusual week gets, so there’s no figure here for how much to hold. In these days, one in 20 was worse than</>}
+        {r.sizeFor1Pct > 0 ? <> {fall(r.bad1in20Day)} in a day, or {fall(r.bad1in20Week)} in a week.</> : <> {fall(r.bad1in20Day)}.</>}
         {r.sizeFor1Pct > 0 && <> To keep a week that bad under <b>1% of your account</b>, hold at most <b>{pct(r.sizeFor1Pct)}</b> of the account in {symbol}. Worse weeks do happen: its worst was {fall(r.worstWeek.return)}.</>}
       </p>
       {r.bench && r.bench.length > 0 && (
@@ -48,7 +49,7 @@ export function Risk({ r, symbol }: { r: TokenRisk; symbol: string }) {
   )
 }
 
-const TESTED: Record<string, string> = { validated: '✓ Tested', weak: '◐ Weak evidence', no_edge: '○ Not proven' }
+const TESTED: Record<string, string> = { validated: '✓ Group passed its test', weak: '◐ Weak evidence', no_edge: '○ Not proven' }
 const NEXT: Record<string, string> = { '1d': 'Next day', '1w': 'Next week', '1m': 'Next month' }
 
 /** The coin's place in the meme-coin ranking, if it is one of the ranked coins. */
@@ -61,7 +62,7 @@ export function MemeRank({ address, symbol }: { address: string; symbol: string 
   return (
     <section>
       <h2 className="section-title">{symbol} among the meme coins</h2>
-      <p className="soft coin-lead">Which meme coins are likelier to beat the others. It compares them; it doesn’t say {symbol} will rise. Only a tested ranking means anything. The others are shown so nothing is hidden.</p>
+      <p className="soft coin-lead">A model’s guess at which meme coins will beat the others. It was tested on the group, never on {symbol} alone, and it doesn’t say {symbol} will rise. A ranking that hasn’t passed its test is shown only so nothing is hidden.</p>
       <dl className="coin-facts">
         {ranks.map((r) => <Fact key={r.horizon} label={`${NEXT[r.horizon] ?? r.horizon}. ${TESTED[r.status] ?? r.status}`} value={`${r.item.rank} of ${r.item.of}`} more={`${pct(r.item.pOutperform)} chance it beats the middle one`} />)}
       </dl>

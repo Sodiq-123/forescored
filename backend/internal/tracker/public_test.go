@@ -39,7 +39,7 @@ func TestPublicRecord(t *testing.T) {
 	sym := "SPY"
 	save := func(day int, at time.Time, key, target, signal, status string, pUp float64) {
 		t.Helper()
-		if err := st.SaveReport(ctx, &engine.Report{Symbol: sym, AsOf: made.AddDate(0, 0, day).Format(time.DateOnly), GeneratedAt: at, Price: 123.45,
+		if err := st.SaveReport(ctx, &engine.Report{OnClose: true, Symbol: sym, AsOf: made.AddDate(0, 0, day).Format(time.DateOnly), GeneratedAt: at, Price: 123.45,
 			Horizons: []engine.HorizonForecast{{Key: key, Bars: 1, TargetDate: target, Available: true, PUp: pUp, Signal: signal, Status: status}}}); err != nil {
 			t.Fatal(err)
 		}

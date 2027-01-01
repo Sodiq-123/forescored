@@ -225,16 +225,16 @@ func (p *Profile) tips(s Settings) []string {
 	t := []string{} // never null in JSON
 	has := func(xs []string, v string) bool { return slices.Contains(xs, v) }
 	if has(p.Goals, "grow") || has(p.Goals, "protect") {
-		t = append(t, "For long-term growth, the 1-year column and the \"Business vs price\" panel matter most. Day-to-day signals are mostly noise.")
+		t = append(t, "For long-term growth, what you own, what it costs and how long you hold it matter far more than any forecast here. Look at the ranges first: they show how far it could fall on the way.")
 	}
 	if has(p.Goals, "trade") || p.Horizon == "1d" {
-		t = append(t, "Short-term forecasts often show “No proven edge”, meaning they haven't beaten the usual rate in testing. Practice in the Journal with fees switched on before risking real money.")
+		t = append(t, "Short-term forecasts often show “No proven edge”, meaning they haven't beaten guessing on past prices. Practice in the Journal with fees switched on before risking real money.")
 	}
 	if has(p.Goals, "income") {
 		t = append(t, "The app doesn't analyse dividends yet, so it can't rank income stocks for you.")
 	}
 	if has(p.Goals, "learn") || (p.answered() && s.Level == "beginner") {
-		tip := "New here? \"How it works\" explains every number in plain English."
+		tip := "New here? \"How it works\" explains the main numbers in plain English, and what we can't tell you."
 		if s.Detail == "simple" {
 			tip += " Asset pages start with the simple view; open the technical detail when you want it."
 		}
@@ -244,7 +244,7 @@ func (p *Profile) tips(s Settings) []string {
 		t = append(t, "You said you'd sell everything after a 30% fall. Bitcoin has fallen that much within a month several times, and meme coins far more. Keep crypto small enough that a fall like that wouldn't make you sell.")
 	}
 	if has(p.Interests, "meme") {
-		t = append(t, "Before buying any meme coin, paste its address into the search: the safety check flags copycats, concentrated holders and missing liquidity.")
+		t = append(t, "Before buying any meme coin, paste its address into the search: the safety check looks for copycats, a few wallets holding most of it, and too little money to sell into. It also lists what it couldn't check. A coin with no warnings can still go to zero.")
 	}
 	return t
 }
@@ -319,7 +319,7 @@ func (p *Profile) Effects() []Effect {
 	return []Effect{
 		{"Experience", ans(p.Experience), "Combined with the quiz to set how things are explained, unless you choose."},
 		{"Knowledge check", quiz, "The quiz outweighs the self-rating when they disagree."},
-		{"How it’s explained", wording, "Plain words leaves out the jargon. Some terms uses the precise wording on Today. With the numbers also gives the test statistics behind each forecast (Brier skill, AUC) and how unusual each move is."},
+		{"How it’s explained", wording, "Plain words leaves out the jargon. Some terms uses the precise wording on Today. With the numbers also says how far each test was from guessing, and how unusual each move is."},
 		{"How much is shown", detail, "Simple view shows the forecast, price chart and plain-English summary first and folds away the technical panels. Full shows everything."},
 		{"Goals", joinLabels(p.Goals), "Picks the tips on your watchlist page."},
 		{"Time horizon", ans(p.Horizon), "Your watchlist leads with this horizon and asset pages open on it."},

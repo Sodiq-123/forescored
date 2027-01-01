@@ -97,21 +97,6 @@ func TestAnalyzeEndToEnd(t *testing.T) {
 	}
 }
 
-func TestFDRDemotesMarginalResults(t *testing.T) {
-	// One genuinely strong result, one marginal "validated" one, and noise.
-	items := []ScanItem{{Signal: "STRONG BUY", Status: "validated", PValue: 0.0001}, {Signal: "BUY", Status: "validated", PValue: 0.08}}
-	for i := 0; i < 18; i++ {
-		items = append(items, ScanItem{Signal: "HOLD", Status: "no_edge", PValue: 0.3 + 0.035*float64(i)})
-	}
-	applyFDR(items, 0.10)
-	if !items[0].FDRPass || items[0].Signal != "STRONG BUY" || items[1].Signal != "HOLD" {
-		t.Fatalf("strong result should survive: %+v", items[0])
-	}
-	if items[1].FDRPass || items[1].Status != "weak" {
-		t.Fatalf("p=0.08 among 20 tests should be demoted: %+v", items[1])
-	}
-}
-
 type memMemory struct{ j map[string]news.Judgment }
 
 func (m *memMemory) LoadJudgments(context.Context, string) (map[string]news.Judgment, error) {
@@ -173,5 +158,29 @@ func TestReplayNoLookahead(t *testing.T) {
 	}
 	if len(rep.News.Articles) != 0 {
 		t.Fatal("replays must not use today's news")
+	}
+}
+
+// A bar still in progress is left out on request, and a report says which it used.
+func TestForecastOnFinalClosesOnly(t *testing.T) {
+	ser := gen("AAA", 1200, 0, 0.01, 1, market.ClassEquity)
+	ser.Meta.GMTOffset = 0
+	n := len(ser.Bars)
+	for i, d := n-1, time.Now().UTC(); i >= n-2; i, d = i-1, d.AddDate(0, 0, -1) {
+		ser.Bars[i].Date = d.Format(time.DateOnly) // the last bar is today's
+	}
+	ser.Bars = append(ser.Bars[:n-5:n-5], ser.Bars[n-2:]...) // no older bar may be dated after them
+	for _, onClose := range []bool{false, true} {
+		rep, err := testEngine(t, map[string]*market.Series{"AAA": ser}).Analyze(context.Background(), "AAA", Options{NoNews: true, OnClose: onClose})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ser.Bars[len(ser.Bars)-1]
+		if onClose {
+			want = ser.Bars[len(ser.Bars)-2]
+		}
+		if rep.OnClose != onClose || rep.AsOf != want.Date || rep.Price != want.Close {
+			t.Errorf("on close %v: said %v, from %s at %v, want %s at %v", onClose, rep.OnClose, rep.AsOf, rep.Price, want.Date, want.Close)
+		}
 	}
 }

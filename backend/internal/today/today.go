@@ -82,6 +82,14 @@ type Range struct {
 	Status    string  `json:"status"`
 	Signal    string  `json:"signal"`
 	Verdict   string  `json:"verdict"`
+	Target    string  `json:"target"` // the day it is for
+	// Whether that day is over: see engine.Report.Settle.
+	EndsAt *time.Time `json:"endsAt,omitempty"`
+	RunOut bool       `json:"runOut"`
+	// How often such a range held in testing, and each of its edges; 0 without one.
+	Often     float64 `json:"often,omitempty"`
+	HighHolds float64 `json:"highHolds,omitempty"`
+	LowHolds  float64 `json:"lowHolds,omitempty"`
 	// How far it should move, either way; nil without a forecast of that.
 	Size   *engine.SizeView `json:"size,omitempty"`
 	Bigger bool             `json:"bigger"` // we say to expect a bigger move than usual
@@ -97,6 +105,7 @@ type Row struct {
 	AsOf     string  `json:"asOf"`   // the day of the latest close
 	Closes   []Close `json:"closes"` // the latest ones, oldest first
 	Analysed bool    `json:"analysed"`
+	DaysSure bool    `json:"daysSure"` // the trading days ahead are known, holidays included
 	Ranges   []Range `json:"ranges"`
 }
 
@@ -120,7 +129,7 @@ type Marked struct {
 	Name   string  `json:"name"`
 	Date   string  `json:"date"`
 	Said   string  `json:"said"`   // up | down | bigger, or "" when we said nothing
-	Chance float64 `json:"chance"` // of what we said
+	Chance float64 `json:"chance"` // of what we said; 0 when we didn't give one
 	Return float64 `json:"return"`
 	Right  bool    `json:"right"` // false when we said nothing
 }
@@ -140,6 +149,29 @@ type Today struct {
 	Rows     []Row      `json:"rows"`
 	Tokens   []TokenRow `json:"tokens"`
 	Marked   []Marked   `json:"marked"`
+	BigMoves []BigMove  `json:"bigMoves"`
+}
+
+// BigMove is a warning that an asset is likely to move unusually far, up or
+// down, with how such warnings did in testing.
+type BigMove struct {
+	Symbol  string  `json:"symbol"`
+	Name    string  `json:"name"`
+	Horizon string  `json:"horizon"`
+	Target  string  `json:"target"` // the day it runs to
+	Limit   float64 `json:"limit"`  // as a share of the price; the asset passes it about one time in five
+	Chance  float64 `json:"chance"`
+	// What followed past warnings about as strong as this one, with chances from
+	// LikeFrom to LikeTo; Follows is 0 when that isn't known. LikeReport is set
+	// when they are only those with (or without) an earnings report due.
+	Follows    float64 `json:"follows"`
+	LikeFrom   float64 `json:"likeFrom,omitempty"`
+	LikeTo     float64 `json:"likeTo,omitempty"`
+	LikeReport *bool   `json:"likeReport,omitempty"`
+	Normal     float64 `json:"normal"`           // and any day
+	Report     string  `json:"report,omitempty"` // an earnings report due by then
+	// Unchecked: we couldn't check whether a report is due by then.
+	Unchecked bool `json:"unchecked,omitempty"`
 }
 
 // maxCloses is how much of the past a row draws.
@@ -149,7 +181,7 @@ const maxCloses = 30
 var Horizons = []string{"1d", "1w", "1m", "1y"}
 
 func Build(in Input) Today {
-	out := Today{Title: "Today at a glance", LastSeen: in.LastSeen, Lines: []Line{}, Rows: []Row{}, Tokens: []TokenRow{}, Marked: marked(in)}
+	out := Today{Title: "Today at a glance", LastSeen: in.LastSeen, Lines: []Line{}, Rows: []Row{}, Tokens: []TokenRow{}, Marked: marked(in), BigMoves: bigMoves(in)}
 	if in.LastSeen != nil {
 		out.Title = "Since you last looked"
 	}
@@ -189,6 +221,15 @@ func briefing(in Input, asOf *time.Time) []Line {
 		}
 	}
 
+	if names := unchecked(in, 7); len(names) > 0 {
+		who := joinAnd(names)
+		if len(names) > 3 {
+			who = fmt.Sprintf("%d companies", len(names))
+		}
+		lines = append(lines, Line{Tag: "EARNINGS", Tone: "accent", Strong: fmt.Sprintf("We couldn't check whether %s will report in the next week.", who),
+			Text: "A report can move the price a lot, so look up the date yourself."})
+	}
+
 	for _, b := range in.Tokens {
 		lvl, _ := riskLevel(b.Verdict)
 		if lvl < 3 {
@@ -220,8 +261,8 @@ func briefing(in Input, asOf *time.Time) []Line {
 			continue
 		}
 		for _, h := range a.Report.Horizons {
-			if h.Available && h.Status == "validated" && (strings.Contains(h.Signal, "BUY") || strings.Contains(h.Signal, "SELL")) {
-				sig = append(sig, fmt.Sprintf("%s: a tested %s for %s", display(a), leanNoun(h.Signal), horizonPhrase(h.Key)))
+			if h.Available && !h.RunOut && h.Status == "validated" && (strings.Contains(h.Signal, "BUY") || strings.Contains(h.Signal, "SELL")) {
+				sig = append(sig, fmt.Sprintf("%s: a %s for %s, from a model that passed its test", display(a), leanNoun(h.Signal), horizonPhrase(h.Key)))
 				if strings.Contains(h.Signal, "BUY") {
 					buys++
 				} else {
@@ -241,9 +282,9 @@ func briefing(in Input, asOf *time.Time) []Line {
 	case len(sig) > 0:
 		lines = append(lines, Line{Tag: "SIGNALS", Tone: tone, Text: strings.Join(sig, "; ") + "."})
 	case hasAnalysed(in.Assets):
-		text := "No reliable signals on your list. That's the usual state of things."
+		text := "We can't say which way anything on your list will go. That's the usual state of things."
 		if !simple {
-			text = "No validated signals on any horizon."
+			text = "No direction forecast on your list passed its test, at any distance."
 		}
 		lines = append(lines, Line{Tag: "SIGNALS", Tone: "muted", Text: text})
 	}
@@ -409,12 +450,28 @@ type report struct {
 	avgMove, normal                  float64
 }
 
-// upcoming lists earnings dates within the next `days` days, soonest first.
+// unchecked names the companies whose reports in the next `days` days we
+// couldn't check for, so that no word of one doesn't read as none being due.
+func unchecked(in Input, days int) []string {
+	var out []string
+	for _, a := range in.Assets {
+		if a.Report == nil {
+			continue
+		}
+		e := a.Report.Earnings
+		if e.Covered && (e.Next == nil || e.Next.Estimated) && e.CheckedTo < in.Now.AddDate(0, 0, days).Format(time.DateOnly) {
+			out = append(out, display(a))
+		}
+	}
+	return out
+}
+
+// upcoming lists confirmed earnings dates within the next `days` days, soonest first.
 func upcoming(in Input, days int) []report {
 	today := dateOnly(in.Now)
 	var out []report
 	for _, a := range in.Assets {
-		if a.Report == nil || a.Report.Earnings.Next == nil {
+		if a.Report == nil || a.Report.Earnings.Next == nil || a.Report.Earnings.Next.Estimated {
 			continue
 		}
 		n := a.Report.Earnings.Next
@@ -461,7 +518,7 @@ func row(a Asset) Row {
 	}
 	rep := a.Report
 	r.Name, r.Price, r.Change1d, r.Currency, r.Analysed = display(a), rep.Price, rep.Change1d, rep.Currency, true
-	r.Class, r.AsOf = rep.Class, rep.AsOf
+	r.Class, r.AsOf, r.DaysSure = rep.Class, rep.AsOf, rep.DaysSure
 	for i := max(0, len(rep.Chart.Close)-maxCloses); i < len(rep.Chart.Close); i++ {
 		r.Closes = append(r.Closes, Close{Date: rep.Chart.Dates[i], Price: rep.Chart.Close[i]})
 	}
@@ -473,8 +530,11 @@ func row(a Asset) Row {
 			}
 			g = Range{Key: k, Available: h.Available, Reason: h.Reason, PUp: h.PUp, Base: h.BaseRate,
 				P10: h.ReturnRange["p10"], P50: h.ReturnRange["p50"], P90: h.ReturnRange["p90"],
-				Status: h.Status, Signal: h.Signal, Verdict: verdict(h), Size: h.Size}
-			g.Bigger = h.Size != nil && engine.SaysBigger(h.Size.PBigger, h.Size.Base, h.Size.Tested)
+				Status: h.Status, Signal: h.Signal, Verdict: verdict(h), Size: h.Size, Target: h.TargetDate, EndsAt: h.EndsAt, RunOut: h.RunOut}
+			g.Bigger = h.Size.SaysBigger() && !h.RunOut
+			if h.Range != nil {
+				g.Often, g.HighHolds, g.LowHolds = h.Range.Often, h.Range.HighHolds, h.Range.LowHolds
+			}
 		}
 		r.Ranges = append(r.Ranges, g)
 	}
@@ -501,8 +561,14 @@ func marked(in Input) []Marked {
 				m.Said, m.Chance, m.Right = "up", s.PUp, s.Return > 0
 			case strings.Contains(s.Signal, "SELL"), s.Method < 2:
 				m.Said, m.Chance, m.Right = "down", 1-s.PUp, s.Return <= 0
-			case z != nil && engine.SaysBigger(z.PBigger, z.Base, z.Tested):
-				m.Said, m.Chance, m.Right = "bigger", z.PBigger, math.Abs(math.Log1p(s.Return)) > z.Usual
+			case z.SaysBigger():
+				// Judged by what was warned of: a big move since method 3, and before
+				// that any move bigger than usual.
+				chance, limit := z.PBig, z.Limit
+				if limit == 0 {
+					chance, limit = z.PBigger, z.Usual
+				}
+				m.Said, m.Chance, m.Right = "bigger", chance, math.Abs(math.Log1p(s.Return)) > limit
 			}
 			out = append(out, m)
 			break
@@ -511,16 +577,46 @@ func marked(in Input) []Marked {
 	return out
 }
 
+// bigMoves lists the warnings on the list that haven't run out, the likeliest
+// first. An asset warned about at several distances is listed at the nearest.
+func bigMoves(in Input) []BigMove {
+	out := []BigMove{}
+	today := in.Now.Format(time.DateOnly)
+	for _, a := range in.Assets {
+		if a.Report == nil {
+			continue
+		}
+		for _, h := range a.Report.Horizons { // nearest first
+			z := h.Size
+			if h.RunOut || !z.SaysBigger() || z.Limit <= 0 || z.Record == nil {
+				continue
+			}
+			b := BigMove{Symbol: a.Symbol, Name: display(a), Horizon: h.Key, Target: h.TargetDate, Limit: math.Expm1(z.Limit),
+				Chance: z.PBig, Normal: z.Record.Normal, Unchecked: z.Unchecked}
+			if z.Like != nil {
+				b.Follows, b.LikeFrom, b.LikeTo, b.LikeReport = z.Like.Follows, z.Like.From, z.Like.To, z.Like.Report
+			}
+			if n := a.Report.Earnings.Next; n != nil && !n.Estimated && n.Date >= today && n.Date <= h.TargetDate {
+				b.Report = n.Date
+			}
+			out = append(out, b)
+			break
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Chance > out[j].Chance })
+	return out
+}
+
 func verdict(h engine.HorizonForecast) string {
 	switch {
 	case !h.Available:
 		return "Not enough history"
 	case h.Status == "validated" && strings.Contains(h.Signal, "BUY"):
-		return "Tested signal: likely higher"
+		return "Passed its test: likely higher"
 	case h.Status == "validated" && strings.Contains(h.Signal, "SELL"):
-		return "Tested signal: likely lower"
+		return "Passed its test: likely lower"
 	case h.Status == "validated":
-		return "Tested model, no clear lean"
+		return "No clear lean"
 	case h.Status == "weak":
 		return "Weak evidence, too small to act on"
 	}
@@ -535,10 +631,12 @@ func riskLevel(v string) (int, string) {
 		return 3, "High risk"
 	case strings.HasPrefix(v, "Elevated"):
 		return 2, "Elevated risk"
-	case v == "":
-		return 0, "Not checked yet"
+	case strings.HasPrefix(v, "Not fully"):
+		return 2, "Not fully checked"
+	case strings.HasPrefix(v, "Fewer"):
+		return 1, "Fewer warning signs"
 	}
-	return 1, "Fewer warning signs"
+	return 0, "Not checked yet" // and any verdict we don't know, which mustn't read as a mild one
 }
 
 func display(a Asset) string {

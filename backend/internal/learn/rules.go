@@ -317,7 +317,7 @@ func levelRule(st State) *Candidate {
 	default:
 		return nil
 	}
-	more := "Show the numbers behind each forecast too? Explanations add the test statistics (Brier skill, AUC) and how unusual each move is."
+	more := "Show the numbers behind each forecast too? Explanations add how far each test was from guessing, and how unusual each move is."
 	if st.Level == "beginner" {
 		more += " Today switches to the precise wording."
 	}

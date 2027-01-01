@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -33,9 +34,7 @@ const minCrossSection = 5
 // universe median over the horizon.
 type RankModel struct {
 	Universe   string         `json:"universe"`
-	Label      string         `json:"label"`    // what "beat the median" is measured on
-	Deployed   string         `json:"deployed"` // "logistic" or "blend" (logistic + boosted trees)
-	GBM        *gbm.Model     `json:"gbm,omitempty"`
+	Label      string         `json:"label"` // what "beat the median" is measured on
 	Horizon    string         `json:"horizon"`
 	Bars       int            `json:"bars"`
 	Keys       []string       `json:"keys"`
@@ -50,15 +49,18 @@ type RankModel struct {
 }
 
 type RankValidation struct {
+	Rules      int           `json:"rules"`  // the rankRules that gave the status
 	Status     string        `json:"status"` // validated | weak | no_edge
 	StatusNote string        `json:"statusNote"`
 	TestFrom   string        `json:"testFrom"`
 	TestTo     string        `json:"testTo"`
 	Rows       int           `json:"rows"`
-	MeanIC     float64       `json:"meanIc"`    // average Spearman rank correlation, forecast vs outcome
-	ICTStat    float64       `json:"icTStat"`   // on non-overlapping periods
-	ICHitRate  float64       `json:"icHitRate"` // share of periods with IC > 0
-	Periods    int           `json:"periods"`   // non-overlapping rebalances
+	MeanIC     float64       `json:"meanIc"`    // average Spearman rank correlation, forecast vs outcome, over every start day
+	ICTStat    float64       `json:"icTStat"`   // allows for the overlap between start days
+	ICPValue   float64       `json:"icPValue"`  // one-sided: chance of a correlation this high from luck alone
+	ICHitRate  float64       `json:"icHitRate"` // share of dates with IC > 0
+	Periods    int           `json:"periods"`   // separate (non-overlapping) periods in the test
+	LaterP     float64       `json:"laterP"`    // ICPValue of the later half of the test alone
 	HitRate    float64       `json:"hitRate"`   // P>0.5 ⇔ beat the median
 	TopExcess  float64       `json:"topExcess"` // avg top-quintile return minus universe average, per period
 	BotExcess  float64       `json:"botExcess"`
@@ -67,14 +69,25 @@ type RankValidation struct {
 	Metrics    model.Metrics `json:"metrics"`
 	// Beta-neutral view: how much of the top fifth's edge survives after
 	// removing what its market exposure alone would have earned.
-	TopAlpha   float64                  `json:"topAlpha"`
-	TopBeta    float64                  `json:"topBeta"`
-	Components map[string]ComponentStat `json:"components"` // logistic / gbm / blend scored separately
+	TopAlpha float64 `json:"topAlpha"`
+	TopBeta  float64 `json:"topBeta"`
+	// Net is that edge after fees, the figure that decides whether the ranking
+	// could have paid. Calm is the same for a yardstick that needs no model:
+	// always buying the least volatile fifth on the same dates.
+	Net  Edge `json:"net"`
+	Calm Edge `json:"calm"`
+	// OverCalmP is the chance that a lead over the yardstick this large is luck.
+	OverCalmP float64 `json:"overCalmP"`
 }
 
-type ComponentStat struct {
-	MeanIC  float64 `json:"meanIc"`
-	ICTStat float64 `json:"icTStat"`
+// Edge is what buying the top fifth earned over the whole group in one period,
+// after fees and without the market's own moves.
+type Edge struct {
+	Mean   float64 `json:"mean"`
+	T      float64 `json:"t"`      // allows for the overlap between start days
+	P      float64 `json:"p"`      // one-sided: chance of one this high from luck alone
+	LaterP float64 `json:"laterP"` // the same for the later half of the test alone
+	IC     float64 `json:"ic"`     // average rank correlation of the order behind it
 }
 
 type DecileStat struct {
@@ -85,7 +98,7 @@ type DecileStat struct {
 }
 
 type RankStrategy struct {
-	CostPerTrade float64 `json:"costPerTrade"`
+	CostPerTrade float64 `json:"costPerTrade"` // each side
 	CAGR         float64 `json:"cagr"`
 	BenchCAGR    float64 `json:"benchCagr"`
 	Sharpe       float64 `json:"sharpe"`
@@ -231,10 +244,35 @@ func rankStride(bars int) int {
 	return s
 }
 
+// rankWindow is where the training window starts, on a fixed day: 1 January,
+// `years` years before 2026. A start that moved with the calendar would shift
+// every sampled date, and with them the ranking's test result, each day; one
+// that moved each year would drop a year of evidence every 1 January. So the
+// window grows instead.
+func rankWindow(years int) string { return addYears("2026-01-01", -years) }
+
+// halfYears splits the dates from `from` on at every 1 January and 1 July, so
+// that a test period keeps its model from one day's training to the next.
+func halfYears(dates []string, from string) [][2]string {
+	var out [][2]string
+	half := ""
+	for _, d := range dates[sort.SearchStrings(dates, from):] {
+		h := d[:4] + "a"
+		if d[5:7] >= "07" {
+			h = d[:4] + "b"
+		}
+		if h != half {
+			out, half = append(out, [2]string{d, d}), h
+		}
+		out[len(out)-1][1] = d
+	}
+	return out
+}
+
 // TrainRank fits and validates a ranking model for one universe.
 func TrainRank(ctx context.Context, universe string, h market.Horizon, assets []*Asset, cfg DirConfig) (*RankModel, error) {
 	keys := RankKeys
-	windowStart := addYears(time.Now().UTC().Format("2006-01-02"), -cfg.Years)
+	windowStart := rankWindow(cfg.Years)
 	computeBetas(assets)
 	dateSet := map[string]bool{}
 	for _, a := range assets {
@@ -296,8 +334,7 @@ func TrainRank(ctx context.Context, universe string, h market.Horizon, assets []
 	if len(dates) < 300 {
 		return nil, errors.New("not enough cross-sectional history")
 	}
-	first := sort.SearchStrings(dates, addYears(dates[0], cfg.MinYears))
-	blocks := dateBlocks(dates, first, cfg.Blocks)
+	blocks := halfYears(dates, addYears(dates[0], cfg.MinYears))
 	if len(blocks) == 0 {
 		return nil, errors.New("not enough cross-sectional history for validation")
 	}
@@ -311,9 +348,9 @@ func TrainRank(ctx context.Context, universe string, h market.Horizon, assets []
 	}
 	m.Lambda = chooseLambda(rows, blocks[0][0])
 
-	pred, predLR, predGB := make([]float64, len(rows)), make([]float64, len(rows)), make([]float64, len(rows))
+	pred := make([]float64, len(rows))
 	for i := range pred {
-		pred[i], predLR[i], predGB[i] = math.NaN(), math.NaN(), math.NaN()
+		pred[i] = math.NaN()
 	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, runtime.GOMAXPROCS(0))
@@ -335,15 +372,9 @@ func TrainRank(ctx context.Context, universe string, h market.Horizon, assets []
 				mu.Unlock()
 				return
 			}
-			gb := fitGBM(rows, from)
 			for i := range rows {
 				if rows[i].date >= from && rows[i].date <= to {
-					predLR[i] = f.Prob(rows[i].x)
-					predGB[i] = predLR[i]
-					if gb != nil {
-						predGB[i] = gb.Prob(rows[i].x)
-					}
-					pred[i] = (predLR[i] + predGB[i]) / 2
+					pred[i] = f.Prob(rows[i].x)
 				}
 			}
 		}(b[0], b[1])
@@ -355,47 +386,34 @@ func TrainRank(ctx context.Context, universe string, h market.Horizon, assets []
 	if ferr != nil {
 		return nil, ferr
 	}
-	step := h.Bars / stride
-	barsPerYear := market.BarsPerYear(assets[0].Class) // a universe holds one kind of market
-	comps := map[string]ComponentStat{
-		"blend":    icStats(rows, pred, step),
-		"logistic": icStats(rows, predLR, step),
-		"gbm":      icStats(rows, predGB, step),
+	// A universe holds one kind of market.
+	class := assets[0].Class
+	cost := cfg.RankCost
+	if cost <= 0 {
+		cost = RankCost(class)
 	}
-	// The trees join only if they earned it out-of-sample (same rule as the
-	// cross-asset direction model). On the first real training they never
-	// beat the linear model, and blending them in diluted it. Validation
-	// always describes the model that is actually deployed.
-	useGBM := comps["gbm"].MeanIC >= comps["logistic"].MeanIC
-	if useGBM {
-		m.Validation = evaluateRank(rows, pred, h, stride, blocks, cfg.RankCost, barsPerYear)
-	} else {
-		m.Validation = evaluateRank(rows, predLR, h, stride, blocks, cfg.RankCost, barsPerYear)
+	vol := slices.Index(keys, "vol_21")
+	calm := make([]float64, len(rows))
+	for i := range rows {
+		calm[i] = -rows[i].x[vol]
 	}
-	m.Validation.Components = comps
-	m.Deployed = "logistic"
-	if useGBM {
-		m.Deployed = "blend"
-	}
+	m.Validation = evaluateRank(rows, pred, calm, h, stride, blocks, cost, market.BarsPerYear(class))
 	final, _, err := fitRows(rows, func(*row) bool { return true }, m.Lambda)
 	if err != nil {
 		return nil, err
 	}
 	m.Final = *final
-	if useGBM {
-		m.GBM = fitGBM(rows, "9999-12-31")
-	}
 	m.liveRanking(assets)
 	return m, nil
 }
 
 // evaluateRank turns out-of-sample forecasts into cross-sectional metrics
 // and a long-only top-quintile strategy versus the equal-weight universe.
-func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, blocks [][2]string, cost, barsPerYear float64) RankValidation {
-	if cost <= 0 {
-		cost = 0.001
-	}
-	v := RankValidation{TestFrom: blocks[0][0], TestTo: blocks[len(blocks)-1][1], Strategy: RankStrategy{CostPerTrade: cost}}
+//
+// calm is the yardstick's forecast for each row: higher for a calmer asset.
+func evaluateRank(rows []row, pred, calm []float64, h market.Horizon, stride int, blocks [][2]string, cost, barsPerYear float64) RankValidation {
+	none := Edge{P: 1, LaterP: 1}
+	v := RankValidation{Rules: rankRules, TestTo: blocks[len(blocks)-1][1], Strategy: RankStrategy{CostPerTrade: cost}, ICPValue: 1, LaterP: 1, Net: none, Calm: none, OverCalmP: 1}
 	byDate := map[string][]int{}
 	var p, y, base []float64
 	for i := range rows {
@@ -412,11 +430,11 @@ func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, bloc
 	sort.Strings(dates)
 	v.Rows = len(p)
 	if len(dates) == 0 {
-		v.Status = "no_edge"
+		v.Status, v.StatusNote = rankStatus(v)
 		return v
 	}
-	// Periods are non-overlapping: dates are already sampled every `stride`
-	// bars, so take every (h/stride)-th one.
+	v.TestFrom = dates[0]
+	// Dates are sampled every `stride` bars, so outcomes overlap for `step` of them.
 	step := h.Bars / stride
 	index := make(map[string]int, len(dates))
 	for i, d := range dates {
@@ -441,12 +459,9 @@ func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, bloc
 	for i := range dec {
 		dec[i].Decile = i + 1
 	}
-	var ics []float64
-	eq, bench := 1.0, 1.0
-	peak, bpeak := 1.0, 1.0
-	var srets, brets []float64
-	var prevTop map[int]bool
-	turn, nTurn := 0.0, 0
+	ics := make([]float64, len(dates))
+	baskets := make([]basket, len(dates))
+	calmICs, calmest := make([]float64, len(dates)), make([]basket, len(dates))
 	for di, d := range dates {
 		ids := byDate[d]
 		n := len(ids)
@@ -467,28 +482,21 @@ func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, bloc
 				dec[dk].BeatRate++
 			}
 		}
-		if di%step != 0 {
-			continue
-		}
 		res := make([]float64, n)
 		for k, i := range ids {
 			res[k] = rows[i].resid
 		}
-		ics = append(ics, spearman(ps, res)) // skill measured on beta-neutral outcomes
-		order := make([]int, n)
-		for k := range order {
-			order[k] = k
-		}
-		sort.Slice(order, func(a, b int) bool { return ps[order[a]] > ps[order[b]] })
+		ics[di] = spearman(ps, res) // skill measured on beta-neutral outcomes
+		order := highestFirst(ps)
 		q := max(1, n/5)
 		top, bot, topRes, topBeta, allRes := 0.0, 0.0, 0.0, 0.0, 0.0
-		cur := map[int]bool{}
+		held := map[int]bool{}
 		for k := 0; k < q; k++ {
 			top += fw[order[k]]
 			bot += fw[order[n-1-k]]
 			topRes += res[order[k]]
 			topBeta += rows[ids[order[k]]].beta
-			cur[rows[ids[order[k]]].asset] = true
+			held[rows[ids[order[k]]].asset] = true
 		}
 		for _, x := range res {
 			allRes += x
@@ -499,27 +507,19 @@ func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, bloc
 		v.TopBeta += topBeta / float64(q)
 		v.TopExcess += top - mean
 		v.BotExcess += bot - mean
-		changed := 1.0
-		if prevTop != nil {
-			c := 0
-			for a := range cur {
-				if !prevTop[a] {
-					c++
-				}
-			}
-			changed = float64(c) / float64(q)
-			turn += changed
-			nTurn++
+		baskets[di] = basket{date: d, held: held, ret: top, all: mean, alpha: topRes/float64(q) - allRes/float64(n)}
+
+		cs := make([]float64, n)
+		for k, i := range ids {
+			cs[k] = calm[i]
 		}
-		prevTop = cur
-		r := top - 2*v.Strategy.CostPerTrade*changed
-		eq *= 1 + r
-		bench *= 1 + mean
-		peak, bpeak = math.Max(peak, eq), math.Max(bpeak, bench)
-		v.Strategy.MaxDrawdown = math.Min(v.Strategy.MaxDrawdown, eq/peak-1)
-		v.Strategy.BenchMaxDD = math.Min(v.Strategy.BenchMaxDD, bench/bpeak-1)
-		srets, brets = append(srets, r), append(brets, mean)
-		v.Strategy.Equity, v.Strategy.Bench, v.Strategy.Dates = append(v.Strategy.Equity, eq), append(v.Strategy.Bench, bench), append(v.Strategy.Dates, d)
+		calmICs[di] = spearman(cs, res)
+		b := basket{held: map[int]bool{}, alpha: -allRes / float64(n)}
+		for _, k := range highestFirst(cs)[:q] {
+			b.alpha += res[k] / float64(q)
+			b.held[rows[ids[k]].asset] = true
+		}
+		calmest[di] = b
 	}
 	for i := range dec {
 		if dec[i].N > 0 {
@@ -528,61 +528,220 @@ func evaluateRank(rows []row, pred []float64, h market.Horizon, stride int, bloc
 		}
 	}
 	v.Deciles = dec
-	v.Periods = len(ics)
-	if v.Periods > 0 {
-		v.TopExcess /= float64(v.Periods)
-		v.BotExcess /= float64(v.Periods)
-		v.TopAlpha /= float64(v.Periods)
-		v.TopBeta /= float64(v.Periods)
-	}
-	if nTurn > 0 {
-		v.Strategy.Turnover = turn / float64(nTurn)
-	}
-	if v.Strategy.Turnover > 0 {
-		v.Strategy.BreakEvenCost = v.TopExcess / (2 * v.Strategy.Turnover)
-	}
-	mIC, sIC, pos := 0.0, 0.0, 0.0
+	n := float64(len(dates))
+	v.TopExcess, v.BotExcess, v.TopAlpha, v.TopBeta = v.TopExcess/n, v.BotExcess/n, v.TopAlpha/n, v.TopBeta/n
+	v.Periods = len(dates) / step
 	for _, c := range ics {
-		mIC += c
 		if c > 0 {
-			pos++
+			v.ICHitRate += 1 / n
 		}
 	}
-	if len(ics) > 0 {
-		mIC /= float64(len(ics))
-		for _, c := range ics {
-			sIC += (c - mIC) * (c - mIC)
-		}
-		if len(ics) > 1 {
-			sIC = math.Sqrt(sIC / float64(len(ics)-1))
-		}
-		v.ICHitRate = pos / float64(len(ics))
+	v.MeanIC, v.ICTStat, v.ICPValue = overlappingMean(ics, step)
+	_, _, v.LaterP = overlappingMean(ics[len(ics)/2:], step)
+	v.Strategy = simulate(baskets, step, cost, barsPerYear/float64(h.Bars))
+	net, calmNet := netOfFees(baskets, step, cost), netOfFees(calmest, step, cost)
+	v.Net, v.Calm = edgeOf(net, ics, step), edgeOf(calmNet, calmICs, step)
+	over := make([]float64, len(net))
+	for i := range net {
+		over[i] = net[i] - calmNet[i]
 	}
-	v.MeanIC = mIC
-	if sIC > 0 {
-		v.ICTStat = mIC / sIC * math.Sqrt(float64(len(ics)))
-	}
-	years := float64(len(srets)*h.Bars) / barsPerYear
-	if years > 0 {
-		v.Strategy.CAGR = math.Pow(math.Max(eq, 1e-9), 1/years) - 1
-		v.Strategy.BenchCAGR = math.Pow(math.Max(bench, 1e-9), 1/years) - 1
-	}
-	ppy := barsPerYear / float64(h.Bars)
-	v.Strategy.Sharpe, v.Strategy.BenchSharpe = model.Sharpe(srets, ppy), model.Sharpe(brets, ppy)
-	v.Strategy.Equity, v.Strategy.Bench, v.Strategy.Dates = model.Thin(v.Strategy.Equity, v.Strategy.Bench, v.Strategy.Dates, 300)
-
-	switch {
-	case v.ICTStat >= 2 && v.TopExcess > 0 && v.TopAlpha > 0 && v.Strategy.CAGR > v.Strategy.BenchCAGR && v.Periods >= 20:
-		v.Status = "validated"
-		v.StatusNote = "Top-ranked assets beat the universe out-of-sample with a statistically significant rank correlation, after costs and after removing their market exposure (beta)."
-	case v.MeanIC > 0 && v.TopExcess > 0:
-		v.Status = "weak"
-		v.StatusNote = "Rankings leaned the right way out-of-sample, but not strongly enough to be statistically reliable (needs IC t-stat ≥ 2 and a top-fifth basket that beat the universe after costs)."
-	default:
-		v.Status = "no_edge"
-		v.StatusNote = "Out-of-sample, the model's top picks did not beat the rest. Treat today's ranking as uninformative."
-	}
+	_, _, v.OverCalmP = overlappingMean(over, step)
+	v.Status, v.StatusNote = rankStatus(v)
 	return v
+}
+
+// basket is a universe's top fifth on one date and what it went on to earn.
+type basket struct {
+	date     string
+	held     map[int]bool
+	ret, all float64 // its return, and the whole universe's
+	alpha    float64 // its lead over the universe with the market's moves taken out
+}
+
+func highestFirst(score []float64) []int {
+	order := make([]int, len(score))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return score[order[a]] > score[order[b]] })
+	return order
+}
+
+// changed is the share of a basket that has to be bought anew after the last one.
+func (b basket) changed(last map[int]bool) float64 {
+	if last == nil {
+		return 1
+	}
+	same := 0
+	for a := range b.held {
+		if last[a] {
+			same++
+		}
+	}
+	return 1 - float64(same)/float64(len(b.held))
+}
+
+// netOfFees is each date's lead, less the fees for changing the basket held
+// since `step` dates before.
+func netOfFees(bs []basket, step int, cost float64) []float64 {
+	out := make([]float64, len(bs))
+	for i, b := range bs {
+		var last map[int]bool
+		if i >= step {
+			last = bs[i-step].held
+		}
+		out[i] = b.alpha - 2*cost*b.changed(last)
+	}
+	return out
+}
+
+func edgeOf(net, ics []float64, step int) Edge {
+	var e Edge
+	e.Mean, e.T, e.P = overlappingMean(net, step)
+	_, _, e.LaterP = overlappingMean(net[len(net)/2:], step)
+	for _, c := range ics {
+		e.IC += c / float64(len(ics))
+	}
+	return e
+}
+
+// simulate holds the top fifth for one horizon at a time. Nothing says on
+// which day to begin, and one choice can look good by luck, so it averages
+// the `step` ways of beginning; the curves are their geometric means.
+func simulate(bs []basket, step int, cost, periodsPerYear float64) RankStrategy {
+	s := RankStrategy{CostPerTrade: cost}
+	periods := len(bs) / step
+	if periods == 0 {
+		return s
+	}
+	logTop, logAll := make([]float64, periods), make([]float64, periods)
+	starts, excess, trades := float64(step), 0.0, 0
+	for o := range step {
+		eq, bench, peak, benchPeak := 0.0, 0.0, 0.0, 0.0 // logs
+		var fall, benchFall float64
+		var rets, alls []float64
+		var held map[int]bool
+		for k := range periods {
+			b := bs[o+k*step]
+			changed := b.changed(held)
+			if held != nil {
+				s.Turnover += changed
+				trades++
+			}
+			held = b.held
+			excess += b.ret - b.all
+			r := math.Max(b.ret-2*cost*changed, -0.9999)
+			eq, bench = eq+math.Log1p(r), bench+math.Log1p(b.all)
+			peak, benchPeak = math.Max(peak, eq), math.Max(benchPeak, bench)
+			fall, benchFall = math.Min(fall, eq-peak), math.Min(benchFall, bench-benchPeak)
+			rets, alls = append(rets, r), append(alls, b.all)
+			logTop[k] += eq / starts
+			logAll[k] += bench / starts
+		}
+		s.MaxDrawdown += math.Expm1(fall) / starts
+		s.BenchMaxDD += math.Expm1(benchFall) / starts
+		s.Sharpe += model.Sharpe(rets, periodsPerYear) / starts
+		s.BenchSharpe += model.Sharpe(alls, periodsPerYear) / starts
+	}
+	years := float64(periods) / periodsPerYear
+	s.CAGR, s.BenchCAGR = math.Expm1(logTop[periods-1]/years), math.Expm1(logAll[periods-1]/years)
+	if trades > 0 {
+		s.Turnover /= float64(trades)
+	}
+	if s.Turnover > 0 {
+		s.BreakEvenCost = excess / float64(periods*step) / (2 * s.Turnover)
+	}
+	for k := range periods {
+		s.Equity, s.Bench, s.Dates = append(s.Equity, math.Exp(logTop[k])), append(s.Bench, math.Exp(logAll[k])), append(s.Dates, bs[k*step].date)
+	}
+	s.Equity, s.Bench, s.Dates = model.Thin(s.Equity, s.Bench, s.Dates, 300)
+	return s
+}
+
+// overlappingMean averages one score per date whose outcomes overlap for
+// `step` dates, with its t-statistic and one-sided chance from luck. The
+// standard error is Newey and West's; the degrees of freedom are those of the
+// separate periods, however many dates were sampled inside them.
+func overlappingMean(x []float64, step int) (mean, t, p float64) {
+	n := len(x)
+	for _, v := range x {
+		mean += v / float64(n)
+	}
+	if n/step < 2 {
+		return mean, 0, 1
+	}
+	lags := min(n-1, 2*step)
+	variance := 0.0
+	for k := 0; k <= lags; k++ {
+		c := 0.0
+		for i := k; i < n; i++ {
+			c += (x[i] - mean) * (x[i-k] - mean)
+		}
+		if k > 0 {
+			c *= 2 * (1 - float64(k)/float64(lags+1))
+		}
+		variance += c
+	}
+	// Estimating the mean from the same dates hides part of the variance.
+	b := float64(lags) / float64(n)
+	variance /= 1 - b + b*b/3
+	if variance <= 1e-12 {
+		return mean, 0, 1
+	}
+	t = mean * float64(n) / math.Sqrt(variance)
+	return mean, t, tUpper(t, float64(n/step-1))
+}
+
+const (
+	// rankRules numbers the rules below. Raise it when they change: a ranking
+	// judged by older ones isn't shown until it has been tested again.
+	rankRules = 4
+
+	rankTests     = 15 // rankings tested side by side: 5 universes, 3 horizons
+	rankLuck      = 0.05
+	minRankPeriod = 20
+)
+
+// RankCost is the fee for each side of a trade, with the spread: what the paper
+// journal charges for the same kind of asset.
+func RankCost(class market.AssetClass) float64 {
+	if class == market.ClassCrypto {
+		return 0.002
+	}
+	return 0.001
+}
+
+// rankStatus decides what may be said of a ranking. Two things are asked:
+//
+//   - Is the order better than guessing? The rank correlation says.
+//   - Would it have paid? The top fifth's lead over the group, after fees and
+//     without the market's own moves, says. A basket is a few assets, so its
+//     lead is far less certain than the order is.
+//
+// With 15 rankings tested at once, one would pass an ordinary 1-in-20 test by
+// luck more often than not, so "validated" asks 15 times as much, of both. The
+// later half must show both alone at 1 in 20, or they have worn off. And it must
+// beat buying the calmest fifth, which needs no model at all.
+//
+// These are the fourth rules. They were tightened on 31 Dec 2026, after the
+// results of the ones before had been seen.
+func rankStatus(v RankValidation) (status, note string) {
+	s, bar := v.Strategy, rankLuck/rankTests
+	switch {
+	case v.ICPValue > rankLuck || v.TopExcess <= 0 || v.Periods < minRankPeriod:
+		return "no_edge", "On past dates, its top picks did not reliably beat the rest. Don't pick from today's order."
+	case v.Net.Mean <= 0 || s.CAGR <= max(0, s.BenchCAGR):
+		return "weak", "The order was better than guessing on past dates, but buying from the top of it didn't pay after fees."
+	case v.ICPValue > bar:
+		return "weak", "The order leaned the right way on past dates, but not by enough to rule out luck when 15 rankings are tested."
+	case v.Net.P > bar:
+		return "weak", "The order was better than guessing on past dates. But what its top fifth earned over the group, after fees and without the market's own moves, could be luck."
+	case v.LaterP > rankLuck || v.Net.LaterP > rankLuck:
+		return "weak", "The order did well on past dates, but most of that was years ago. The later half of the test alone could be luck."
+	case v.MeanIC <= v.Calm.IC || v.OverCalmP > rankLuck:
+		return "weak", "The order did well on past dates, but not clearly better than just buying the calmest fifth of the group, which needs no model."
+	}
+	return "validated", "On past dates it hadn't seen, the order was better than guessing, and its top fifth beat the group after fees and without the market's own moves, both by more than luck is likely to give. It also beat buying the calmest fifth. That is no promise."
 }
 
 // liveRanking ranks today's cross-section with the final model.
@@ -624,9 +783,6 @@ func (m *RankModel) liveRanking(assets []*Asset) {
 	ps := make([]float64, len(cs.assets))
 	for i := range cs.assets {
 		ps[i] = m.Final.Prob(cs.x[i])
-		if m.GBM != nil {
-			ps[i] = (ps[i] + m.GBM.Prob(cs.x[i])) / 2
-		}
 	}
 	pr := ranks(ps)
 	n := len(ps)
@@ -830,50 +986,4 @@ func fitGBM(rows []row, from string) *gbm.Model {
 		vX[k], vy[k] = eligible[i].x, eligible[i].y
 	}
 	return gbm.Fit(X, y, vX, vy, gbm.DefaultParams())
-}
-
-// icStats scores one forecast series: mean rank correlation with the
-// beta-neutral outcome on non-overlapping dates, and its t-stat.
-func icStats(rows []row, pred []float64, step int) ComponentStat {
-	byDate := map[string][]int{}
-	for i := range rows {
-		if !math.IsNaN(pred[i]) {
-			byDate[rows[i].date] = append(byDate[rows[i].date], i)
-		}
-	}
-	var dates []string
-	for d := range byDate {
-		dates = append(dates, d)
-	}
-	sort.Strings(dates)
-	var ics []float64
-	for di, d := range dates {
-		if di%step != 0 {
-			continue
-		}
-		ids := byDate[d]
-		ps, rs := make([]float64, len(ids)), make([]float64, len(ids))
-		for k, i := range ids {
-			ps[k], rs[k] = pred[i], rows[i].resid
-		}
-		ics = append(ics, spearman(ps, rs))
-	}
-	var st ComponentStat
-	if len(ics) < 2 {
-		return st
-	}
-	m, v := 0.0, 0.0
-	for _, c := range ics {
-		m += c
-	}
-	m /= float64(len(ics))
-	for _, c := range ics {
-		v += (c - m) * (c - m)
-	}
-	sd := math.Sqrt(v / float64(len(ics)-1))
-	st.MeanIC = m
-	if sd > 0 {
-		st.ICTStat = m / sd * math.Sqrt(float64(len(ics)))
-	}
-	return st
 }

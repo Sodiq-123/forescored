@@ -11,7 +11,6 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/model"
 	"github.com/sodiq/financial-market/backend/internal/news"
 	"github.com/sodiq/financial-market/backend/internal/pooled"
-	"github.com/sodiq/financial-market/backend/internal/vol"
 )
 
 // Report is everything the UI shows for one asset at one point in time.
@@ -25,13 +24,16 @@ type Report struct {
 	Provider    string    `json:"provider"`
 	Benchmark   string    `json:"benchmark"`
 	GeneratedAt time.Time `json:"generatedAt"`
-	AsOf        string    `json:"asOf"` // date of last bar used
+	AsOf        string    `json:"asOf"`     // date of last bar used
+	PricesAt    time.Time `json:"pricesAt"` // when those prices were fetched
+	DaysSure    bool      `json:"daysSure"` // the trading days ahead are known, holidays included
 	Price       float64   `json:"price"`
 	Change1d    float64   `json:"change1d"`
 	HistoryFrom string    `json:"historyFrom"`
 	HistoryBars int       `json:"historyBars"`
 	ElapsedMs   int64     `json:"elapsedMs"`
-	Method      int       `json:"method"` // the rules it was made by; 0 (not recorded) is 1
+	Method      int       `json:"method"`  // the rules it was made by; 0 (not recorded) is 1
+	OnClose     bool      `json:"onClose"` // the last bar used was final, not a day still in progress
 	UsedLLM     bool      `json:"usedLlm"`
 	LLMModel    string    `json:"llmModel,omitempty"`
 
@@ -65,8 +67,11 @@ type HorizonForecast struct {
 	Label      string `json:"label"`
 	Bars       int    `json:"bars"`
 	TargetDate string `json:"targetDate"`
-	Available  bool   `json:"available"`
-	Reason     string `json:"reason,omitempty"` // why unavailable
+	// Whether the forecast is still for a day to come: see Settle.
+	EndsAt    *time.Time `json:"endsAt,omitempty"`
+	RunOut    bool       `json:"runOut"`
+	Available bool       `json:"available"`
+	Reason    string     `json:"reason,omitempty"` // why unavailable
 
 	PUp        float64  `json:"pUp"`    // final probability of a higher price at the horizon
 	PModel     float64  `json:"pModel"` // quantitative probability before news, calibrated unless CalibrationNote is set
@@ -79,6 +84,7 @@ type HorizonForecast struct {
 	Signal     string   `json:"signal"`    // STRONG BUY | BUY | HOLD | SELL | STRONG SELL | LEAN UP | LEAN DOWN | NO EDGE
 	Status     string   `json:"status"`    // validated | weak | no_edge
 	StatusNote string   `json:"statusNote"`
+	Standing   Standing `json:"standing"` // where its test stands among all the tests run
 	// CalibrationNote is set when PModel could not be calibrated and is the
 	// models' raw blend. It says so, and why.
 	CalibrationNote string `json:"calibrationNote,omitempty"`
@@ -87,9 +93,10 @@ type HorizonForecast struct {
 	ConvictionParts map[string]float64   `json:"convictionParts"`
 	TrackAtConf     *model.ConfidenceRow `json:"trackAtConfidence,omitempty"`
 
-	ExpectedReturn float64            `json:"expectedReturn"`
-	PriceTargets   map[string]float64 `json:"priceTargets"` // p10..p90 prices
-	ReturnRange    map[string]float64 `json:"returnRange"`  // p10..p90 simple returns
+	ExpectedReturn float64            `json:"expectedReturn"`  // average of the same distribution as the range; 0 without one
+	PriceTargets   map[string]float64 `json:"priceTargets"`    // p05..p95 prices; empty when there is no range to show
+	ReturnRange    map[string]float64 `json:"returnRange"`     // p05..p95 simple returns; likewise
+	Range          *RangeView         `json:"range,omitempty"` // the range's record in testing, and why when none is shown
 	Risk           RiskPlan           `json:"risk"`
 
 	Drivers     []Driver         `json:"drivers"`
@@ -100,28 +107,26 @@ type HorizonForecast struct {
 
 	CrossAsset     *CrossAssetInfo `json:"crossAsset,omitempty"`
 	EarningsInside bool            `json:"earningsInside"`
-	Options        *OptionsView    `json:"options,omitempty"`
-	EarningsNote   string          `json:"earningsNote,omitempty"`
-	Vol            *VolView        `json:"vol,omitempty"`
-	Drift          *Drift          `json:"drift,omitempty"` // live record contradicts the backtest
-	Size           *SizeView       `json:"size,omitempty"`  // how far it may move, whichever way
+	// EarningsUnchecked: we couldn't check whether a report falls inside (EarningsNote says so).
+	EarningsUnchecked bool         `json:"earningsUnchecked,omitempty"`
+	Options           *OptionsView `json:"options,omitempty"`
+	EarningsNote      string       `json:"earningsNote,omitempty"`
+	Vol               *VolView     `json:"vol,omitempty"`
+	Drift             *Drift       `json:"drift,omitempty"`    // live record contradicts the backtest
+	SizeNote          string       `json:"sizeNote,omitempty"` // why there is no call on size
+	Size              *SizeView    `json:"size,omitempty"`     // how far it may move, whichever way
 }
 
-// VolView is the volatility forecast for one horizon and whether it replaced
-// the 63-day historical volatility in the forecast range.
-type VolView struct {
-	vol.Forecast
-	Applied bool    `json:"applied"` // HAR beat the old scaling out of sample, so the range uses it
-	Ratio   float64 `json:"ratio"`   // HAR horizon σ ÷ old horizon σ
-	Note    string  `json:"note"`
-}
-
-// Drift is the live (real-time) record of one symbol and horizon when it is
-// worse than always forecasting the base rate.
+// Drift is a live (real-time) record that is worse than always forecasting the
+// base rate by more than luck explains: one symbol's, or with Group set, that of
+// every asset of its class together.
 type Drift struct {
-	N         int     `json:"n"`         // resolved live forecasts (one per day)
-	Brier     float64 `json:"brier"`     // live Brier score
-	BaseBrier float64 `json:"baseBrier"` // Brier of always predicting the historical base rate
+	Group     string  `json:"group,omitempty"`  // "" (this symbol alone), "stocks and funds", "crypto" or "commodities"
+	Assets    int     `json:"assets,omitempty"` // how many assets the group has
+	Periods   int     `json:"periods"`          // separate periods the forecasts cover
+	N         int     `json:"n"`                // resolved live forecasts (one per day and asset)
+	Brier     float64 `json:"brier"`            // live Brier score
+	BaseBrier float64 `json:"baseBrier"`        // Brier of always predicting the historical base rate
 	HitRate   float64 `json:"hitRate"`
 	Demoted   bool    `json:"demoted"` // validated/weak signal turned into NO EDGE
 	FirstAsOf string  `json:"firstAsOf"`
@@ -129,12 +134,12 @@ type Drift struct {
 }
 
 // OptionsView compares the options market's priced-in move with the model's
-// forecast range for one horizon.
+// expected move for one horizon.
 type OptionsView struct {
 	Expiry      string  `json:"expiry"`
 	ImpliedMove float64 `json:"impliedMove"` // expected absolute move to the target date
 	ImpliedVol  float64 `json:"impliedVol"`
-	ModelMove   float64 `json:"modelMove"` // model's expected absolute move (from its 10–90% range)
+	ModelMove   float64 `json:"modelMove"` // expected absolute move, from the volatility forecast
 }
 
 // CrossAssetInfo explains the pooled cross-asset component of a forecast.
@@ -153,9 +158,8 @@ type CrossAssetInfo struct {
 }
 
 type RiskPlan struct {
-	StopLoss      float64 `json:"stopLoss"`
-	TakeProfit    float64 `json:"takeProfit"`
-	RewardRisk    float64 `json:"rewardRisk"`
+	StopLoss      float64 `json:"stopLoss"`      // poor case: 1 in 10 end below it
+	TakeProfit    float64 `json:"takeProfit"`    // good case: 1 in 10 end above it
 	KellyFraction float64 `json:"kellyFraction"` // full Kelly (for reference)
 	SuggestedSize float64 `json:"suggestedSize"` // quarter-Kelly, capped, as fraction of capital
 	OnePctSize    float64 `json:"onePctSize"`    // position (fraction of capital) that loses 1% of capital at the stop

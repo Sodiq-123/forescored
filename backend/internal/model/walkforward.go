@@ -85,21 +85,17 @@ type Validation struct {
 
 // Live is the forecast for the most recent bar.
 type Live struct {
-	PLogistic     float64            `json:"pLogistic"`
-	PAnalogs      float64            `json:"pAnalogs"`
-	PExternal     float64            `json:"pExternal"`   // cross-asset model (NaN if unavailable)
-	PRaw          float64            `json:"pRaw"`        // equal-weight blend
-	PCalibrated   float64            `json:"pCalibrated"` // after Platt shrinkage; equals PRaw if Platt.Fitted is false
-	BaseRate      float64            `json:"baseRate"`    // historical up-rate for this horizon
-	Z             []float64          `json:"-"`
-	Contributions []float64          `json:"-"`
-	Neighbors     []Neighbor         `json:"-"`
-	Weights       []float64          `json:"-"`
-	Intercept     float64            `json:"-"`
-	Outcomes      []float64          `json:"-"`            // the analogs' log returns, scaled to today's volatility
-	RetQuantiles  map[string]float64 `json:"retQuantiles"` // conditional forward log-return quantiles
-	UncondQuant   map[string]float64 `json:"uncondQuantiles"`
-	ExpectedRet   float64            `json:"expectedReturn"` // mean simple return of vol-scaled analogs
+	PLogistic     float64    `json:"pLogistic"`
+	PAnalogs      float64    `json:"pAnalogs"`
+	PExternal     float64    `json:"pExternal"`   // cross-asset model (NaN if unavailable)
+	PRaw          float64    `json:"pRaw"`        // equal-weight blend
+	PCalibrated   float64    `json:"pCalibrated"` // after Platt shrinkage; equals PRaw if Platt.Fitted is false
+	BaseRate      float64    `json:"baseRate"`    // historical up-rate for this horizon
+	Z             []float64  `json:"-"`
+	Contributions []float64  `json:"-"`
+	Neighbors     []Neighbor `json:"-"`
+	Weights       []float64  `json:"-"`
+	Intercept     float64    `json:"-"`
 }
 
 type Result struct {
@@ -134,6 +130,12 @@ func blend(lr, knn, ext float64) float64 {
 	return (lr + knn + ext) / 3
 }
 
+// ErrTooShort means there aren't RowsNeeded labelled days to learn from and test on.
+var ErrTooShort = errors.New("not enough history for this horizon")
+
+// RowsNeeded is how many days with a known outcome a horizon needs.
+func RowsNeeded(h int, cfg Config) int { return max(cfg.MinTrainRows, 3*h) + h + 60 }
+
 // RunWith is Run with an optional external component.
 func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *External) (*Result, error) {
 	extAt := func(t int) float64 {
@@ -144,8 +146,8 @@ func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *Ex
 	}
 	ds := BuildDataset(m, h)
 	minTrain := max(cfg.MinTrainRows, 3*h)
-	if len(ds.Y) < minTrain+h+60 {
-		return nil, errors.New("not enough history for this horizon")
+	if len(ds.Y) < RowsNeeded(h, cfg) {
+		return nil, ErrTooShort
 	}
 	res := &Result{Horizon: h}
 
@@ -273,32 +275,8 @@ func RunWith(m *features.Matrix, h int, barsPerYear float64, cfg Config, ext *Ex
 	live.PRaw = blend(live.PLogistic, live.PAnalogs, live.PExternal)
 	live.PCalibrated = res.Platt.Apply(live.PRaw)
 
-	// Forward-return distribution: analog outcomes re-scaled to today's
-	// volatility, so a calm-period analog doesn't understate today's risk.
-	scale := m.VolDaily[last] * math.Sqrt(float64(h))
-	cond := make([]float64, len(nb))
-	mean := 0.0
-	for i, n := range nb {
-		cond[i] = n.RetNorm * scale
-		mean += math.Exp(cond[i]) - 1
-	}
-	live.ExpectedRet = mean / float64(len(nb))
-	live.Outcomes, live.RetQuantiles = cond, Quantiles(cond)
-	uncond := make([]float64, len(all))
-	for i, k := range all {
-		uncond[i] = ds.RetNorm[k] * scale
-	}
-	live.UncondQuant = Quantiles(uncond)
 	res.Live = live
 	return res, nil
-}
-
-// Quantiles are the percentiles that describe a forecast range.
-func Quantiles(x []float64) map[string]float64 {
-	return map[string]float64{
-		"p05": Quantile(x, 0.05), "p10": Quantile(x, 0.10), "p25": Quantile(x, 0.25),
-		"p50": Quantile(x, 0.50), "p75": Quantile(x, 0.75), "p90": Quantile(x, 0.90), "p95": Quantile(x, 0.95),
-	}
 }
 
 // trainRows returns dataset rows usable to predict row s: their forward

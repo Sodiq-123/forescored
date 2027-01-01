@@ -278,7 +278,7 @@ func TestPublicTrackRecord(t *testing.T) {
 	ts := httptest.NewServer(newTestServer(t, st))
 	defer ts.Close()
 	made := time.Date(2024, 1, 2, 22, 0, 0, 0, time.UTC)
-	if err := st.SaveReport(ctx, &engine.Report{Symbol: "AAPL", AsOf: "2024-01-02", GeneratedAt: made, Price: 98765.25, Headline: "secret headline",
+	if err := st.SaveReport(ctx, &engine.Report{OnClose: true, Symbol: "AAPL", AsOf: "2024-01-02", GeneratedAt: made, Price: 98765.25, Headline: "secret headline",
 		Horizons: []engine.HorizonForecast{
 			{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: 0.4, Signal: "SELL", Status: "validated"},
 			{Key: "1w", Bars: 5, TargetDate: "2024-01-09", Available: true, PUp: 0.5, Signal: "NO EDGE", Status: "no_edge"},
@@ -317,7 +317,7 @@ func TestPublicTrackRecord(t *testing.T) {
 	}
 	// Exactly the agreed fields: a new one has to be allowed here on purpose.
 	fields := func(m map[string]any) string { return strings.Join(slices.Sorted(maps.Keys(m)), " ") }
-	if got := fields(rec); got != "assets byHorizon counted current lastScored noEdge open overall recent since total" {
+	if got := fields(rec); got != "assets byHorizon counted coverage current lastScored methods noEdge open overall recent since total" {
 		t.Errorf("fields: %s", got)
 	}
 	recent := rec["recent"].([]any)
@@ -342,9 +342,9 @@ func TestPublicTrackRecord(t *testing.T) {
 		t.Fatalf("csv: %v %v", lines, err)
 	}
 	for i, want := range []string{
-		"symbol,horizon,madeOn,scoredOn,signal,status,pUp,return,right,method,called,pBigger,usualMove,sizeRight",
-		"AAPL,1w,2024-01-02,2024-01-09,NO EDGE,no_edge,0.5,-0.02,true,1,false,,,",
-		"AAPL,1d,2024-01-02,2024-01-03,SELL,validated,0.4,-0.02,true,1,true,,,",
+		"symbol,horizon,madeOn,scoredOn,signal,status,pUp,return,right,method,called,sizeChance,sizeLimit,sizeWarned,sizePassed,class,asOf,usualRate,sizeBase,low,high,insideRange,onClose",
+		"AAPL,1w,2024-01-02,2024-01-09,NO EDGE,no_edge,0.5,-0.02,true,1,false,,,,,,2024-01-02,0,,,,,true",
+		"AAPL,1d,2024-01-02,2024-01-03,SELL,validated,0.4,-0.02,true,1,true,,,,,,2024-01-02,0,,,,,true",
 	} {
 		if got := strings.Join(lines[i], ","); got != want {
 			t.Errorf("csv line %d: %s, want %s", i, got, want)

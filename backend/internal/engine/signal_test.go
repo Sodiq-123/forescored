@@ -27,7 +27,7 @@ func TestSignalText(t *testing.T) {
 		t.Errorf("an unknown code should be left alone, got %q", got)
 	}
 	r := &Report{Horizons: []HorizonForecast{{Key: "1w", Label: "Next week", Available: true, Signal: "BUY", Status: "validated", PUp: 0.6}}}
-	if h, n := headline(r), templateNarrative(r, false); h != "1w: Leans up (60.0% up)" || !strings.HasPrefix(n[strings.Index(n, "Next week"):], "Next week: leans up, with a 60.0% chance") {
+	if h, n := headline(r), templateNarrative(r); h != "1w: Leans up (60.0% up)" || !strings.HasPrefix(n[strings.Index(n, "Next week"):], "Next week: leans up, with a 60.0% chance") {
 		t.Errorf("headline %q, narrative %q", h, n)
 	}
 }

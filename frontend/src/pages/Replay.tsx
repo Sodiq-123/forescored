@@ -47,7 +47,7 @@ export default function Replay() {
     setErr('')
     setDay(d)
     setParams((p) => { p.set('symbol', s); p.set('date', d); return p }, { replace: true })
-    await latestRun(api.replay(s, d), (r) => { setRep(r); window.scrollTo({ top: 0 }) }, (e) => setErr(/no provider/i.test(e.message) ? `We couldn’t find prices for ${s} up to that day. Check the symbol, or try a later day.` : e.message))
+    await latestRun(api.replay(s, d), (r) => { setRep(r); window.scrollTo({ top: 0 }) }, (e) => setErr(e.message))
     setBusy(false)
   }, [setParams, latestRun])
   useEffect(() => {

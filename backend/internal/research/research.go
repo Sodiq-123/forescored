@@ -26,6 +26,7 @@ import (
 
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/news"
+	"github.com/sodiq/financial-market/backend/internal/say"
 	"github.com/sodiq/financial-market/backend/internal/token"
 )
 
@@ -202,10 +203,10 @@ func (s *Service) stage(subject, stage string) {
 func (s *Service) Start(ctx context.Context, subject string) (*Job, error) {
 	subject = normalise(subject)
 	if subject == "" {
-		return nil, errors.New("nothing to research")
+		return nil, say.Errorf("Say what to research first.")
 	}
 	if !validSubject(subject) {
-		return nil, errors.New("that isn't a ticker, a contract address or a CoinGecko coin")
+		return nil, say.Errorf("That isn't a symbol, or the address of a coin.")
 	}
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
@@ -214,7 +215,7 @@ func (s *Service) Start(ctx context.Context, subject string) (*Job, error) {
 	// between is counted twice, never missed.
 	n, already := s.running(subject)
 	if already {
-		return nil, errors.New("research on this is already running")
+		return nil, say.Errorf("Research on this is already running.")
 	}
 	spent, err := s.monthSpend(ctx)
 	if err != nil {
@@ -225,7 +226,7 @@ func (s *Service) Start(ctx context.Context, subject string) (*Job, error) {
 		if n > 0 {
 			inProgress = fmt.Sprintf(" and %d in progress", n)
 		}
-		return nil, fmt.Errorf("monthly research budget reached: $%.2f of $%.2f spent this month%s (a report costs about $%.2f). Raise RESEARCH_BUDGET_USD in .env to allow more", spent, s.Budget, inProgress, EstimateUSD)
+		return nil, say.Errorf("There's no room for another report this month: $%.2f of $%.2f is spent%s, and one costs about $%.2f.", spent, s.Budget, inProgress, EstimateUSD)
 	}
 	j := &Job{Subject: subject, Started: time.Now().UTC(), Stage: "gathering verified data", Running: true}
 	s.mu.Lock()
@@ -245,7 +246,7 @@ func (s *Service) Start(ctx context.Context, subject string) (*Job, error) {
 		defer s.mu.Unlock()
 		j.Running = false
 		if err != nil {
-			j.Err = err.Error()
+			j.Err = say.Words(err, "It stopped before it was finished. Try again later.")
 			s.Log.Warn("research failed", "subject", subject, "err", err)
 			return
 		}
@@ -394,7 +395,7 @@ func (s *Service) investigate(ctx context.Context, rep *Report, prev *Report) (s
 			params.Messages = append(params.Messages, msg.ToParam())
 			continue
 		case anthropic.StopReasonRefusal:
-			return "", nil, cost, fmt.Errorf("the research was declined by Claude: %s", msg.StopDetails.Explanation)
+			return "", nil, cost, declined(msg.StopDetails.Explanation)
 		case anthropic.StopReasonMaxTokens:
 			// Keep what was written; the notes are long enough to use.
 		}
@@ -404,6 +405,11 @@ func (s *Service) investigate(ctx context.Context, rep *Report, prev *Report) (s
 		return "", nil, cost, errors.New("the research step returned no notes")
 	}
 	return notes.String(), sources, cost, nil
+}
+
+// declined is a refusal by the AI. Its own explanation goes to the log.
+func declined(why string) error {
+	return errors.Join(say.Errorf("The AI declined to research this one."), errors.New(why))
 }
 
 func (s *Service) stream(ctx context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
@@ -548,7 +554,7 @@ Rules: use ONLY facts in the notes or the verified data; do not add knowledge of
 		return err
 	}
 	if msg.StopReason == anthropic.StopReasonRefusal {
-		return fmt.Errorf("writing the report was declined by Claude: %s", msg.StopDetails.Explanation)
+		return declined(msg.StopDetails.Explanation)
 	}
 	if msg.StopReason == anthropic.StopReasonMaxTokens {
 		return errors.New("the report was cut off (max_tokens)")

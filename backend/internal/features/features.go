@@ -224,16 +224,7 @@ func Build(in Inputs) *Matrix {
 		raw["volume_z"] = volZ
 	}
 
-	now := time.Now()
-	lagFor := func(ext *market.Series) int {
-		if a.Meta.Class == market.ClassCrypto {
-			return 0 // crypto daily bars close at 24:00 UTC, after every major market
-		}
-		if utcOffset(a.Meta, now) > utcOffset(ext.Meta, now) {
-			return 1 // asset market closes earlier in UTC than the external one
-		}
-		return 0
-	}
+	lagFor := func(ext *market.Series) int { return Lag(a.Meta, ext.Meta) }
 
 	if b := in.Benchmark; b != nil && len(b.Bars) > 0 && b.Meta.Symbol != a.Meta.Symbol {
 		bc := Align(dates, b, lagFor(b))
@@ -412,6 +403,18 @@ func Build(in Inputs) *Matrix {
 	return m
 }
 
+// Lag is how many days behind an outside series must be read at the asset's close.
+func Lag(asset, ext market.Meta) int {
+	if asset.Class == market.ClassCrypto {
+		return 0 // crypto daily bars close at 24:00 UTC, after every major market
+	}
+	now := time.Now()
+	if utcOffset(asset, now) > utcOffset(ext, now) {
+		return 1 // asset market closes earlier in UTC than the external one
+	}
+	return 0
+}
+
 // utcOffset is a market's offset from UTC, in seconds, at one given moment.
 // Meta.GMTOffset is a snapshot from whenever the history was first downloaded,
 // so two New York series cached on either side of a clock change disagree by an
@@ -477,8 +480,9 @@ func EarningsColumns(dates []string, c, volDaily []float64, e *EarningsInput) (s
 		}
 		if r >= n && n > 0 {
 			// The price hasn't reacted yet: a future report, or one due after
-			// the close of the last bar. Estimate its bar by counting weekdays.
-			k := WeekdaysBetween(dates[n-1], x.Date)
+			// the close of the last bar. Estimate its bar by counting trading days
+			// (the calendar covers US-listed companies only).
+			k := market.US.Between(dates[n-1], x.Date)
 			if x.Time != "pre" {
 				k++
 			}
@@ -543,23 +547,6 @@ func addDays(d string, n int) string {
 		return d
 	}
 	return t.AddDate(0, 0, n).Format("2006-01-02")
-}
-
-// WeekdaysBetween counts the weekdays after from, up to and including to
-// (YYYY-MM-DD). It doesn't know exchange holidays.
-func WeekdaysBetween(from, to string) int {
-	a, err1 := time.Parse("2006-01-02", from)
-	b, err2 := time.Parse("2006-01-02", to)
-	if err1 != nil || err2 != nil {
-		return 0
-	}
-	k := 0
-	for d := a.AddDate(0, 0, 1); !d.After(b); d = d.AddDate(0, 0, 1) {
-		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
-			k++
-		}
-	}
-	return k
 }
 
 // RowOK reports whether every feature at row i is defined.

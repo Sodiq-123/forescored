@@ -21,7 +21,7 @@ func handleToken(log *slog.Logger, st *store.Store, tokens *token.Service, lim *
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		addr := r.PathValue("address")
 		if !token.LooksLikeAddress(addr) {
-			respondError(log, w, r, http.StatusNotFound, token.ErrNotFound.Error())
+			respondError(log, w, r, http.StatusNotFound, "That isn't a coin's address on Solana, Ethereum or Base.")
 			return
 		}
 		if r.URL.Query().Get("refresh") != "1" {
@@ -38,13 +38,18 @@ func handleToken(log *slog.Logger, st *store.Store, tokens *token.Service, lim *
 			return
 		}
 		rep, err := tokens.Report(r.Context(), addr)
-		if errors.Is(err, token.ErrNotFound) {
-			respondError(log, w, r, http.StatusNotFound, err.Error())
+		if err != nil {
+			lookupError(log, w, r, http.StatusBadGateway, err, "this coin")
 			return
 		}
-		if err != nil {
-			respondError(log, w, r, http.StatusBadGateway, err.Error())
-			return
+		if rep.ContractUnchecked {
+			prev, err := st.LatestTokenReport(r.Context(), addr, 365*24*time.Hour)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				log.Warn("earlier token report", "err", err)
+			}
+			if err == nil {
+				rep.Remember(prev)
+			}
 		}
 		if err := st.SaveTokenReport(r.Context(), rep); err != nil {
 			log.Warn("save token report", "err", err)

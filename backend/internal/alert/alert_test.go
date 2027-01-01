@@ -11,6 +11,7 @@ import (
 
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/store"
+	"github.com/sodiq/financial-market/backend/internal/token"
 	"github.com/sodiq/financial-market/backend/internal/tracker"
 )
 
@@ -56,5 +57,25 @@ func TestSignalChangeReadsAsAForecast(t *testing.T) {
 	n.SignalChanges(context.Background(), rep("LEAN UP"), rep("BUY"))
 	if !strings.Contains(sent, "Next week: Weak lean up") || !strings.Contains(sent, "Leans up") || strings.Contains(sent, "BUY") {
 		t.Errorf("sent %q", sent)
+	}
+}
+
+// Three services down adds 24 to a coin's score but says nothing about the coin.
+func TestUnansweredChecksAreNotNews(t *testing.T) {
+	sent := 0
+	n := New("t", "1", "http://app", store.OpenTest(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n.http = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		sent++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}
+	prev := &token.Report{Address: "a", RiskScore: 8, Flags: []token.Flag{{Level: "amber", Title: "Young"}}}
+	n.TokenChanges(context.Background(), prev, &token.Report{Address: "a", RiskScore: 32, Flags: prev.Flags})
+	if sent != 0 {
+		t.Error("alerted about checks that had no answer")
+	}
+	worse := append([]token.Flag{{Level: "amber", Title: "Thin"}, {Level: "amber", Title: "Few holders"}}, prev.Flags...)
+	n.TokenChanges(context.Background(), prev, &token.Report{Address: "a", RiskScore: 24, Flags: worse})
+	if sent != 1 {
+		t.Errorf("two new warnings sent %d alerts, want 1", sent)
 	}
 }

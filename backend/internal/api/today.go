@@ -46,12 +46,19 @@ func todayInput(ctx context.Context, st *store.Store, uid int64, now time.Time) 
 	if err != nil {
 		return in, err
 	}
+	var reps []*engine.Report
 	for _, sym := range syms {
 		rep, err := st.LatestReport(ctx, sym)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return in, err
 		}
 		in.Assets = append(in.Assets, today.Asset{Symbol: sym, Report: rep}) // rep is nil until the first analysis
+		if rep != nil {
+			reps = append(reps, rep)
+		}
+	}
+	if err := present(ctx, st, now, reps...); err != nil {
+		return in, err
 	}
 
 	scored, err := st.LatestScored(ctx, syms)
@@ -62,11 +69,7 @@ func todayInput(ctx context.Context, st *store.Store, uid int64, now time.Time) 
 		if p.RealizedReturn == nil || p.ExitDate == nil {
 			continue
 		}
-		s := today.Scored{Symbol: p.Symbol, Signal: p.Signal, Date: *p.ExitDate, Method: p.Method, PUp: p.PUp, Return: *p.RealizedReturn}
-		if p.PBigger != nil && p.UsualMove != nil && p.BiggerBase != nil && p.SizeTested != nil {
-			s.Size = &engine.SizeView{PBigger: *p.PBigger, Usual: *p.UsualMove, Base: *p.BiggerBase, Tested: *p.SizeTested}
-		}
-		in.Scored = append(in.Scored, s)
+		in.Scored = append(in.Scored, today.Scored{Symbol: p.Symbol, Signal: p.Signal, Date: *p.ExitDate, Method: p.Method, PUp: p.PUp, Return: *p.RealizedReturn, Size: p.Size()})
 	}
 
 	tokens, err := tokenBriefs(ctx, st, uid)

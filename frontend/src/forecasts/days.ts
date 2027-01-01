@@ -28,17 +28,10 @@ export function pastDayShort(date: string, now: Date): string {
   return ago <= 0 ? 'today' : ago < 7 ? named(date, { weekday: 'short' }) : shortDay(date)
 }
 
-/** The next day this trades, not counting public holidays. */
-export function nextTradingDay(date: string, everyDay: boolean): string {
-  let t = at(date) + DAY
-  while (!everyDay && [0, 6].includes(new Date(t).getUTCDay())) t += DAY
-  return plain(t)
-}
-
 export interface Ahead { label: string; when: string; Start: string }
-const NEXT: Ahead = { label: 'Next day', when: 'by the next close', Start: 'By the next close' }
+const NEXT: Ahead = { label: 'Next day', when: 'on the next trading day', Start: 'On the next trading day' }
 
-/** What to call the day a day-ahead forecast is for. */
+/** What to call the day these day-ahead forecasts are for. Only a day we're sure of gets its name: see Subject.target. */
 export function dayAhead(targets: string[], now: Date): Ahead {
   const one = new Set(targets).size === 1 ? targets[0] : undefined
   const away = one ? daysBetween(localDate(now), one) : -1

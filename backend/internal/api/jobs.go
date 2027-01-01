@@ -84,6 +84,7 @@ func handleScanLatest(log *slog.Logger, st *store.Store) http.Handler {
 			serverError(log, w, r, err)
 			return
 		}
+		presentScan(res, time.Now())
 		respond(log, w, r, http.StatusOK, res)
 	})
 }
@@ -122,22 +123,22 @@ func handleModels(log *slog.Logger, models *pooled.Trainer, earn *earnings.Servi
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		respond(log, w, r, http.StatusOK, map[string]any{
 			"direction": models.DirSummaries(),
-			"training":  models.Progress(),
-			"earnings":  earn.Progress(),
+			"training":  trainingProgress(models),
+			"earnings":  earningsProgress(earn),
 		})
 	})
 }
 
 func handleRankings(log *slog.Logger, models *pooled.Trainer) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respond(log, w, r, http.StatusOK, models.Rankings())
+		respond(log, w, r, http.StatusOK, presentRankings(models.Rankings(), time.Now()))
 	})
 }
 
 func handleTrain(log *slog.Logger, models *pooled.Trainer, background Background) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if models.Progress().Running {
-			respondError(log, w, r, http.StatusConflict, "training already running")
+			respondError(log, w, r, http.StatusConflict, "The models are already training.")
 			return
 		}
 		background(func(ctx context.Context) {
@@ -146,14 +147,14 @@ func handleTrain(log *slog.Logger, models *pooled.Trainer, background Background
 			}
 		})
 		time.Sleep(startGrace)
-		respond(log, w, r, http.StatusAccepted, models.Progress())
+		respond(log, w, r, http.StatusAccepted, trainingProgress(models))
 	})
 }
 
 func handleBackfill(log *slog.Logger, earn *earnings.Service, background Background) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if earn == nil {
-			respondError(log, w, r, http.StatusConflict, "earnings history is switched off (EARNINGS_FROM=off)")
+			respondError(log, w, r, http.StatusConflict, "Earnings history is switched off on this server.")
 			return
 		}
 		background(func(ctx context.Context) {
@@ -162,22 +163,22 @@ func handleBackfill(log *slog.Logger, earn *earnings.Service, background Backgro
 			}
 		})
 		time.Sleep(startGrace)
-		respond(log, w, r, http.StatusAccepted, earn.Progress())
+		respond(log, w, r, http.StatusAccepted, earningsProgress(earn))
 	})
 }
 
 func handleStrategies(log *slog.Logger, strat *strategies.Service) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respond(log, w, r, http.StatusOK, map[string]any{"progress": strat.Progress(), "results": strat.Results(r.Context())})
+		respond(log, w, r, http.StatusOK, map[string]any{"progress": testsProgress(strat), "results": strat.Results(r.Context())})
 	})
 }
 
 func handleStrategyRun(log *slog.Logger, strat *strategies.Service) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := strat.Start(); err != nil {
-			respondError(log, w, r, http.StatusConflict, err.Error())
+			respondError(log, w, r, http.StatusConflict, "These tests are already running.")
 			return
 		}
-		respond(log, w, r, http.StatusAccepted, strat.Progress())
+		respond(log, w, r, http.StatusAccepted, testsProgress(strat))
 	})
 }

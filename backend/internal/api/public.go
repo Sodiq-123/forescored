@@ -150,16 +150,27 @@ func handlePublicRecordCSV(log *slog.Logger, cfg Config, trk *tracker.Tracker, l
 			return
 		}
 		num := func(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+		// Left empty where it wasn't forecast or recorded.
+		opt := func(f *float64) string {
+			if f == nil {
+				return ""
+			}
+			return num(*f)
+		}
+		yes := func(b *bool) string {
+			if b == nil {
+				return ""
+			}
+			return strconv.FormatBool(*b)
+		}
 		var buf bytes.Buffer
 		out := csv.NewWriter(&buf)
-		_ = out.Write([]string{"symbol", "horizon", "madeOn", "scoredOn", "signal", "status", "pUp", "return", "right", "method", "called", "pBigger", "usualMove", "sizeRight"})
+		_ = out.Write([]string{"symbol", "horizon", "madeOn", "scoredOn", "signal", "status", "pUp", "return", "right", "method", "called", "sizeChance", "sizeLimit", "sizeWarned", "sizePassed",
+			"class", "asOf", "usualRate", "sizeBase", "low", "high", "insideRange", "onClose"})
 		for _, f := range rec.Scored {
-			bigger, usual, sizeRight := "", "", "" // left empty without a size forecast
-			if f.SizeRight != nil {
-				bigger, usual, sizeRight = num(*f.PBigger), num(*f.UsualMove), strconv.FormatBool(*f.SizeRight)
-			}
 			_ = out.Write([]string{f.Symbol, f.Horizon, f.MadeOn, f.ScoredOn, f.Signal, f.Status, num(f.PUp), num(f.Return), strconv.FormatBool(f.Right),
-				strconv.Itoa(f.Method), strconv.FormatBool(f.Called), bigger, usual, sizeRight})
+				strconv.Itoa(f.Method), strconv.FormatBool(f.Called), opt(f.SizeChance), opt(f.SizeLimit), yes(f.SizeWarned), yes(f.SizePassed),
+				f.Class, f.AsOf, opt(f.UsualRate), opt(f.SizeBase), opt(f.Low), opt(f.High), yes(f.Inside), yes(f.OnClose)})
 		}
 		out.Flush()
 		if err := out.Error(); err != nil {

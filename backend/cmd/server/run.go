@@ -19,8 +19,10 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/model"
 	"github.com/sodiq/financial-market/backend/internal/news"
 	"github.com/sodiq/financial-market/backend/internal/pooled"
+	"github.com/sodiq/financial-market/backend/internal/standing"
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/strategies"
+	"github.com/sodiq/financial-market/backend/internal/tracker"
 )
 
 // options are the command-line flags. At most one job runs; with none the
@@ -118,8 +120,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		}
 	}
 	trainer := pooled.NewTrainer(eng.MatrixSource, st, engine.Universes, log)
+	trainer.Warn = eng
 	trainer.Config.Years = cfg.PooledYears
 	eng.Pooled = trainer
+	standings := &standing.Keeper{Store: st, Family: tracker.PublicAssets(), Log: log}
+	if err := standings.Load(ctx); err != nil {
+		log.Warn("direction tests", "err", err)
+	}
+	eng.Judge = standings
 	fund := fundamentals.NewService(st, cfg.SECUserAgent)
 	strat := &strategies.Service{Market: mkt, Fund: fund, Pooled: trainer, Store: st, Log: log}
 
@@ -140,5 +148,5 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		printReport(stdout, rep)
 		return nil
 	}
-	return serve(ctx, log, cfg, st, mkt, eng, trainer, fund, strat)
+	return serve(ctx, log, cfg, st, mkt, eng, trainer, fund, strat, standings)
 }

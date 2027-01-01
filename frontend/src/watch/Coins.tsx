@@ -11,6 +11,7 @@ const IDENTITY: Record<TokenBrief['identity'], string> = {
   different_project: 'Same ticker as a bigger coin',
   lookalike: 'Not the listed one',
   unlisted: 'Not listed on CoinGecko',
+  listed: 'Listed on CoinGecko',
   unknown: '',
 }
 
@@ -19,7 +20,7 @@ export function Coins({ coins, busy, onCheck, onRemove }: { coins: WatchedCoin[]
   return (
     <section className="wrap watch-coins">
       <h2 className="section-title">{coins.length > 1 ? 'Coins we check, not forecast' : 'A coin we check, not forecast'}</h2>
-      <p className="soft">There isn’t enough history to test a forecast for these. We check each one for danger at every update, and tell you if it gets worse.</p>
+      <p className="soft">There isn’t enough history to test a forecast for these. We check each one for known dangers at every update. A clean check doesn’t make a coin safe.</p>
       <ul className="plain-list">
         {coins.map(({ address, chain, brief: b }) => {
           const name = b?.name.trim() ?? `${address.slice(0, 6)}…`
@@ -27,7 +28,7 @@ export function Coins({ coins, busy, onCheck, onRemove }: { coins: WatchedCoin[]
             <li key={address}>
               <div className="watch-coin-top">
                 <h3><Link to={`/token/${address}`}>{name}</Link></h3>
-                <p className="watch-coin-says">{b ? b.verdict.split(' (')[0] : 'Not checked yet'}</p>
+                <p className="watch-coin-says">{b ? b.verdict.replace(/ \(.*/, ', still risky') : 'Not checked yet'}</p>
               </div>
               {b && b.top10 > 0 && (
                 <div className="watch-coin-own">
@@ -39,7 +40,7 @@ export function Coins({ coins, busy, onCheck, onRemove }: { coins: WatchedCoin[]
                 {b && <p>{coinPrice(b.priceUsd)} {b.change24h ? <span className="soft"><Move percent={b.change24h * 100} /> in 24h</span> : null}</p>}
                 {b && <p><span className="soft">Market cap</span> {usd(b.marketCap)}</p>}
                 {b && <p><span className="soft">Liquidity</span> {usd(b.liquidity)}</p>}
-                {b && <p>{b.reds} red, {b.ambers} amber</p>}
+                {b && <p>{b.reds} red, {b.ambers} amber{b.unchecked ? `, ${b.unchecked} unanswered` : ''}</p>}
               </div>
               <p className="watch-do sm">
                 <span className="soft">{b ? `${b.symbol} on ${b.chainLabel}` : chain}{b && IDENTITY[b.identity] && <>, <b>{IDENTITY[b.identity].toLowerCase().replace('coingecko', 'CoinGecko')}</b></>}{b && `, checked ${ago(b.checkedAt)}`}</span>

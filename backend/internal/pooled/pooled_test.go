@@ -301,3 +301,24 @@ func TestOldCryptoDirectionModelIsNotUsed(t *testing.T) {
 		t.Errorf("loaded %v", tr.DirSummaries())
 	}
 }
+
+// A status given by older, easier rules must not show as passed until the model
+// has been tested again, and that shouldn't wait for the monthly training.
+func TestModelsJudgedByOlderRulesAreLeftOut(t *testing.T) {
+	was := `{"universe":"crypto","horizon":"1w","validation":{"status":"validated"}}`
+	now := fmt.Sprintf(`{"universe":"crypto","horizon":"1m","live":[{"symbol":"BTC-USD"}],"validation":{"status":"weak","rules":%d}}`, rankRules)
+	dir := []byte(`{"pool":"equity","horizon":"1d","trainedAt":"` + time.Now().Format(time.RFC3339) + `"}`)
+	tr := NewTrainer(nil, savedModels{"dir": {dir}, "rank": {[]byte(was), []byte(now)}, "warn": {[]byte(`{"pool":"equity","horizon":"1d"}`)}}, nil, slog.New(slog.DiscardHandler))
+	if r := tr.Rankings(); len(r) != 1 || r[0].Horizon != "1m" {
+		t.Errorf("rankings loaded: %+v", r)
+	}
+	if len(tr.Warnings()) != 0 || tr.Age() < 24*365*time.Hour {
+		t.Errorf("%d warning models, age %v: they should be trained again at once", len(tr.Warnings()), tr.Age())
+	}
+	if r := tr.RanksFor("BTC-USD"); len(r) != 1 || !r[0].Current() {
+		t.Errorf("its place: %+v", r)
+	}
+	if tr = NewTrainer(nil, savedModels{"dir": {dir}, "rank": {[]byte(now)}}, nil, slog.New(slog.DiscardHandler)); tr.Age() > time.Hour {
+		t.Errorf("nothing is outdated, yet age %v", tr.Age())
+	}
+}

@@ -68,29 +68,23 @@ func (t *Tracker) Resolve(ctx context.Context) (int, error) {
 }
 
 // outcome is how a forecast turned out: the day its horizon ended and the
-// return to that day's close. ok is false while that close isn't known.
+// return to that day's close. ok is false while either close isn't known.
 func outcome(ser *market.Series, p store.Prediction) (exit string, r float64, ok bool) {
 	// Locate the bar the prediction was made on (last bar ≤ as_of).
 	i := sort.Search(len(ser.Bars), func(k int) bool { return ser.Bars[k].Date > p.AsOf }) - 1
-	if i < 0 || i+p.Bars >= len(ser.Bars) || !final(ser, i+p.Bars) {
+	if i < 0 || i+p.Bars >= len(ser.Bars) || !ser.Final(i) || !ser.Final(i+p.Bars) {
 		return "", 0, false
+	}
+	// A coin trades every day, so its horizon ends on a known one. With a day
+	// missing from the prices, counting bars would end on another.
+	if p.Class == string(market.ClassCrypto) {
+		d, err := time.Parse(time.DateOnly, p.AsOf)
+		if err != nil || ser.Bars[i].Date != p.AsOf || ser.Bars[i+p.Bars].Date != d.AddDate(0, 0, p.Bars).Format(time.DateOnly) {
+			return "", 0, false
+		}
 	}
 	// Both prices from the current (consistently adjusted) series.
 	return ser.Bars[i+p.Bars].Date, ser.Bars[i+p.Bars].Close/ser.Bars[i].Close - 1, true
-}
-
-// final reports whether bar i's close can't change any more: a later bar
-// exists, or the history was fetched after that day ended at the exchange.
-// Scores are kept, so a day still in progress has to wait.
-func final(ser *market.Series, i int) bool {
-	if i < len(ser.Bars)-1 {
-		return true
-	}
-	loc, err := time.LoadLocation(ser.Meta.Timezone) // "" is UTC
-	if err != nil {
-		loc = time.FixedZone("exchange", ser.Meta.GMTOffset)
-	}
-	return ser.Bars[i].Date < ser.FetchedAt.In(loc).Format("2006-01-02")
 }
 
 type Stats struct {
@@ -103,12 +97,14 @@ type Stats struct {
 }
 
 // counted says which forecasts the record is made of.
-const counted = "Each asset and horizon counts once per trading day, using the first forecast made on that day's prices, so running the analysis again can't replace a bad call."
+const counted = "Each asset and horizon counts once per trading day, using the first forecast made from that day's closing price, so running the analysis again can't replace a bad call. Until 31 December 2026 a forecast could also be made while the day was still trading."
 
-// Record is the live track record. Forecasts made by the current rules are in
-// Current; everything else down to ByStatus covers the first method only.
+// Record is the live track record. Methods judges every method on its own.
+// Forecasts made by the current rules are also in Current; everything from Total
+// to ByStatus covers the first method only.
 type Record struct {
-	Counted     string             `json:"counted"` // which forecasts count, in one sentence
+	Counted     string             `json:"counted"` // which forecasts count
+	Methods     []MethodRecord     `json:"methods"` // newest first
 	Current     CurrentRecord      `json:"current"`
 	Total       int                `json:"total"`
 	Open        int                `json:"open"`
@@ -149,7 +145,7 @@ func (t *Tracker) summarise(ctx context.Context, only map[string]bool) (*Record,
 	}
 	first, now := splitMethods(res)
 	firstOpen, nowOpen := splitMethods(open)
-	rec := &Record{Counted: counted, Current: currentRecord(now, nowOpen), Total: len(first), Open: len(firstOpen), Pending: open[:min(len(open), pendingShown)]}
+	rec := &Record{Counted: counted, Methods: judge(res, open), Current: currentRecord(now, nowOpen), Total: len(first), Open: len(firstOpen), Pending: open[:min(len(open), pendingShown)]}
 	group := func(key func(store.Prediction) string, prob func(store.Prediction) float64) map[string]Stats {
 		acc := map[string][]store.Prediction{}
 		for _, p := range first {

@@ -22,7 +22,7 @@ export function Supply({ holders, symbol }: { holders: NonNullable<TokenReport['
       <figcaption className="wrap sm soft">
         All of {symbol}, to scale. {wallets > 0 && <>{wallets === 1 ? 'The solid slab is the largest wallet. ' : `Solid slabs are the ${wallets} largest wallets. `}</>}
         {slabs.some((s) => s.owner === 'pool' || s.owner === 'locked') && 'Striped ones are trading pools and locked coins. '}
-        A large wallet can belong to the team, an exchange or one person.
+        A large wallet can belong to the team, an exchange or one person, and one person can have several wallets.
       </figcaption>
     </figure>
   )

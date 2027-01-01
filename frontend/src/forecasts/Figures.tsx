@@ -1,4 +1,6 @@
 /** Small pieces of a forecast as text. */
+import { chanceShort } from './howOften'
+
 const one = (percent: number) => Math.abs(percent).toFixed(1)
 
 /** ▲ or ▼ that a screen reader says as a word. */
@@ -15,5 +17,5 @@ export function Move({ percent }: { percent: number }) {
 /** A chance with what it usually is, so nobody has to know what's normal. */
 export function Chance({ chance, usual }: { chance?: number; usual?: number }) {
   if (chance == null) return <>–</>
-  return <>{Math.round(chance * 100)}%{usual != null && <span className="usually"> usually {Math.round(usual * 100)}%</span>}</>
+  return <>{chanceShort(chance)}{usual != null && <span className="usually"> usually {Math.round(usual * 100)}%</span>}</>
 }

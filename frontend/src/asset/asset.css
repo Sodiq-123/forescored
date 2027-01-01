@@ -4,6 +4,7 @@
 .asset-price { font-size: 24px; line-height: 40px; }
 .asset-when { margin-left: auto; }
 .asset-says { font-size: 20px; line-height: 28px; margin-top: 4px; max-width: 46em; text-wrap: pretty; }
+.asset-big-move { margin-top: 4px; max-width: 46em; text-wrap: pretty; }
 .asset-notice { margin-top: 12px; max-width: 62em; text-wrap: pretty; }
 .asset-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px 32px; flex-wrap: wrap; margin-top: 20px; }
 .asset-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 24px; }
@@ -98,3 +99,6 @@
 }
 @media (max-width: 480px) { .earlier-list.wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 350px) { .earlier-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.asset-loss { max-width: 760px; line-height: 1.6; }
+.asset-loss input { width: 9em; min-height: 32px; height: 32px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0; background: none; font: inherit; color: inherit; }

@@ -7,8 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sodiq/financial-market/backend/internal/earnings"
 	"github.com/sodiq/financial-market/backend/internal/features"
+	"github.com/sodiq/financial-market/backend/internal/market"
 	"github.com/sodiq/financial-market/backend/internal/model"
+	"github.com/sodiq/financial-market/backend/internal/vol"
 )
 
 // EarningsInfo is everything the report says about earnings.
@@ -25,6 +28,13 @@ type EarningsInfo struct {
 	DriftBeat   *float64       `json:"driftBeat,omitempty"` // avg 20-bar return after the reaction, beats
 	DriftMiss   *float64       `json:"driftMiss,omitempty"`
 	CoveredFrom string         `json:"coveredFrom,omitempty"`
+
+	// CheckedTo is the last day up to which its reports are known. After it, no
+	// report on record doesn't mean that none is due. "" when nothing ahead is known.
+	CheckedTo string `json:"checkedTo,omitempty"`
+
+	reacts  []vol.Reaction // of every past report
+	company bool           // it reports earnings, whether or not we have its dates
 }
 
 type EarningsNext struct {
@@ -32,6 +42,11 @@ type EarningsNext struct {
 	Time        string   `json:"time"`
 	BarsAway    int      `json:"barsAway"`
 	EPSForecast *float64 `json:"epsForecast,omitempty"`
+
+	// Estimated: nobody has confirmed the date lately. It is the one Nasdaq
+	// listed on the day ListedOn, or without that, the date of last year's report.
+	Estimated bool   `json:"estimated,omitempty"`
+	ListedOn  string `json:"listedOn,omitempty"`
 }
 
 type EarningsPast struct {
@@ -64,7 +79,7 @@ func ptr(x float64) *float64 {
 }
 
 func buildEarnings(p *prepared, coveredFrom string) EarningsInfo {
-	info := EarningsInfo{Covered: p.covered, CoveredFrom: coveredFrom, History: []EarningsPast{}}
+	info := EarningsInfo{Covered: p.covered, CoveredFrom: coveredFrom, CheckedTo: p.checkedTo, History: []EarningsPast{}, company: p.class == market.ClassEquity}
 	switch {
 	case !p.covered:
 		info.Note = "No earnings calendar for this instrument (only US-listed companies, including ADRs, are covered)."
@@ -83,23 +98,31 @@ func buildEarnings(p *prepared, coveredFrom string) EarningsInfo {
 	var reacts, beatDrift, missDrift []float64
 	var reported, beats int
 	isReact := map[int]bool{}
-	for _, ev := range p.events {
-		b0, r, ok := features.ReactionBars(dates, features.EarningsEvent{Date: ev.Date, Time: ev.Time})
+	timed := make([]features.EarningsEvent, len(p.events))
+	for i, ev := range p.events {
+		timed[i] = features.EarningsEvent{Date: ev.Date, Time: ev.Time}
+	}
+	timed = features.SettleTimes(dates, c, timed)
+	for i, ev := range p.events {
+		b0, r, ok := features.ReactionBars(dates, timed[i])
 		// Next is the first report the price hasn't reacted to yet. That can be
 		// last night's: the coming bar still holds the jump, whether or not
 		// the result is already out. (Live, a report due today also counts
 		// until its result arrives.)
 		if r >= n || (p.asOf == "" && ev.Date >= today && math.IsNaN(ev.EPS)) {
 			if info.Next == nil && ev.Date <= horizonEnd {
-				k := features.WeekdaysBetween(dates[n-1], ev.Date)
-				if ev.Time != "pre" {
+				k := market.US.Between(dates[n-1], ev.Date)
+				if timed[i].Time != "pre" {
 					k++
 				}
 				info.Next = &EarningsNext{Date: ev.Date, Time: ev.Time, BarsAway: k, EPSForecast: ptr(ev.Forecast)}
+				if ev.Stale {
+					info.Next.Estimated, info.Next.ListedOn = true, ev.Listed
+				}
 			}
 			continue
 		}
-		if !ok {
+		if !ok || ev.Stale { // a passed date nobody has confirmed isn't a report that happened
 			continue
 		}
 		past := EarningsPast{Date: ev.Date, Time: ev.Time, EPS: ptr(ev.EPS), Forecast: ptr(ev.Forecast), SurprisePct: ptr(ev.SurprisePct), Reaction: c[r]/c[b0] - 1}
@@ -107,6 +130,7 @@ func buildEarnings(p *prepared, coveredFrom string) EarningsInfo {
 			isReact[k] = true
 		}
 		reacts = append(reacts, math.Log(c[r]/c[b0]))
+		info.reacts = append(info.reacts, vol.Reaction{Before: b0, After: r})
 		if r+20 < n {
 			d := c[r+20]/c[r] - 1
 			past.Drift20 = &d
@@ -156,10 +180,65 @@ func buildEarnings(p *prepared, coveredFrom string) EarningsInfo {
 	if len(info.History) > 12 {
 		info.History = info.History[:12]
 	}
-	if info.Note == "" && info.Next == nil {
-		info.Note = "No upcoming report in the next ~6 weeks of the calendar."
+	if info.Next == nil {
+		if d := expectedReport(p.events, dates[n-1]); d > info.CheckedTo {
+			k := market.US.Between(dates[n-1], d)
+			if at := features.SettleTimes(dates, c, append(timed, features.EarningsEvent{Date: d})); at[len(timed)].Time != "pre" {
+				k++
+			}
+			info.Next = &EarningsNext{Date: d, Time: "unknown", BarsAway: k, Estimated: true}
+		}
+	}
+	if info.Note == "" && (info.Next == nil || info.Next.Estimated) {
+		info.Note = "We couldn't check for upcoming reports."
+		if info.CheckedTo != "" {
+			info.Note = fmt.Sprintf("No report is listed up to %s.", longDay(info.CheckedTo))
+		}
+		info.Note += estimate(info.Next)
 	}
 	return info
+}
+
+// expectedReport estimates the next report's date from last year's, on the same
+// weekday, or returns "". Of 53,000 reports since 2024, 94% had one to go by,
+// which was right to the day for 40% and within a week for 91%.
+func expectedReport(evs []earnings.Event, last string) string {
+	latest := ""
+	for _, ev := range evs {
+		if ev.Date <= last {
+			latest = ev.Date
+		}
+	}
+	for _, ev := range evs {
+		d := addDays(ev.Date, 364)
+		if ev.Date > last || d < addDays(last, -14) || d < addDays(latest, 45) {
+			continue // that quarter's report is out
+		}
+		if d <= last {
+			return "" // it is late, or came out unseen: naming the one after would mislead
+		}
+		return d
+	}
+	return ""
+}
+
+// estimate says where an unconfirmed date comes from.
+func estimate(n *EarningsNext) string {
+	switch {
+	case n == nil || !n.Estimated:
+		return ""
+	case n.ListedOn != "":
+		return fmt.Sprintf(" When we last could, on %s, the next was listed for %s. It may have moved.", longDay(n.ListedOn), longDay(n.Date))
+	}
+	return fmt.Sprintf(" Going by last year's date, the next is around %s.", longDay(n.Date))
+}
+
+func longDay(d string) string {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return d
+	}
+	return t.Format("2 January 2006")
 }
 
 func mean(x []float64) float64 {
@@ -170,37 +249,50 @@ func mean(x []float64) float64 {
 	return s / float64(len(x))
 }
 
-// applyEarnings adjusts one horizon for a report that falls inside it:
-// widen the forecast range by the stock's typical earnings jump, cap
-// short-horizon signals at plain BUY/SELL and halve position size. Technical
-// edges are measured mostly on non-event days and don't survive a binary
-// event intact.
+// applyEarnings adjusts one horizon for a report that falls inside it: it caps
+// short-horizon signals at plain BUY/SELL and says how far the range was
+// widened (see package vol). Technical edges are measured mostly on ordinary
+// days and don't survive a report intact.
 //
-// The widening adds the whole past reaction (rms) to the horizon's normal
-// variance. Checked on 35,000 past reports (cmd/earncheck): its 80% ranges
-// held 82% of actual moves; a leaner version that let the report day replace
-// an ordinary day held only 76%, so this one stays (DECISIONS §8.14). It returns
-// the factor to widen by (1 = unchanged).
-func applyEarnings(hf *HorizonForecast, info EarningsInfo, dailyVol float64) float64 {
-	f := 1.0
-	if info.Next == nil || info.Next.BarsAway > hf.Bars || info.Next.BarsAway < 1 {
-		if hf.Bars >= 252 && info.Covered {
-			hf.EarningsNote = "This horizon spans about four quarterly earnings reports."
+// Where we couldn't check for a report it says so. An estimated date inside the
+// horizon counts as a report; one outside, or none, can't rule a report out.
+func applyEarnings(hf *HorizonForecast, info EarningsInfo, widened float64) {
+	known := info.Next != nil && !info.Next.Estimated
+	if info.company && !known && hf.Bars < 252 && hf.TargetDate > info.CheckedTo {
+		hf.EarningsUnchecked = true
+		if hf.Size != nil {
+			hf.Size.Unchecked = true
 		}
-		return f
+		switch {
+		case !info.Covered:
+			hf.EarningsNote = "We have no earnings dates for this company, so a report could be due before then."
+		case info.CheckedTo != "":
+			hf.EarningsNote = fmt.Sprintf("We could only check for earnings reports up to %s.", longDay(info.CheckedTo)) + estimate(info.Next)
+		default:
+			hf.EarningsNote = "We couldn't check whether an earnings report is due before then." + estimate(info.Next)
+		}
+		if hf.Range != nil && hf.Range.Shown && info.Covered {
+			hf.Range.Note += " In those tests the earnings dates were known. This time we couldn't check them."
+		}
+	}
+	if info.Next == nil || info.Next.BarsAway > hf.Bars || info.Next.BarsAway < 1 || hf.Bars >= 252 && !known {
+		if hf.Bars >= 252 && info.Covered {
+			hf.EarningsNote = "A year holds about four earnings reports."
+		}
+		return
 	}
 	hf.EarningsInside = true
-	hf.EarningsNote = fmt.Sprintf("Earnings on %s (%s) fall inside this horizon.", info.Next.Date, timingLabel(info.Next.Time))
-	if info.Reactions >= 4 && dailyVol > 0 {
-		f = math.Sqrt(1 + info.RMSMove*info.RMSMove/(dailyVol*dailyVol*float64(hf.Bars)))
-		hf.EarningsNote += fmt.Sprintf(" Past reports moved the stock ±%.1f%% on average (vs ±%.1f%% on a normal day), so the forecast range is widened %.0f%%.",
-			100*info.AvgAbsMove, 100*info.NormalMove, 100*(f-1))
+	if !hf.EarningsUnchecked {
+		hf.EarningsNote = fmt.Sprintf("An earnings report is due before then, on %s (%s).", info.Next.Date, timingLabel(info.Next.Time))
+	}
+	if widened > 1 {
+		hf.EarningsNote += fmt.Sprintf(" Past reports moved the price ±%.1f%% on average, against ±%.1f%% on a normal day, so the range is %.0f%% wider.",
+			100*info.AvgAbsMove, 100*info.NormalMove, 100*(widened-1))
 	}
 	if hf.Bars <= 5 && strings.HasPrefix(hf.Signal, "STRONG ") {
 		hf.Signal = strings.TrimPrefix(hf.Signal, "STRONG ")
-		hf.StatusNote += " No longer counted as a strong lean, because an earnings report falls inside the horizon."
+		hf.StatusNote += " No longer counted as a strong lean, because of the earnings report."
 	}
-	return f
 }
 
 func timingLabel(t string) string {

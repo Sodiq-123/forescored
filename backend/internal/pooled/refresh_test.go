@@ -13,7 +13,7 @@ func TestRefreshWaitsForARunningTraining(t *testing.T) {
 	waitTick = time.Millisecond
 	defer func() { waitTick = old }()
 
-	tr := &Trainer{dir: map[string]*DirModel{}, size: map[string]*SizeModel{}}
+	tr := &Trainer{dir: map[string]*DirModel{}, warn: map[string]*WarnModel{}}
 	tr.setProg(func(p *Progress) { p.Running = true })
 	done := make(chan error, 1)
 	go func() { done <- tr.Refresh(context.Background(), time.Hour) }()
@@ -24,7 +24,7 @@ func TestRefreshWaitsForARunningTraining(t *testing.T) {
 	}
 	tr.mu.Lock()
 	tr.dir["stocks/1d"] = &DirModel{TrainedAt: time.Now()}
-	tr.size["stocks/1d"] = &SizeModel{}
+	tr.warn["stocks/1d"] = &WarnModel{}
 	tr.prog.Running = false
 	tr.mu.Unlock()
 	select {

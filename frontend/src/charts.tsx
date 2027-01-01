@@ -64,7 +64,7 @@ export function PriceChart({ report, targets }: { report: Report; targets?: Reco
       vol.setData(c.dates.map((d, i) => ({ time: ts(d), value: c.volume[i], color: alpha(p.ink, c.close[i] >= c.open[i] ? 0.14 : 0.32) })))
     }
     if (targets) {
-      for (const [k, title] of [['p90', '1 in 10 above'], ['p50', 'middle'], ['p10', '1 in 10 below']]) {
+      for (const [k, title] of [['p90', 'top of the range'], ['p50', 'middle'], ['p10', 'bottom of the range']]) {
         if (targets[k]) candles.createPriceLine({ price: targets[k], color: p.ink, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title })
       }
     }

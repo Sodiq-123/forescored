@@ -2,14 +2,15 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 
 	"github.com/sodiq/financial-market/backend/internal/earnings"
 	"github.com/sodiq/financial-market/backend/internal/features"
 	"github.com/sodiq/financial-market/backend/internal/market"
+	"github.com/sodiq/financial-market/backend/internal/say"
 )
 
 // prepared is everything derived from data before modelling.
@@ -21,8 +22,10 @@ type prepared struct {
 	benchmark string
 	mat       *features.Matrix
 	events    []earnings.Event
-	covered   bool // symbol is within the earnings calendar's coverage
+	covered   bool   // symbol is within the earnings calendar's coverage
+	checkedTo string // the last day up to which its reports are known; "" when nothing ahead is
 	warnings  []string
+	final     bool // the last bar's close can't change any more
 }
 
 // prepare loads the asset, its benchmark, macro series, crypto sentiment and
@@ -33,7 +36,10 @@ type prepared struct {
 // that date, so every model trains only on what was known then. External
 // series need no cutting because every feature is causal (each row only reads
 // data dated on or before it). Earnings results published later are hidden.
-func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf string) (*prepared, error) {
+//
+// onClose drops a bar that is still in progress, so that what comes out rests on
+// closes that can't change any more.
+func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf string, onClose bool) (*prepared, error) {
 	ser, err := e.Market.Series(ctx, symbol, force)
 	if err != nil {
 		return nil, err
@@ -42,17 +48,25 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 	if asOf != "" {
 		cut := sort.Search(len(ser.Bars), func(i int) bool { return ser.Bars[i].Date > asOf })
 		if cut == 0 {
-			return nil, fmt.Errorf("%s has no data on or before %s", symbol, asOf)
+			return nil, say.Errorf("%s has no prices from %s or earlier. Its first are from %s.", symbol, longDay(asOf), longDay(ser.Bars[0].Date))
 		}
 		trunc := *ser
 		trunc.Bars = ser.Bars[:cut:cut]
 		trunc.Meta.Price = trunc.Bars[cut-1].Close
 		ser = &trunc
 	}
-	if len(ser.Bars) < 300 {
-		return nil, fmt.Errorf("%s has only %d daily bars; at least 300 are needed for a meaningful analysis", symbol, len(ser.Bars))
+	if i := ser.LastFinal(); onClose && i < len(ser.Bars)-1 {
+		trunc := *ser
+		trunc.Bars = ser.Bars[: i+1 : i+1]
+		if i >= 0 {
+			trunc.Meta.Price = trunc.Bars[i].Close
+		}
+		ser = &trunc
 	}
-	p := &prepared{asOf: asOf, ser: ser, full: full, class: ser.Meta.Class}
+	if len(ser.Bars) < 300 {
+		return nil, tooFew(symbol, len(ser.Bars), asOf)
+	}
+	p := &prepared{asOf: asOf, ser: ser, full: full, class: ser.Meta.Class, final: onClose || ser.Final(len(ser.Bars)-1)}
 	if p.class == market.ClassUnknown && market.IsCrypto(symbol) {
 		p.class = market.ClassCrypto
 		ser.Meta.Class = p.class
@@ -67,7 +81,8 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 		mu.Lock()
 		defer mu.Unlock()
 		if err != nil {
-			p.warnings = append(p.warnings, fmt.Sprintf("Could not load %s (%v); related features were skipped.", sym, err))
+			e.Log.Warn("input left out", "symbol", symbol, "input", sym, "err", err)
+			p.warnings = append(p.warnings, "Some of the market prices we compare it with couldn't be fetched, so they were left out.")
 			return
 		}
 		assign(s)
@@ -91,7 +106,8 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				p.warnings = append(p.warnings, "Crypto Fear & Greed index unavailable: "+err.Error())
+				p.warnings = append(p.warnings, fearGreedMissing)
+				e.Log.Warn("fear and greed index", "err", err)
 				return
 			}
 			in.FearGreed = fg
@@ -103,7 +119,7 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				p.warnings = append(p.warnings, "Perpetual-futures funding history unavailable for this coin; that input was skipped.")
+				p.warnings = append(p.warnings, fundingMissing)
 				return
 			}
 			in.Funding = fd
@@ -111,6 +127,7 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 	}
 	wg.Wait()
 	sort.Strings(p.warnings) // the fetches finish in any order
+	p.warnings = slices.Compact(p.warnings)
 	// A cancelled run fails every fetch above. Those are normally survivable, so
 	// without this it would go on to produce a forecast missing most inputs.
 	if err := ctx.Err(); err != nil {
@@ -123,6 +140,9 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 			hideLaterResults(evs, asOf)
 		}
 		p.events, p.covered = evs, covered
+		if covered {
+			p.checkedTo = e.Earnings.CheckedTo(ctx, ser.Bars[len(ser.Bars)-1].Date, calendarDays)
+		}
 		if from := e.Earnings.CoveredFrom(); covered && from != "" {
 			ei := &features.EarningsInput{CoveredFrom: from}
 			for _, ev := range evs {
@@ -150,7 +170,7 @@ func hideLaterResults(evs []earnings.Event, asOf string) {
 
 // MatrixSource adapts prepare for the pooled-model trainer.
 func (e *Engine) MatrixSource(ctx context.Context, symbol string) (*features.Matrix, *market.Series, error) {
-	p, err := e.prepare(ctx, symbol, false, "")
+	p, err := e.prepare(ctx, symbol, false, "", false)
 	if err != nil {
 		return nil, nil, err
 	}

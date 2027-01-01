@@ -88,7 +88,7 @@ export function Field({ subject, dates, closes, horizon, onTry, ref }: Props) {
     <div className="asset-field" ref={box} style={{ height: drawing?.height ?? 400 }} role="group" aria-label="Forecast">
       <div ref={el} className="asset-stage" />
       {drawing?.labels.map((l) => <span key={l.index} className="field-label soft" style={{ left: l.left, top: l.top }}>{l.text}</span>)}
-      {nothing && <p className="field-nothing" style={{ fontSize: nothing.size, left: nothing.left, top: nothing.top }}>{NOTHING_WRITTEN}</p>}
+      {nothing && <p className="field-nothing" style={{ fontSize: nothing.size, left: nothing.left, top: nothing.top }}>{subject.ranOut?.[horizon] != null ? 'Run out' : NOTHING_WRITTEN}</p>}
       <span ref={tag} className={tried ? 'field-tag' : 'field-tag soft'} hidden={!!nothing} aria-hidden="true">
         {tried ? <><b>{tried.price}</b> <Move percent={tried.percent} /></> : <>Pull{!phone && <svg viewBox="0 0 16 10"><path d="M0 5h14M10 1l4 4-4 4" /></svg>}</>}
       </span>

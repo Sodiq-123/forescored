@@ -78,6 +78,15 @@ func flag(r *Report, title string) *Flag {
 	return nil
 }
 
+func gap(r *Report, title string) *Gap {
+	for i, g := range r.Unchecked {
+		if strings.Contains(g.Title, title) {
+			return &r.Unchecked[i]
+		}
+	}
+	return nil
+}
+
 func report(t *testing.T, a apis) *Report {
 	t.Helper()
 	rep, err := fakeService(t, a).Report(context.Background(), evmToken)
@@ -96,11 +105,11 @@ func TestContractCheckDownIsNotSafe(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rep := report(t, apis{"api.dexscreener.com": dexScreener, "api.gopluslabs.io": gp})
-			if !rep.ContractUnchecked || strings.HasPrefix(rep.Verdict, "Fewer") || rep.RiskScore < elevatedScore {
+			if !rep.ContractUnchecked || rep.Verdict == mildest || rep.RiskScore < elevatedScore {
 				t.Errorf("verdict %q score %d unchecked %v", rep.Verdict, rep.RiskScore, rep.ContractUnchecked)
 			}
-			if flag(rep, "Contract not checked") == nil {
-				t.Errorf("missing flag: %+v", rep.Flags)
+			if gap(rep, "The coin's rules") == nil {
+				t.Errorf("missing from the list: %+v", rep.Unchecked)
 			}
 		})
 	}
@@ -115,18 +124,18 @@ func TestMissingContractFieldsAreNotGreen(t *testing.T) {
 	if f := flag(rep, "Trading can be paused"); f == nil || f.Level != "red" {
 		t.Errorf("a pause power with an unknown owner is a danger: %+v", f)
 	}
-	if f := flag(rep, "Selling couldn't be tested"); f == nil {
+	if gap(rep, "Whether you could sell it") == nil {
 		t.Error("an untested sell must be mentioned")
 	}
 
-	rep = report(t, apis{"api.dexscreener.com": dexScreener, "api.gopluslabs.io": goPlus(`"is_open_source":"1","is_honeypot":"0","owner_address":""`)})
+	rep = report(t, apis{"api.dexscreener.com": dexScreener, "api.gopluslabs.io": goPlus(`"is_open_source":"1","is_honeypot":"0","owner_address":"","hidden_owner":"0","can_take_back_ownership":"0","is_proxy":"0"`)})
 	if f := flag(rep, "Ownership renounced"); f == nil || f.Level != "green" {
 		t.Errorf("an empty owner means none: %+v", rep.Flags)
 	}
 
 	sol := &Report{Address: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"}
 	s := fakeService(t, apis{"api.gopluslabs.io": goPlus(`"holder_count":"10"`)})
-	if err := s.security(context.Background(), sol, "solana", nil, false); err != nil {
+	if err := s.security(context.Background(), sol, "solana", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range sol.Flags {
@@ -146,7 +155,7 @@ func TestIdentityWhenListingsFail(t *testing.T) {
 		}
 		return coinGecko(r)
 	}})
-	if flag(rep, "Not listed") != nil || flag(rep, identityUnchecked) == nil || rep.Brief().Identity != "unknown" {
+	if gap(rep, "Whether this is the real BRETT") == nil || rep.Brief().Identity != identityUnknown {
 		t.Errorf("identity %q flags %+v", rep.Brief().Identity, rep.Flags)
 	}
 	rep = report(t, apis{"api.dexscreener.com": dexScreener, "api.gopluslabs.io": healthy, "api.coingecko.com": coinGecko})

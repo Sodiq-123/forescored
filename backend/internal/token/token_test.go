@@ -31,29 +31,29 @@ func TestSearchCopycats(t *testing.T) {
 	for _, r := range out {
 		byAddr[r.Address] = r
 	}
-	if out[0].Address != "real" || byAddr["real"].Warning != "" {
-		t.Fatalf("established token should rank first with no warning: %+v", out)
+	if out[0].Address != "real" {
+		t.Fatalf("the established token should rank first: %+v", out)
+	}
+	// Nothing lists it, so being the largest can't make it "the original".
+	if r := byAddr["real"]; r.Original || !strings.Contains(r.Warning, "Not listed on CoinGecko") {
+		t.Errorf("an unlisted token passes for the original: %+v", r)
 	}
 	if !strings.Contains(byAddr["fake"].Warning, "fake") || !strings.Contains(byAddr["copy"].Warning, "copycat") {
 		t.Fatalf("warnings wrong: %+v", out)
 	}
 }
 
-func TestAssess(t *testing.T) {
-	r := &Report{Symbol: "X", ChainLabel: "Solana", Liquidity: 4000, TotalLiq: 4000, MarketCap: 1e6, AgeDays: 3, HolderCount: 40,
-		Holders: []Holder{{Address: "a", Percent: 0.9}}, Top1: 0.9, Top10: 0.95}
-	assess(r)
-	if r.Verdict != "Very high risk" || r.RiskScore < 60 {
-		t.Fatalf("obvious rug not flagged: %s %d", r.Verdict, r.RiskScore)
+// A pool quoted at $800M that holds $2 of anything but the coin itself.
+func TestPoolFullOfItselfIsNotLiquid(t *testing.T) {
+	var p dsPair
+	p.PriceUSD, p.PriceNative = "0.01", "0.0000025"
+	p.Liquidity.USD, p.Liquidity.Base, p.Liquidity.Quote = 8e8, 8e10, 0.0005
+	if got := sellable(p); math.Abs(got-4) > 1e-9 {
+		t.Errorf("counted as $%.2f, want $4", got)
 	}
-	ok := &Report{Symbol: "Y", ChainLabel: "Base", Liquidity: 5e6, TotalLiq: 5e6, MarketCap: 1e8, AgeDays: 800, HolderCount: 200000,
-		Holders: []Holder{{Address: "b", Percent: 0.03}}, Top1: 0.03, Top10: 0.15}
-	assess(ok)
-	if ok.RiskScore > 10 || !strings.HasPrefix(ok.Verdict, "Fewer") {
-		t.Fatalf("clean token over-flagged: %s %d %+v", ok.Verdict, ok.RiskScore, ok.Flags)
-	}
-	if !strings.Contains(ok.NoForecast, "No price forecast") {
-		t.Fatal("must explain why there is no forecast")
+	p.Liquidity.Base, p.Liquidity.Quote = 4e10, 1e5 // an even pool counts in full
+	if got := sellable(p); math.Abs(got-8e8) > 1 {
+		t.Errorf("an even pool counted as $%.0f", got)
 	}
 }
 

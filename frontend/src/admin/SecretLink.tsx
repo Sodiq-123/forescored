@@ -10,7 +10,7 @@ export function SecretLink({ link, children }: { link: string; children: ReactNo
     setTimeout(() => setDone(false), 1500)
   })
   return (
-    <div className="night admin-secret">
+    <div className="admin-secret">
       <p>{children}</p>
       <code>{link}</code>
       <button className="slab-go alone" onClick={copy}>{done ? 'Copied' : 'Copy the link'}</button>

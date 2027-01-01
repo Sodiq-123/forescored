@@ -1,8 +1,8 @@
-.forecasts { position: relative; --columns: 104px var(--price) var(--change) minmax(320px, 1fr) 132px 120px; }
-.forecasts.calls { --columns: 104px var(--price) var(--change) minmax(320px, 1fr) 132px 120px 64px; }
+.forecasts { position: relative; --columns: 104px var(--price) var(--change) minmax(320px, 1fr) 132px 96px; }
+.forecasts.calls { --columns: 104px var(--price) var(--change) minmax(320px, 1fr) 132px 96px 168px; }
 .forecasts.plain { --columns: 104px var(--price) var(--change) minmax(0, 1fr); }
 .forecasts.example { --columns: 124px 84px minmax(300px, 1fr) 152px; }
-.forecasts:not(.calls) .way, .forecasts.plain :is(.bigger, .chance-up, .way) { display: none; }
+.forecasts:not(.calls) .way, .forecasts.plain :is(.bigger, .big-means, .way) { display: none; }
 .forecasts .horizon { padding-top: 8px; }
 .forecasts .horizon.inline { position: absolute; z-index: 2; top: 10px; padding: 0; }
 .forecasts .horizon.inline button { height: 32px; }
@@ -23,24 +23,25 @@
 .forecast-row .name > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; hyphens: auto; }
 a.name::before { content: ''; position: absolute; left: 0; width: 260px; top: 0; bottom: 0; }
 a.name:hover { text-decoration: underline; text-decoration-thickness: 1px; }
-.forecast-row :is(.bigger, .chance-up) { white-space: nowrap; }
+.forecast-row :is(.bigger, .big-means) { white-space: nowrap; }
 .forecast-row .strong { font-weight: 500; }
 .forecast-row .usually { color: var(--soft); font-weight: 400; font-size: 14px; margin-left: 4px; }
 .forecast-row .tried { position: absolute; z-index: 2; left: 0; top: 0; visibility: hidden; white-space: nowrap; font-size: 14px; line-height: 18px; pointer-events: none; }
 .forecast-row .tried::first-line { font-weight: 500; }
 .forecast-row .note { position: absolute; line-height: 20px; }
+.forecast-row .note button { text-align: left; }
 .move { white-space: nowrap; }
 .bone { display: inline-block; max-width: 100%; height: 8px; border-radius: 2px; background: var(--hair); vertical-align: 2px; }
 
 @media (max-width: 1180px) {
   .forecasts { --columns: 120px var(--price) var(--change) minmax(280px, 1fr) 128px; }
-  .forecasts.calls { --columns: 120px var(--price) var(--change) minmax(280px, 1fr) 128px 72px; }
+  .forecasts.calls { --columns: 120px var(--price) var(--change) minmax(280px, 1fr) 128px 104px; }
   .forecasts.plain { --columns: 120px var(--price) var(--change) minmax(0, 1fr); }
-  .forecasts .chance-up { display: none; }
+  .forecasts .big-means, .forecast-row .way .usually { display: none; }
 }
 @media (max-width: 900px) {
   .forecasts { --columns: 100px var(--price) var(--change) minmax(234px, 1fr) 88px; }
-  .forecasts.calls { --columns: 100px var(--price) var(--change) minmax(200px, 1fr) 88px 64px; }
+  .forecasts.calls { --columns: 100px var(--price) var(--change) minmax(200px, 1fr) 88px 96px; }
   .forecasts.plain { --columns: 100px var(--price) var(--change) minmax(0, 1fr); }
   .forecasts.example { --columns: 112px 64px minmax(0, 1fr); }
   .forecasts.example .bigger { display: none; }
@@ -62,6 +63,10 @@ a.name:hover { text-decoration: underline; text-decoration-thickness: 1px; }
   .forecast-row > :is(.price, .change) { font-size: 14px; line-height: 20px; text-align: left; }
   .forecast-row > .picture { grid-column: 2; }
   .forecast-row > .bigger { grid-column: 3; text-align: right; }
+  /* A message needs the room of the column beside it, which has nothing to say. */
+  .forecast-row.noted > .bigger { display: none; }
+  .forecast-row.noted > .picture { grid-column: 2 / 4; }
+  .forecast-row .note { font-size: 14px; line-height: 18px; }
   .forecast-row .usually { display: none; }
   .forecast-row .drawing { --dot: 8px; }
   .forecast-row .tried { line-height: 15px; text-align: right; }

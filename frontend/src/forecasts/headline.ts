@@ -1,6 +1,8 @@
 /** What Today says at the top, written from the list. A sentence the data can't support is left out. */
+import type { TodayBigMove } from '../api'
 import { CALM, type HorizonKey } from '../stage/forecast'
 import { pastDay, type Ahead } from './days'
+import { shareOfAll } from './howOften'
 import type { Subject } from './subject'
 
 export interface Sentence { text: string; soft?: boolean }
@@ -53,12 +55,13 @@ export function headline(list: Subject[], h: HorizonKey, day: Ahead, now: Date):
 /** What the words on the list mean, and how far they've been tested. */
 export function footnote(list: Subject[], h: HorizonKey): { lead?: string; text: string } {
   const outlooks = list.flatMap((s) => (s.outlooks[h] ? [{ s, o: s.outlooks[h] }] : []))
-  const ranged = outlooks.some(({ o }) => o.low != null)
-  const prices = ranged ? 'We expect 8 in 10 outcomes to land between the two prices.' : ''
-  const bigger = outlooks.find(({ o }) => o.bigger)
-  if (!bigger) return { text: prices || 'There’s nothing we can say this far ahead yet.' }
-  const size = bigger.s.sizes[h]
-  const test = size ? ` In testing it was right ${Math.round(size.right * 100)}% of the time, where guessing gets ${Math.round(size.guess * 100)}%.` : ''
+  const ranged = outlooks.filter(({ o }) => o.low != null)
+  const prices = ranged.length ? `We expect ${shareOfAll(ranged.map(({ o }) => o.often))} outcomes to land between the two prices.` : ''
+  const bigger = outlooks.filter(({ o }) => o.bigger)
+  if (!bigger.length) return { text: prices || 'There’s nothing we can say this far ahead yet.' }
+  const sizes = bigger.map(({ s }) => s.sizes[h]), old = sizes.find((z) => z?.right != null), pct = (x: number) => `${Math.round(x * 100)}%`
+  const test = old ? ` In testing it was right ${pct(old.right!)} of the time, where guessing gets ${pct(old.guess!)}.`
+    : cameTrue(sizes.flatMap((z) => (z?.like ? [z.like.follows] : [])), sizes.length > 1) + (sizes.some((z) => z?.unchecked) ? ' We couldn’t check when some of these report earnings, which can bring a big move.' : '')
   return { lead: CALM.charAt(0).toUpperCase() + CALM.slice(1), text: ` means we expect a bigger move than usual, up or down.${test} ${prices}` }
 }
 
@@ -78,4 +81,17 @@ export function markedSummary(total: number, said: number, right: number): strin
   if (said === 1) return `We wrote something about one of these, and it was ${right ? 'right' : 'wrong'}.`
   const outcome = !right ? 'none was right' : right === said ? `${said === 2 ? 'both' : 'all'} were right` : `${right} ${right === 1 ? 'was' : 'were'} right`
   return `We wrote something about ${said === total ? `all ${total}` : `${said} of these`}, and ${outcome}.`
+}
+
+/** How past warnings as strong as these turned out: one share, or a span when they differ in strength. */
+function cameTrue(follows: number[], several: boolean): string {
+  if (!follows.length) return ''
+  const all = follows.map((x) => Math.round(x * 100)), low = Math.min(...all), high = Math.max(...all)
+  return ` In testing, ${low === high ? `${low}%` : `${low}% to ${high}%`} of warnings as strong as ${several ? 'these' : 'this one'} came true.`
+}
+
+/** The same for Today's list of big moves. */
+export function bigMovesTest(moves: TodayBigMove[]): string {
+  const said = cameTrue(moves.flatMap((m) => (m.follows ? [m.follows] : [])), moves.length > 1)
+  return said && `${said.trim()} A move this big normally comes about one time in five.`
 }

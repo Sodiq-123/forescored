@@ -66,10 +66,8 @@ export function useSearch(query: string, coins: boolean, adding = false): Search
         kind: 'token', key: 't' + r.chain + r.address, address: r.address, name: `${r.symbol} · ${r.name}`,
         meta: `${r.chain} · ${r.address.slice(0, 6)}…${r.address.slice(-4)} · liquidity ${usd(r.liquidity)} · ${r.ageDays < 1 ? 'new today' : `${Math.round(r.ageDays)}d old`}`,
         warning: r.warning,
-        badge: r.original
-          ? r.listing
-            ? `✓ Original: CoinGecko lists this address as ${r.listing.name}${r.listing.rank ? ` (#${r.listing.rank})` : ''}`
-            : '✓ Likely original: most liquid token over a month old (not listed on CoinGecko, so verify the address)'
+        badge: r.original && r.listing
+          ? `✓ Original: CoinGecko lists this address as ${r.listing.name}${r.listing.rank ? ` (#${r.listing.rank})` : ''}`
           : undefined,
       })),
     ]

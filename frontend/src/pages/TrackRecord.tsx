@@ -80,13 +80,16 @@ function Figures({ rec }: { rec: Everything }) {
       <Part title="Which ones have we switched off?">
         {rec.drift?.length ? (
           <>
-            <p>We stopped relying on these because their latest forecasts did worse than the usual rate. What happened outranks what a test said.</p>
+            <p>We stopped relying on these because their live forecasts did worse than the usual rate, by more than luck explains. What happened outranks what a test said.</p>
             <table className="plain-table">
               <thead><tr><th scope="col">Asset</th><th scope="col">Ahead</th><th scope="col" className="r">Marked</th><th scope="col" className="r">Right</th><th scope="col" className="r wide">Score</th><th scope="col" className="r wide">Usual rate’s score</th></tr></thead>
-              <tbody>{rec.drift.map((d) => <tr key={d.symbol + d.horizon}><th scope="row"><AssetLink symbol={d.symbol} /></th><td>{AHEAD[d.horizon]}</td><td className="r">{d.n}</td><td className="r">{pct(d.hitRate)}</td><td className="r wide">{d.brier.toFixed(3)}</td><td className="r wide">{d.baseBrier.toFixed(3)}</td></tr>)}</tbody>
+              <tbody>{rec.drift.map((d) => <tr key={(d.group ?? d.symbol) + d.horizon}><th scope="row">{d.group ? `All ${d.group}` : <AssetLink symbol={d.symbol} />}</th><td>{AHEAD[d.horizon]}</td><td className="r">{d.n}</td><td className="r">{pct(d.hitRate)}</td><td className="r wide">{d.brier.toFixed(3)}</td><td className="r wide">{d.baseBrier.toFixed(3)}</td></tr>)}</tbody>
             </table>
           </>
-        ) : <p>None. We switch a tested forecast off when its last 30 to 100 results score worse than the usual rate. That takes about 2 weeks of forecasts for a day ahead, and 10 for a week ahead.</p>}
+        ) : <>
+            <p>None. We switch a tested forecast off when its live results are worse than the usual rate by more than luck explains. We check each asset a day ahead. We also check stocks and funds, crypto and commodities as groups, up to a month ahead.</p>
+            <p className="soft sm">A check needs 20 separate periods: about a month for a day ahead, 5 months for a week and 20 months for a month. A forecast that is only slightly worse than guessing can take years to catch. A year ahead can’t be checked this way.</p>
+          </>}
       </Part>
     </>
   )

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -29,7 +30,7 @@ type openRequest struct {
 	Symbol   string   `json:"symbol"`
 	Quantity float64  `json:"quantity"`
 	Amount   float64  `json:"amount"` // money to invest, if quantity is not given
-	Entry    float64  `json:"entry"`  // defaults to the current price
+	Entry    *float64 `json:"entry"`  // defaults to the current price
 	Stop     *float64 `json:"stop"`
 	Target   *float64 `json:"target"`
 	OpenedAt string   `json:"openedAt"` // defaults to today
@@ -40,15 +41,54 @@ type openRequest struct {
 func (q openRequest) Valid(context.Context) map[string]string {
 	problems := map[string]string{}
 	if strings.TrimSpace(q.Symbol) == "" {
-		problems["symbol"] = "symbol required"
+		problems["symbol"] = "Say what you're buying: a symbol, or a coin's address."
 	}
-	if q.Quantity <= 0 && q.Amount <= 0 {
-		problems["quantity"] = "need a positive quantity or amount"
+	if q.Quantity < 0 || q.Amount < 0 || q.Quantity == 0 && q.Amount == 0 {
+		problems["quantity"] = "Say how much to buy, as an amount above zero."
 	}
-	if q.OpenedAt != "" && !isDate(q.OpenedAt) {
-		problems["openedAt"] = "the date must be YYYY-MM-DD"
+	for field, price := range map[string]*float64{"entry": q.Entry, "stop": q.Stop, "target": q.Target} {
+		if price != nil && *price <= 0 {
+			problems[field] = map[string]string{
+				"entry": "The price you bought at has to be above zero.", "stop": "The stop has to be above zero.", "target": "The target has to be above zero.",
+			}[field]
+		}
+	}
+	if q.OpenedAt != "" {
+		if msg := tradeDay(q.OpenedAt, time.Now()); msg != "" {
+			problems["openedAt"] = msg
+		} else if q.Entry == nil && dayOver(q.OpenedAt, time.Now()) {
+			problems["entry"] = "Type the price you bought at that day. We only fill in today's."
+		}
 	}
 	return problems
+}
+
+// tradeDay says what's wrong with the day of a trade, or "". A day counts as
+// today as soon as it has begun anywhere: the person may be ahead of the server.
+func tradeDay(date string, now time.Time) string {
+	switch {
+	case !isDate(date):
+		return "Write the day like 2026-03-31."
+	case date > now.UTC().Add(14*time.Hour).Format(time.DateOnly):
+		return "That day hasn't come yet."
+	}
+	return ""
+}
+
+// dayOver reports whether a day is over everywhere, so today's price is not its price.
+func dayOver(date string, now time.Time) bool {
+	return date < now.UTC().Add(-12*time.Hour).Format(time.DateOnly)
+}
+
+// levelsProblem says when a stop or a target is on the wrong side of the price paid.
+func levelsProblem(entry float64, stop, target *float64) string {
+	switch {
+	case stop != nil && *stop >= entry:
+		return "The stop has to be below the price you buy at."
+	case target != nil && *target <= entry:
+		return "The target has to be above the price you buy at."
+	}
+	return ""
 }
 
 // handleJournalOpen records a paper trade at the given or the current price.
@@ -66,7 +106,7 @@ func handleJournalOpen(log *slog.Logger, st *store.Store, tokens *token.Service,
 		if token.LooksLikeAddress(p.Symbol) {
 			q, err := tokens.Quote(r.Context(), p.Symbol)
 			if err != nil {
-				respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+				lookupError(log, w, r, http.StatusUnprocessableEntity, err, "this coin")
 				return
 			}
 			p.Kind, p.Chain, p.Name, price = "token", q.Chain, q.Symbol, q.PriceUSD
@@ -74,20 +114,20 @@ func handleJournalOpen(log *slog.Logger, st *store.Store, tokens *token.Service,
 			p.Symbol = strings.ToUpper(p.Symbol)
 			var err error
 			if price, _, err = jr.Price(r.Context(), p.Kind, p.Symbol); err != nil {
-				respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+				lookupError(log, w, r, http.StatusUnprocessableEntity, err, p.Symbol)
 				return
 			}
 		}
-		p.Entry = req.Entry
-		if p.Entry <= 0 {
-			p.Entry = price
+		p.Entry = price
+		if req.Entry != nil {
+			p.Entry = *req.Entry
 		}
 		if p.Entry <= 0 {
-			respondError(log, w, r, http.StatusUnprocessableEntity, "no current price; enter the price you paid")
+			respondError(log, w, r, http.StatusUnprocessableEntity, "We have no price for this today. Type the price you bought at.")
 			return
 		}
-		if p.Stop != nil && *p.Stop >= p.Entry {
-			respondError(log, w, r, http.StatusBadRequest, "the stop must be below the entry price (the journal records long positions)")
+		if msg := levelsProblem(p.Entry, p.Stop, p.Target); msg != "" {
+			respondError(log, w, r, http.StatusBadRequest, msg)
 			return
 		}
 		// The buy fee comes out of the amount, as at a real broker: $1,000 at a
@@ -117,8 +157,8 @@ func handleJournalOpen(log *slog.Logger, st *store.Store, tokens *token.Service,
 // handleJournalClose closes a position at the given or the current price.
 func handleJournalClose(log *slog.Logger, st *store.Store, jr *journal.Service) http.Handler {
 	type request struct {
-		Exit float64 `json:"exit"`
-		Date string  `json:"date"`
+		Exit *float64 `json:"exit"` // defaults to the current price
+		Date string   `json:"date"` // defaults to today
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(log, w, r)
@@ -126,29 +166,46 @@ func handleJournalClose(log *slog.Logger, st *store.Store, jr *journal.Service) 
 			return
 		}
 		req, err := decodeOptional[request](r)
-		if err != nil || (req.Date != "" && !isDate(req.Date)) {
+		if err != nil {
 			respondError(log, w, r, http.StatusBadRequest, "invalid request")
 			return
 		}
-		if req.Exit <= 0 {
-			p, err := openPosition(r.Context(), st, uid(r), id)
-			if err != nil {
-				storeError(log, w, r, err)
-				return
-			}
-			if req.Exit, _, err = jr.Price(r.Context(), p.Kind, p.Symbol); err != nil {
-				respondError(log, w, r, http.StatusUnprocessableEntity, "no current price; enter the exit price: "+err.Error())
-				return
-			}
-		}
-		if req.Date == "" {
-			req.Date = time.Now().Format(time.DateOnly)
-		}
-		if err := st.ClosePosition(r.Context(), uid(r), id, req.Date, req.Exit); err != nil {
+		p, err := openPosition(r.Context(), st, uid(r), id)
+		if err != nil {
 			storeError(log, w, r, err)
 			return
 		}
-		respond(log, w, r, http.StatusOK, map[string]any{"ok": true, "exit": req.Exit})
+		now := time.Now()
+		msg := ""
+		switch {
+		case req.Exit != nil && *req.Exit <= 0:
+			msg = "The price you sold at has to be above zero."
+		case req.Date != "":
+			if msg = tradeDay(req.Date, now); msg == "" && req.Date < p.OpenedAt {
+				msg = "You can't sell before the day you bought."
+			} else if msg == "" && req.Exit == nil && dayOver(req.Date, now) {
+				msg = "Type the price you sold at that day. We only fill in today's."
+			}
+		}
+		if msg != "" {
+			respondError(log, w, r, http.StatusBadRequest, msg)
+			return
+		}
+		var exit float64
+		if req.Exit != nil {
+			exit = *req.Exit
+		} else if exit, _, err = jr.Price(r.Context(), p.Kind, p.Symbol); err != nil {
+			lookupError(log, w, r, http.StatusUnprocessableEntity, err, cmp.Or(p.Name, p.Symbol))
+			return
+		}
+		if req.Date == "" {
+			req.Date = max(now.Format(time.DateOnly), p.OpenedAt) // it may have been opened a time zone ahead
+		}
+		if err := st.ClosePosition(r.Context(), uid(r), id, req.Date, exit); err != nil {
+			storeError(log, w, r, err)
+			return
+		}
+		respond(log, w, r, http.StatusOK, map[string]any{"ok": true, "exit": exit})
 	})
 }
 
@@ -210,7 +267,7 @@ func handleQuote(log *slog.Logger, jr *journal.Service) http.Handler {
 		}
 		p, _, err := jr.Price(r.Context(), kind, sym)
 		if err != nil {
-			respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+			lookupError(log, w, r, http.StatusUnprocessableEntity, err, sym)
 			return
 		}
 		respond(log, w, r, http.StatusOK, map[string]any{"symbol": sym, "kind": kind, "price": p})

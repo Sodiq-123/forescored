@@ -97,3 +97,78 @@ func (n *namedProvider) Name() string { return n.name }
 func (n *namedProvider) Fetch(ctx context.Context, s string) (*Series, error) {
 	return n.p.Fetch(ctx, s)
 }
+
+// A coin's price read at 23:18 isn't its close, even when the provider leaves
+// that day out after midnight and the stored price is all there is.
+func TestEarlyPriceIsNotAClose(t *testing.T) {
+	now := time.Now().UTC()
+	cached := &Series{Meta: Meta{Symbol: "X-USD", Provider: "yahoo", Timezone: "UTC"}, FetchedAt: now.AddDate(0, 0, -1)}
+	for i := 60; i >= 1; i-- { // the last bar is of the day it was read
+		cached.Bars = append(cached.Bars, Bar{Date: now.AddDate(0, 0, -i).Format(time.DateOnly), Close: float64(200 - i)})
+	}
+	day := cached.Last().Date
+	today := Bar{Date: now.Format(time.DateOnly), Close: 205}
+	before := cached.Bars[30:59]
+	answer := func(bars ...Bar) *Series {
+		return &Series{Meta: cached.Meta, FetchedAt: now, Bars: append(append([]Bar(nil), before...), bars...)}
+	}
+	for _, full := range []bool{false, true} { // topped up, or spliced to a fallback's short history
+		cache, _ := NewDiskCache(t.TempDir())
+		_ = cache.Put("X-USD", cached)
+		p := &fakeRecent{}
+		s := NewServiceWithProviders(cache, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)), p)
+		if full {
+			s.providers = []Provider{&fakeProvider{name: "fallback", s: answer()}}
+		}
+		get := func(a *Series) *Series {
+			p.recent = a
+			if full {
+				s.providers[0].(*fakeProvider).s = a
+			}
+			got, err := s.Series(t.Context(), "X-USD", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		for _, a := range []*Series{answer(), answer(today), answer(today)} { // left out, even once the next day has a price
+			got := get(a)
+			if i := got.LastFinal(); got.Bars[i].Date >= day {
+				t.Errorf("fallback %v: %s counts as closed with an early price", full, got.Bars[i].Date)
+			}
+		}
+		got := get(answer(Bar{Date: day, Close: 202}, today))
+		if b := got.Bars[got.LastFinal()]; b.Date != day || b.Close != 202 || len(got.Meta.Early) != 0 {
+			t.Errorf("fallback %v: the close arrived but the last one is %+v, early %v", full, b, got.Meta.Early)
+		}
+	}
+}
+
+// A day the provider left out comes back in a later answer, and then goes in.
+func TestMissingDayIsFilledIn(t *testing.T) {
+	now := time.Now().UTC()
+	bar := func(ago int) Bar {
+		return Bar{Date: now.AddDate(0, 0, -ago).Format(time.DateOnly), Close: float64(200 - ago)}
+	}
+	cached := &Series{Meta: Meta{Symbol: "X-USD", Provider: "yahoo"}, FetchedAt: now.Add(-time.Hour)}
+	recent := &Series{Meta: cached.Meta, FetchedAt: now}
+	for ago := 60; ago >= 0; ago-- {
+		if ago != 1 { // yesterday was left out, today is there
+			cached.Bars = append(cached.Bars, bar(ago))
+		}
+		if ago < 20 {
+			recent.Bars = append(recent.Bars, bar(ago))
+		}
+	}
+	for name, p := range map[string]Provider{"topped up": &fakeRecent{recent: recent}, "spliced": &fakeProvider{name: "fallback", s: recent}} {
+		cache, _ := NewDiskCache(t.TempDir())
+		_ = cache.Put("X-USD", cached)
+		got, err := NewServiceWithProviders(cache, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)), p).Series(t.Context(), "X-USD", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(got.Bars); n != 61 || got.Bars[n-2].Date != bar(1).Date || got.Bars[n-1].Date != bar(0).Date {
+			t.Errorf("%s: %d days, ending %v", name, n, got.Bars[n-3:])
+		}
+	}
+}

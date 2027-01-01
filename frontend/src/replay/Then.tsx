@@ -7,11 +7,14 @@ import { money, pct, signalText, spct } from '../format'
 import { AnalogsTab, BacktestTab, DriversTab, RiskTab, WhyTab } from '../pages/Asset'
 import type { HorizonKey } from '../stage/forecast'
 import { AHEAD } from './words'
+import { share } from '../forecasts/howOften'
 
 // The names in links stay as they were; people read the second word.
 const TABS = [['Why', 'Why'], ['Drivers', 'What moved it'], ['Analogs', 'Similar days'], ['Backtest', 'Track record'], ['Risk plan', 'If you held it']] as const
 
 /** The whole analysis for that day: the odds at each distance, then the evidence for the chosen one. */
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 export function Then({ rep, h, onHorizon }: { rep: Report; h: HorizonForecast; onHorizon: (h: HorizonKey) => void }) {
   const [open, setOpen] = useState(false)
   return (
@@ -45,12 +48,12 @@ function Odds({ h, rep, on, pick }: { h: HorizonForecast; rep: Report; on: boole
       </button>
       <dl>
         <div><dt>Usually</dt><dd>{pct(h.baseRate, 0)}</dd></div>
-        {hasRange(h) && <div><dt>8 in 10 land</dt><dd>{cash(h.priceTargets.p10)} to {cash(h.priceTargets.p90)}</dd></div>}
+        {hasRange(h) && <div><dt>{capital(share(h.range?.often))} land</dt><dd>{cash(h.priceTargets.p10)} to {cash(h.priceTargets.p90)}</dd></div>}
         {hasRange(h) && <div><dt>Middle price</dt><dd>{cash(h.priceTargets.p50)}</dd></div>}
-        <div><dt>Average move</dt><dd>{spct(h.expectedReturn)}</dd></div>
+        {hasRange(h) && <div><dt>Average move</dt><dd>{spct(h.expectedReturn)}</dd></div>}
         {h.options && <div><dt title={`From option prices for the ${h.options.expiry} expiry, scaled to the target date`}>Options implied</dt><dd>±{pct(h.options.impliedMove)}</dd></div>}
         <div><dt>Conviction</dt><dd>{h.conviction} of 100</dd></div>
-        {h.earningsInside && <div><dt title={h.earningsNote}>Earnings</dt><dd>Due before then</dd></div>}
+        {h.earningsInside && <div><dt title={h.earningsNote}>Earnings</dt><dd>{h.earningsUnchecked ? 'Probably due before then' : 'Due before then'}</dd></div>}
       </dl>
     </article>
   )

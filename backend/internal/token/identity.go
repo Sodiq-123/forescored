@@ -3,6 +3,7 @@ package token
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -15,20 +16,31 @@ func rankText(l *Listing) string {
 	return ""
 }
 
-const identityUnchecked = "Identity not checked"
+// What a report says of a coin's identity.
+const (
+	original         = "original"          // CoinGecko lists this address, and no bigger coin shares the ticker
+	differentProject = "different_project" // listed, but a bigger coin uses the same ticker
+	listedOnly       = "listed"            // listed; we couldn't compare it with others of its ticker
+	lookalike        = "lookalike"
+	unlisted         = "unlisted"
+	identityUnknown  = "unknown"
+)
 
 // identity checks whether this address is the coin people mean by its
 // ticker, using CoinGecko's record of official contract addresses.
 func (s *Service) identity(ctx context.Context, rep *Report) {
+	rep.Identity = identityUnknown
+	who := "Whether this is the real " + strings.ToUpper(rep.Symbol)
 	if s.Registry == nil {
+		rep.missed(who, "This server doesn't look coins up on CoinGecko, so this may be a copycat. Check the address on the project's official site.")
 		return
 	}
 	add := func(level, title, detail string) {
 		rep.Flags = append(rep.Flags, Flag{Level: level, Area: "Identity", Title: title, Detail: detail})
 	}
 	unconfirmed := func(err error) {
-		add("amber", identityUnchecked, "CoinGecko's listings couldn't be reached, so this may be a copycat. Verify the address on the project's official site.")
-		rep.Notes = append(rep.Notes, "Couldn't check CoinGecko's listings to confirm this is the original token ("+err.Error()+"). Verify the address on the project's official site.")
+		rep.missed(who, "CoinGecko's listings couldn't be reached, so this may be a copycat. Check the address on the project's official site.")
+		slog.Warn("coin listing", "coin", rep.Address, "err", err)
 	}
 	own, err := s.Registry.ByAddress(ctx, rep.Address)
 	if err != nil {
@@ -43,12 +55,15 @@ func (s *Service) identity(ctx context.Context, rep *Report) {
 	}
 	sym := strings.ToUpper(rep.Symbol)
 	switch {
+	case own != nil && err != nil:
+		rep.Identity, rep.Listing = listedOnly, own
+		rep.missed("Whether a bigger coin is also called "+sym, fmt.Sprintf("CoinGecko lists this exact address as %s, but its search didn't answer, so we couldn't look for a better-known %s.", own.Name, sym))
 	case own != nil && (official == nil || official.ID == own.ID || !official.better(*own)):
-		rep.Listing = own
+		rep.Identity, rep.Listing = original, own
 		add("green", fmt.Sprintf("The listed %s: %s%s", sym, own.Name, rankText(own)),
 			"CoinGecko records this exact contract address as the official one for this coin, so this is the token people mean by the name. A listing confirms identity, not safety.")
 	case own != nil:
-		rep.Listing, rep.Lookalike = own, official
+		rep.Identity, rep.Listing, rep.Lookalike = differentProject, own, official
 		where := "on another blockchain"
 		if !official.Elsewhere {
 			where = fmt.Sprintf("at %s on %s", official.Address, chains[official.Chain].label)
@@ -57,18 +72,18 @@ func (s *Service) identity(ctx context.Context, rep *Report) {
 			fmt.Sprintf("CoinGecko lists this token as %s%s, a different project from %s%s %s. Make sure this is the one you mean.",
 				own.Name, rankText(own), official.Name, rankText(official), where))
 	case official != nil && official.Elsewhere:
-		rep.Lookalike = official
+		rep.Identity, rep.Lookalike = lookalike, official
 		add("red", "Not the real "+sym,
 			fmt.Sprintf("CoinGecko's %s is %s%s, which isn't on Solana, Ethereum or Base at all (it lives on its own blockchain or another network). A token on %s using this ticker or name is a lookalike, most likely made to catch people searching for the real coin.",
 				sym, official.Name, rankText(official), rep.ChainLabel))
 	case official != nil:
-		rep.Lookalike = official
+		rep.Identity, rep.Lookalike = lookalike, official
 		add("red", "Not the listed "+sym,
 			fmt.Sprintf("CoinGecko lists %s (%s)%s at %s on %s. This token copies the ticker at a different address. Unless you deliberately want this one, it is most likely a copycat.",
 				sym, official.Name, rankText(official), official.Address, chains[official.Chain].label))
 	default:
-		add("amber", "Not listed on CoinGecko",
-			"There is no independent record that this address is the token people mean by this name. New tokens often aren't listed yet; copycats never are. Get the address from the project's official site or account.")
+		rep.Identity = unlisted
+		rep.missed(who, "CoinGecko doesn't list this address, so nothing independent ties it to the name. New coins often aren't listed yet, and copycats usually aren't either. Get the address from the project's own site or account.")
 	}
 }
 
@@ -88,7 +103,8 @@ type Brief struct {
 	RiskScore  int       `json:"riskScore"`
 	Reds       int       `json:"reds"`
 	Ambers     int       `json:"ambers"`
-	Identity   string    `json:"identity"` // original | lookalike | different_project | unlisted | unknown
+	Unchecked  int       `json:"unchecked"` // checks that had no answer
+	Identity   string    `json:"identity"`  // see the constants above
 	Listing    *Listing  `json:"listing,omitempty"`
 	CheckedAt  time.Time `json:"checkedAt"`
 }
@@ -96,7 +112,7 @@ type Brief struct {
 func (r *Report) Brief() Brief {
 	b := Brief{Address: r.Address, Chain: r.Chain, ChainLabel: r.ChainLabel, Name: r.Name, Symbol: r.Symbol, PriceUSD: r.PriceUSD,
 		Change24h: r.Change["h24"], MarketCap: firstPositive(r.MarketCap, r.FDV), Liquidity: r.TotalLiq, Top10: r.Top10,
-		Verdict: r.Verdict, RiskScore: r.RiskScore, Listing: r.Listing, CheckedAt: r.FetchedAt, Identity: "unknown"}
+		Verdict: r.Verdict, RiskScore: r.RiskScore, Listing: r.Listing, CheckedAt: r.FetchedAt, Identity: r.Identity}
 	for _, f := range r.Flags {
 		switch f.Level {
 		case "red":
@@ -104,19 +120,33 @@ func (r *Report) Brief() Brief {
 		case "amber":
 			b.Ambers++
 		}
-		if f.Area == "Identity" && f.Title != identityUnchecked {
-			b.Identity = "unlisted"
+	}
+	for _, g := range r.Unchecked {
+		if g.Failed {
+			b.Unchecked++
 		}
 	}
-	switch {
-	case r.Listing != nil && r.Lookalike == nil:
-		b.Identity = "original"
-	case r.Listing != nil:
-		b.Identity = "different_project"
-	case r.Lookalike != nil:
-		b.Identity = "lookalike"
+	if b.Identity == "" { // reports saved before the field existed
+		b.Identity = r.oldIdentity()
 	}
 	return b
+}
+
+func (r *Report) oldIdentity() string {
+	switch {
+	case r.Listing != nil && r.Lookalike == nil:
+		return original
+	case r.Listing != nil:
+		return differentProject
+	case r.Lookalike != nil:
+		return lookalike
+	}
+	for _, f := range r.Flags {
+		if f.Area == "Identity" && f.Title == "Not listed on CoinGecko" {
+			return unlisted
+		}
+	}
+	return identityUnknown
 }
 
 var digits = regexp.MustCompile(`[0-9][0-9.,]*%?|\$[0-9.,]+[KMB]?`)
@@ -127,7 +157,11 @@ func (r *Report) RedKinds() map[string]bool {
 	out := map[string]bool{}
 	for _, f := range r.Flags {
 		if f.Level == "red" {
-			out[digits.ReplaceAllString(f.Title, "#")] = true
+			t := digits.ReplaceAllString(f.Title, "#")
+			if strings.HasPrefix(t, "Launched") {
+				t = "Launched # days ago" // it was hours yesterday
+			}
+			out[t] = true
 		}
 	}
 	return out

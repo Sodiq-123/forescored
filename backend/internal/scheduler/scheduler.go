@@ -1,11 +1,11 @@
 // Package scheduler runs the watchlist analysis, prediction resolution and
-// opportunity scan at fixed local times each day.
+// opportunity scan at fixed local times each day, and the track record's daily
+// forecasts as each asset's trading day closes.
 package scheduler
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -16,6 +16,7 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/journal"
 	"github.com/sodiq/financial-market/backend/internal/pooled"
+	"github.com/sodiq/financial-market/backend/internal/standing"
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/token"
 	"github.com/sodiq/financial-market/backend/internal/tracker"
@@ -26,6 +27,7 @@ type Scheduler struct {
 	Scanner   *engine.Scanner
 	Store     *store.Store
 	Tracker   *tracker.Tracker
+	Standings *standing.Keeper // optional: judges every asset's test together
 	Log       *slog.Logger
 	Times     []string
 	TZ        *time.Location
@@ -147,9 +149,14 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 		s.mu.Unlock()
 	}()
 
+	// An admin reads this on the watchlist; what exactly went wrong is in the log.
 	var lastErr string
+	failed := func(what string, err error) {
+		s.Log.Warn("scheduled run: couldn't "+what, "err", err)
+		lastErr = "It couldn't " + what + ". The server's log says why."
+	}
 	if n, err := s.Tracker.Resolve(ctx); err != nil {
-		lastErr = err.Error()
+		failed("mark the forecasts that were due", err)
 	} else {
 		s.Log.Info("resolved predictions", "count", n)
 		s.Alerts.Drift(ctx, s.Tracker.Drifting())
@@ -162,15 +169,14 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 	// Retrain cross-asset models before analysing, so today's analyses use them.
 	if s.Pooled != nil {
 		if err := s.Pooled.Refresh(ctx, s.Retrain); err != nil {
-			s.Log.Warn("pooled training failed", "err", err)
-			lastErr = "model training: " + err.Error()
+			failed("train the models", err)
 		}
 	}
 	// Every active person's watchlist is analysed; Telegram alerts (configured by the
 	// server's owner) only cover the owner's own watchlist and journal.
 	syms, err := s.Store.AllWatched(ctx)
 	if err != nil {
-		lastErr = err.Error()
+		failed("read the watchlists", err)
 	}
 	owner, ownerErr := s.Store.OwnerID(ctx)
 	ownerSyms := map[string]bool{}
@@ -200,13 +206,12 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 	}
 	for _, it := range items {
 		if it.Err != nil {
-			s.Log.Warn("analysis failed", "symbol", it.Symbol, "err", it.Err)
-			lastErr = it.Symbol + ": " + it.Err.Error()
+			failed("analyse "+it.Symbol, it.Err)
 			continue
 		}
 		prev, _ := s.Store.LatestReport(ctx, it.Symbol)
 		if err := s.Store.SaveReport(ctx, it.Report); err != nil {
-			lastErr = err.Error()
+			failed("save the analysis of "+it.Symbol, err)
 		}
 		if ownerSyms[it.Symbol] {
 			s.Alerts.SignalChanges(ctx, prev, it.Report)
@@ -214,27 +219,25 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 		s.Log.Info("analysed", "symbol", it.Symbol, "headline", it.Report.Headline, "ms", it.Report.ElapsedMs)
 	}
 	if withScan {
-		res, err := s.Scanner.Run(ctx, s.Universes, syms, s.Horizon, func(rep *engine.Report) {
-			if tracker.IsPublic(rep.Symbol) {
-				if err := s.Store.SavePredictions(ctx, rep); err != nil {
-					s.Log.Warn("saving forecasts for the public record failed", "symbol", rep.Symbol, "err", err)
-				}
-			}
-		})
+		res, err := s.Scanner.Run(ctx, s.Universes, syms, s.Horizon, nil)
 		if err == nil {
 			err = s.Store.SaveScan(ctx, res)
 		}
 		if err != nil && !errors.Is(err, engine.ErrScanRunning) {
-			lastErr = err.Error()
+			failed("finish the scan", err)
 		}
 	}
-	if err := s.forecastPublic(ctx); err != nil {
-		lastErr = "public record: " + err.Error()
+	// The statuses judged here are the ones forecasts carry until they are judged
+	// again, which the daily forecasts also do (see forecastDue).
+	if s.Standings != nil {
+		if err := s.Standings.JudgeAll(ctx); err != nil {
+			failed("judge the direction tests", err)
+		}
 	}
 	if s.Tokens != nil {
 		ts, err := s.Store.AllWatchTokens(ctx)
 		if err != nil {
-			lastErr = err.Error()
+			failed("read the watched coins", err)
 		}
 		for _, t := range ts {
 			if ctx.Err() != nil {
@@ -246,12 +249,15 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 				s.Log.Warn("token re-check failed", "address", t.Address, "err", err)
 				continue
 			}
+			if rep.ContractUnchecked && prev != nil {
+				rep.Remember(prev)
+			}
 			// A report made while the contract check was down doesn't replace a
 			// complete one: the next run would compare against it and announce
 			// every known danger as new.
 			if !rep.ContractUnchecked || prev == nil || prev.ContractUnchecked {
 				if err := s.Store.SaveTokenReport(ctx, rep); err != nil {
-					lastErr = err.Error()
+					failed("save a coin's check", err)
 				}
 			}
 			if ownerSyms[t.Address] {
@@ -271,43 +277,6 @@ func (s *Scheduler) RunNow(ctx context.Context, withScan bool) {
 	s.mu.Lock()
 	s.LastErr = lastErr
 	s.mu.Unlock()
-}
-
-// forecastPublic makes the day's forecasts for every asset of the public track
-// record that has none yet, whoever watches it, so the record grows by the same
-// list every trading day. It skips news, which doesn't move a forecast.
-func (s *Scheduler) forecastPublic(ctx context.Context) error {
-	made, failed := 0, 0
-	for _, sym := range tracker.PublicAssets() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		ser, err := s.Engine.Market.Series(ctx, sym, false)
-		if err == nil {
-			var done bool
-			if done, err = s.Store.ForecastFrom(ctx, sym, ser.Last().Date); err == nil && done {
-				continue
-			}
-		}
-		var rep *engine.Report
-		if err == nil {
-			rep, err = s.Engine.Analyze(ctx, sym, engine.Options{NoNews: true})
-		}
-		if err == nil {
-			err = s.Store.SavePredictions(ctx, rep)
-		}
-		if err != nil {
-			s.Log.Warn("no forecast for the public record", "symbol", sym, "err", err)
-			failed++
-			continue
-		}
-		made++
-	}
-	s.Log.Info("forecasts for the public record", "made", made, "failed", failed)
-	if failed > 0 {
-		return fmt.Errorf("%d of %d assets have no forecast today", failed, len(tracker.PublicAssets()))
-	}
-	return nil
 }
 
 // SplitAI chooses which watched symbols get the AI analyst on a scheduled

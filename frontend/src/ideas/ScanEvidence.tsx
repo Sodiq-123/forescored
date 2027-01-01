@@ -2,20 +2,24 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ScanItem, ScanResult } from '../api'
 import { Move } from '../forecasts/Figures'
+import { hasRunOut } from '../forecasts/runOut'
 import { fmtDate, pct, verdict } from '../format'
 import { H_AHEAD } from '../pages/universes'
 import { assetName } from './names'
 
 /** One asset at a time: does its own model say up or down, and has that model earned it? */
-export function ScanEvidence({ scan }: { scan: ScanResult }) {
+export function ScanEvidence({ scan, now }: { scan: ScanResult; now: number }) {
   const [all, setAll] = useState(false)
-  const buys = scan.buys ?? [], avoid = scan.avoid ?? [], rest = scan.noEdge ?? [], found = [...buys, ...avoid]
+  const made = [...(scan.buys ?? []), ...(scan.avoid ?? []), ...(scan.noEdge ?? [])]
+  const live = (items: ScanItem[] | null) => (items ?? []).filter((i) => !hasRunOut(i, now))
+  const buys = live(scan.buys), avoid = live(scan.avoid), rest = live(scan.noEdge), found = [...buys, ...avoid]
   const ahead = H_AHEAD[scan.horizon] ?? scan.horizon
+  if (made.length > 0 && made.every((i) => hasRunOut(i, now))) return <p className="ideas-lead">These forecasts have run out: the scan is from {fmtDate(scan.finishedAt)}, and {ahead} has gone by since. <span className="soft">The next scan makes new ones. Until then, each asset’s own page has its latest.</span></p>
   return (
     <>
       <p className="ideas-lead">
-        {found.length === 0 ? <>None of the {scan.scanned} assets has a tested edge pointing up or down for {ahead}. Sitting out is a valid position.</> : (
-          <>{buys.length > 0 && <>{buys.length} {buys.length === 1 ? 'asset has' : 'assets have'} a tested edge pointing up for {ahead}. </>}{avoid.length > 0 && <>{avoid.length} {avoid.length === 1 ? 'has' : 'have'} one pointing down.</>}</>
+        {found.length === 0 ? <>None of the {scan.scanned} assets has a forecast for {ahead} that passed its test and leans up or down. Sitting out is a valid position.</> : (
+          <>{buys.length > 0 && <>{buys.length} {buys.length === 1 ? 'asset has' : 'assets have'} a forecast for {ahead} that passed its test and leans up. </>}{avoid.length > 0 && <>{avoid.length} {avoid.length === 1 ? 'has' : 'have'} one that leans down.</>}</>
         )}{' '}
         <span className="soft">We check each asset’s own model, and correct for testing so many at once. Scanned {fmtDate(scan.finishedAt)}.</span>
       </p>

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -51,6 +52,18 @@ type Flag struct {
 	Area   string `json:"area"`  // Contract | Holders | Liquidity | Age | Price
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
+	// Seen is when an earlier check found this, if today's couldn't look.
+	Seen *time.Time `json:"seen,omitempty"`
+}
+
+// Gap is something this report couldn't find out, or never looks at.
+type Gap struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	// Failed: a check we normally make had no answer. It keeps the coin away
+	// from the mildest verdict and adds to the warning score, so missing data
+	// can never make a coin look safer.
+	Failed bool `json:"failed"`
 }
 
 type Holder struct {
@@ -121,18 +134,48 @@ type Report struct {
 	Listing     *Listing           `json:"listing,omitempty"`   // CoinGecko listing of this exact address
 	Lookalike   *Listing           `json:"lookalike,omitempty"` // the listed coin this one shares a ticker with
 	Risk        *RiskStats         `json:"risk,omitempty"`      // measured volatility, drawdowns and co-movement
+	Identity    string             `json:"identity,omitempty"`  // see identity.go
+	Unchecked   []Gap              `json:"unchecked,omitempty"` // what this report couldn't check
+	Impact      *Impact            `json:"impact,omitempty"`    // what a sale would fetch; nil when the pool doesn't allow an estimate
+	Exit        float64            `json:"exit,omitempty"`      // dollars in the main pool that sellers are paid from
+	PoolDays    float64            `json:"poolDays,omitempty"`  // age of the main pool
+	PoolRanges  bool               `json:"poolRanges,omitempty"`
+	// LiquidityChecked: a second source agrees on the main pool's money, and
+	// it is held in a coin of known value.
+	LiquidityChecked bool `json:"liquidityChecked,omitempty"`
 	// ContractUnchecked: the contract check failed, so there may be dangers
 	// this report couldn't see.
 	ContractUnchecked bool `json:"contractUnchecked,omitempty"`
+
+	// Read from GoPlus on the way to the fields above.
+	poolType   poolKind
+	poolUSD    float64
+	sellTax    float64
+	wallets    int     // how many of the ten largest wallets the list shows
+	top10Most  float64 // the most ten wallets can hold, given the ones we see
+	lockEnds   time.Time
+	lockNoDate bool
+}
+
+func (r *Report) missed(title, detail string) {
+	r.Unchecked = append(r.Unchecked, Gap{Title: title, Detail: detail, Failed: true})
+}
+
+func (r *Report) never(title, detail string) {
+	r.Unchecked = append(r.Unchecked, Gap{Title: title, Detail: detail})
 }
 
 type Service struct {
 	http     *http.Client
 	Registry *Registry   // CoinGecko listings for identifying originals; nil disables
 	Prices   PriceSource // daily closes for risk statistics; nil limits them to DEX candles
+
+	retryAfter time.Duration // wait before asking a rate-limited service again
 }
 
-func NewService() *Service { return &Service{http: &http.Client{Timeout: 25 * time.Second}} }
+func NewService() *Service {
+	return &Service{http: &http.Client{Timeout: 25 * time.Second}, retryAfter: 2 * time.Second}
+}
 
 func (s *Service) getJSON(ctx context.Context, u string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -169,19 +212,25 @@ type dsPair struct {
 		Symbol  string `json:"symbol"`
 	} `json:"baseToken"`
 	QuoteToken struct {
-		Symbol string `json:"symbol"`
+		Address string `json:"address"`
+		Symbol  string `json:"symbol"`
 	} `json:"quoteToken"`
-	PriceUSD string `json:"priceUsd"`
-	Txns     struct {
+	PriceUSD    string `json:"priceUsd"`
+	PriceNative string `json:"priceNative"` // in the pool's other coin
+	Txns        struct {
 		H24 struct{ Buys, Sells int } `json:"h24"`
 	} `json:"txns"`
 	Volume      struct{ H24 float64 } `json:"volume"`
 	PriceChange map[string]float64    `json:"priceChange"`
-	Liquidity   struct{ USD float64 } `json:"liquidity"`
-	FDV         float64               `json:"fdv"`
-	MarketCap   float64               `json:"marketCap"`
-	PairCreated int64                 `json:"pairCreatedAt"`
-	Labels      []string              `json:"labels"`
+	Liquidity   struct {
+		USD   float64
+		Base  float64 // coins of the token itself
+		Quote float64 // coins of the other side
+	} `json:"liquidity"`
+	FDV         float64  `json:"fdv"`
+	MarketCap   float64  `json:"marketCap"`
+	PairCreated int64    `json:"pairCreatedAt"`
+	Labels      []string `json:"labels"`
 
 	mispriced bool // far from what the token trades at elsewhere; see flagMispriced
 }
@@ -197,8 +246,9 @@ type SearchResult struct {
 	Volume24h float64  `json:"volume24h"`
 	AgeDays   float64  `json:"ageDays"`
 	Listing   *Listing `json:"listing,omitempty"` // CoinGecko listing of this exact address
-	Original  bool     `json:"original"`          // the coin people most likely mean by this ticker
+	Original  bool     `json:"original"`          // the best-ranked CoinGecko listing of this ticker
 	Warning   string   `json:"warning,omitempty"`
+	unchecked bool     // CoinGecko didn't answer about this address
 }
 
 func addPairs(best map[string]*SearchResult, pairs []dsPair) {
@@ -212,7 +262,7 @@ func addPairs(best map[string]*SearchResult, pairs []dsPair) {
 			cur = &SearchResult{Address: p.BaseToken.Address, Chain: p.ChainID, Name: p.BaseToken.Name, Symbol: p.BaseToken.Symbol}
 			best[key] = cur
 		}
-		cur.Liquidity += p.Liquidity.USD
+		cur.Liquidity += sellable(p)
 		cur.Volume24h += p.Volume.H24
 		cur.MarketCap = math.Max(cur.MarketCap, firstPositive(p.MarketCap, p.FDV))
 		if p.PairCreated > 0 {
@@ -223,8 +273,9 @@ func addPairs(best map[string]*SearchResult, pairs []dsPair) {
 }
 
 // Search finds tokens by name or symbol on the supported chains. The coin
-// people most likely mean comes first: the best-ranked CoinGecko listing
-// with that ticker, or failing that the most liquid token over a month old.
+// people most likely mean comes first: the best-ranked CoinGecko listing with
+// that ticker. Without a listing nothing is called the original: being the
+// largest pool is something a copycat can buy.
 // Copycats and fakes are labelled, because impersonation is the most common
 // meme-coin scam.
 func (s *Service) Search(ctx context.Context, q string) ([]SearchResult, error) {
@@ -283,7 +334,9 @@ func (s *Service) Search(ctx context.Context, q string) ([]SearchResult, error) 
 			for _, v := range best {
 				if l, ok := byAddr[strings.ToLower(v.Address)]; ok {
 					v.Listing = &l
-				} else if l, err := s.Registry.ByAddressNoRank(ctx, v.Address); err == nil && l != nil {
+				} else if l, err := s.Registry.ByAddressNoRank(ctx, v.Address); err != nil {
+					v.unchecked = true
+				} else if l != nil {
 					v.Listing = l
 				}
 			}
@@ -291,19 +344,10 @@ func (s *Service) Search(ctx context.Context, q string) ([]SearchResult, error) 
 	}
 	var out []SearchResult
 	for _, v := range best {
+		v.unchecked = v.unchecked || listingsDown
 		out = append(out, *v)
 	}
 	out = classifySearch(out, elsewhere)
-	if listingsDown {
-		// Without the listings, "original" would only mean "most liquid",
-		// which a copycat can be.
-		for i := range out {
-			if out[i].Original {
-				out[i].Original = false
-				out[i].Warning = "CoinGecko's listings couldn't be checked, so this may be a copycat. Verify the address on the project's official site"
-			}
-		}
-	}
 	if len(out) > 12 {
 		out = out[:12]
 	}
@@ -434,7 +478,7 @@ func (s *Service) Report(ctx context.Context, address string) (*Report, error) {
 	poolIDs := map[string]bool{}
 	for _, p := range pairs {
 		if !p.mispriced { // its dollar figures are as wrong as its price
-			rep.TotalLiq += p.Liquidity.USD
+			rep.TotalLiq += sellable(p)
 			rep.Volume24h += p.Volume.H24
 		}
 		poolIDs[strings.ToLower(p.PairAddress)] = true
@@ -447,26 +491,20 @@ func (s *Service) Report(ctx context.Context, address string) (*Report, error) {
 		rep.AgeDays = time.Since(rep.Launched).Hours() / 24
 	}
 
-	v2 := false
-	for _, l := range main.Labels {
-		if strings.EqualFold(l, "v2") {
-			v2 = true
-		}
-	}
-	if !v2 && rep.Chain != "solana" {
-		rep.Notes = append(rep.Notes, "The main pool uses concentrated liquidity, where a liquidity-lock check doesn't apply: liquidity providers can withdraw at any time.")
-	}
 	s.identity(ctx, rep)
-	if err := s.security(ctx, rep, ch.goplus, poolIDs, v2); err != nil {
+	if err := s.security(ctx, rep, ch.goplus, poolIDs); err != nil {
 		rep.ContractUnchecked = true
-		rep.Notes = append(rep.Notes, "Contract security check unavailable: "+err.Error())
+		rep.missed("The coin's rules and its owners", "The security service didn't answer or doesn't know this coin yet. Whether someone can make more coins, stop you selling, tax you or freeze you is unknown, and so is who holds the supply. Check again before trusting this report.")
+		slog.Warn("coin contract check", "coin", rep.Address, "err", err)
 	}
+	s.checkPool(ctx, rep, main, ch.gecko)
 	if h, err := s.history(ctx, ch.gecko, main.PairAddress, rep.AgeDays, rep.PriceUSD); err == nil {
 		rep.History = h
 	} else {
-		rep.Notes = append(rep.Notes, "Price history unavailable: "+err.Error())
+		slog.Warn("coin price history", "coin", rep.Address, "err", err)
 	}
 	s.risk(ctx, rep)
+	rep.noHistory()
 	assess(rep)
 	return rep, nil
 }
@@ -500,7 +538,10 @@ func num(s string) float64 {
 	return v
 }
 
-func (s *Service) security(ctx context.Context, rep *Report, chainID string, poolIDs map[string]bool, v2Pool bool) error {
+// rateLimited is GoPlus's code for too many requests.
+const rateLimited = 4029
+
+func (s *Service) security(ctx context.Context, rep *Report, chainID string, poolIDs map[string]bool) error {
 	var u string
 	if chainID == "solana" {
 		u = "https://api.gopluslabs.io/api/v1/solana/token_security?contract_addresses=" + rep.Address
@@ -511,15 +552,25 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 		Code   int                       `json:"code"`
 		Result map[string]map[string]any `json:"result"`
 	}
-	if err := s.getJSON(ctx, u, &r); err != nil {
-		return err
+	// GoPlus reports its own rate limit as HTTP 200 with another code.
+	for try := 0; ; try++ {
+		if err := s.getJSON(ctx, u, &r); err != nil {
+			return err
+		}
+		if r.Code != rateLimited || try == 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.retryAfter):
+		}
 	}
 	var g map[string]any
 	for _, v := range r.Result {
 		g = v
 	}
 	if len(g) == 0 {
-		// GoPlus reports its own rate limit as HTTP 200 with another code.
 		if r.Code != 1 {
 			return fmt.Errorf("GoPlus answered with code %d", r.Code)
 		}
@@ -549,19 +600,25 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 		}
 	}
 	sort.Slice(rep.Holders, func(i, j int) bool { return rep.Holders[i].Percent > rep.Holders[j].Percent })
-	n := 0
 	for _, h := range rep.Holders {
 		if h.IsPool || h.Locked || isBurn(h.Address) {
 			continue
 		}
-		if n == 0 {
+		if rep.wallets == 0 {
 			rep.Top1 = h.Percent
 		}
-		if n < 10 {
+		if rep.wallets < 10 {
 			rep.Top10 += h.Percent
+			rep.wallets++
 		}
-		n++
 	}
+	// The list has room for ten, pools included. Any wallet it leaves out holds
+	// no more than the smallest one on it.
+	rep.top10Most = rep.Top10
+	if n := len(rep.Holders); n > 0 {
+		rep.top10Most += float64(10-rep.wallets) * rep.Holders[n-1].Percent
+	}
+	rep.goplusPool(g)
 	if len(rep.Holders) > 15 {
 		rep.Holders = rep.Holders[:15]
 	}
@@ -569,148 +626,10 @@ func (s *Service) security(ctx context.Context, rep *Report, chainID string, poo
 	add := func(level, title, detail string) {
 		rep.Flags = append(rep.Flags, Flag{Level: level, Area: "Contract", Title: title, Detail: detail})
 	}
-	unknown := func(title, detail string) { add("amber", title, detail+" Treat it as a possible danger, not as safe.") }
 	if chainID == "solana" {
-		switch statusText(g, "mintable") {
-		case "1":
-			add("red", "Creator can mint new tokens", "The mint authority is still active, so new supply can be created at any time, diluting every holder. On Solana this is usually revoked for legitimate tokens.")
-		case "0":
-			add("green", "Supply is fixed", "Mint authority revoked: no one can create more tokens.")
-		default:
-			unknown("Couldn't check who can mint", "GoPlus didn't report whether new tokens can be created.")
-		}
-		switch statusText(g, "freezable") {
-		case "1":
-			add("red", "Your tokens can be frozen", "A freeze authority exists: the controller can freeze token accounts, so you could be unable to sell.")
-		case "0":
-			add("green", "No freeze authority", "No one can freeze holders' tokens.")
-		default:
-			unknown("Couldn't check who can freeze tokens", "GoPlus didn't report whether holders' accounts can be frozen.")
-		}
-		if status(g, "closable") {
-			add("red", "Token accounts can be closed", "An authority can close accounts holding this token.")
-		}
-		if status(g, "balance_mutable_authority") {
-			add("red", "Balances can be changed", "An authority can modify holder balances.")
-		}
-		if status(g, "metadata_mutable") {
-			add("amber", "Name and logo can be changed", "The metadata is still editable. Harmless on its own, but a common tool for rebranding after a rug.")
-		}
-		if str(g, "non_transferable") == "1" {
-			add("red", "Non-transferable token", "This token cannot be transferred, so you could not sell it.")
-		}
-		if tf, ok := g["transfer_fee"].(map[string]any); ok && len(tf) > 0 {
-			add("amber", "Transfer fee", "Every transfer pays a fee to the token's controller, which also hits your sells.")
-		}
-		if hooks, ok := g["transfer_hook"].([]any); ok && len(hooks) > 0 {
-			add("amber", "Transfer hook", "Transfers run external code that could block or tax sells.")
-		}
-		if status(g, "transfer_hook_upgradable") {
-			add("amber", "Transfer rules can be changed later", "An authority can add or change a transfer hook, which could later restrict selling.")
-		}
-		return nil
-	}
-	// EVM (Ethereum, Base)
-	if str(g, "is_honeypot") == "1" || str(g, "cannot_sell_all") == "1" {
-		add("red", "Honeypot: you may not be able to sell", "A simulated sell failed or is restricted. This is the classic meme-coin scam.")
-	} else if str(g, "is_honeypot") == "" {
-		unknown("Selling couldn't be tested", "GoPlus has no simulated sell for this token, so nobody has confirmed you could sell it.")
-	}
-	if str(g, "cannot_buy") == "1" {
-		add("red", "Buying is blocked", "The contract currently blocks purchases.")
-	}
-	for _, t := range []struct{ key, label string }{{"buy_tax", "Buy"}, {"sell_tax", "Sell"}} {
-		if v := num(str(g, t.key)); !math.IsNaN(v) && v > 0 {
-			level := "amber"
-			if v > 0.10 {
-				level = "red"
-			}
-			add(level, fmt.Sprintf("%s tax %.0f%%", t.label, 100*v), "Taken on every trade. High or changeable taxes are a common trap.")
-		}
-	}
-	// GoPlus sends an empty owner when there is none, and leaves the field out
-	// when it couldn't tell (unverified code, for example).
-	owner, ownerKnown := g["owner_address"].(string)
-	renounced := ownerKnown && (owner == "" || isBurn(owner))
-	if str(g, "is_mintable") == "1" {
-		level := "amber"
-		if !renounced {
-			level = "red"
-		}
-		add(level, "Contract can mint new tokens", "New supply can be created, diluting holders.")
-	}
-	switch {
-	case !ownerKnown:
-		unknown("Couldn't check who owns the contract", "GoPlus couldn't tell whether someone still controls it.")
-	case !renounced:
-		add("amber", "Owner still controls the contract", "Ownership is not renounced. Combined with any other permission below, the owner can change the rules.")
-	default:
-		add("green", "Ownership renounced", "No owner can change the contract.")
-	}
-	for _, c := range []struct{ key, level, title, detail string }{
-		{"hidden_owner", "red", "Hidden owner", "Control is held by an address that isn't visible as the owner."},
-		{"can_take_back_ownership", "red", "Ownership can be reclaimed", "Renounced ownership can be taken back."},
-		{"selfdestruct", "red", "Self-destruct", "The contract can be destroyed."},
-		{"external_call", "amber", "External calls", "The contract calls other contracts during transfers."},
-	} {
-		if str(g, c.key) == "1" {
-			add(c.level, c.title, c.detail)
-		}
-	}
-	// Owner-only powers matter only while someone owns the contract: after a
-	// genuine renounce they exist in the code but nobody can use them.
-	trulyRenounced := renounced && str(g, "hidden_owner") != "1" && str(g, "can_take_back_ownership") != "1"
-	for _, c := range []struct{ key, level, title, detail string }{
-		{"is_proxy", "amber", "Upgradeable (proxy) contract", "The code can be replaced later."},
-		{"transfer_pausable", "red", "Trading can be paused", "The owner can stop all transfers, so you could be stuck."},
-		{"is_blacklisted", "red", "Blacklist function", "Specific wallets can be blocked from selling."},
-		{"slippage_modifiable", "red", "Taxes can be changed", "The owner can raise buy/sell taxes at any time, up to 100%."},
-		{"personal_slippage_modifiable", "red", "Per-wallet taxes", "Different wallets can be charged different taxes."},
-		{"trading_cooldown", "amber", "Trading cooldown", "Limits how often a wallet can trade."},
-	} {
-		if str(g, c.key) != "1" {
-			continue
-		}
-		if trulyRenounced {
-			add("green", c.title+" (disabled)", "This power exists in the code, but ownership is renounced, so no one can use it.")
-		} else {
-			add(c.level, c.title, c.detail)
-		}
-	}
-	if str(g, "is_open_source") == "0" {
-		add("red", "Contract code is not verified", "Nobody can check what the contract does.")
-	} else if str(g, "is_open_source") == "1" {
-		add("green", "Contract code is verified", "The source code is public and readable.")
-	}
-	if n := num(str(g, "honeypot_with_same_creator")); n > 0 {
-		add("amber", fmt.Sprintf("Creator linked to %.0f honeypot(s)", n), "GoPlus associates the creating wallet with earlier honeypot tokens. Treat with suspicion.")
-	}
-	// Share of liquidity-pool tokens locked or burned. Only meaningful for
-	// v2-style pools; concentrated-liquidity positions (v3) are NFTs.
-	if lps, ok := g["lp_holders"].([]any); ok && len(lps) > 0 && v2Pool {
-		locked, selfHeld := 0.0, 0.0
-		for _, l := range lps {
-			lm, _ := l.(map[string]any)
-			p := num(str(lm, "percent"))
-			if math.IsNaN(p) {
-				continue
-			}
-			addr := str(lm, "address")
-			switch {
-			case lm["is_locked"] == float64(1) || isBurn(addr):
-				locked += p
-			case strings.EqualFold(addr, rep.Address) && trulyRenounced && str(g, "is_open_source") == "1":
-				// Pool tokens sent to the token's own contract: with
-				// verified code and no owner there is nobody to withdraw
-				// them, so they are as good as burned (e.g. PEPE).
-				locked += p
-				selfHeld += p
-			}
-		}
-		rep.LPLocked = &locked
-		if selfHeld > 0.01 {
-			rep.Notes = append(rep.Notes, fmt.Sprintf("%.1f%% of the pool tokens sit in the token's own contract. With verified code and renounced ownership nobody can withdraw them, so they are counted as locked.", 100*selfHeld))
-		}
+		rep.solanaRules(g, add)
+	} else {
+		rep.evmRules(g, add)
 	}
 	return nil
 }
@@ -815,10 +734,11 @@ func (s *Service) history(ctx context.Context, network, pool string, ageDays, pr
 
 // classifySearch orders search results and marks likely copycats and fakes.
 func classifySearch(out []SearchResult, elsewhere map[string]Listing) []SearchResult {
-	// The likely original of each ticker: the best-ranked CoinGecko listing
-	// (it records the official contract address), otherwise the most liquid
-	// token that has existed for at least a month. Reported liquidity can be
-	// faked, so brand-new tokens claiming huge liquidity are never trusted.
+	// The leader of each ticker: the best-ranked CoinGecko listing (it records
+	// the official contract address), otherwise the most liquid token that has
+	// existed for at least a month, which others are compared with but which
+	// is never called the original. Reported liquidity can be faked, so
+	// brand-new tokens claiming huge liquidity don't lead.
 	established := func(r SearchResult) bool { return r.AgeDays >= 30 }
 	type lead struct {
 		addr   string
@@ -863,9 +783,13 @@ func classifySearch(out []SearchResult, elsewhere map[string]Listing) []SearchRe
 		}
 		switch {
 		case l != nil && r.Address == l.addr:
-			r.Original = true
-			if r.AgeDays < 7 && r.Listing == nil {
-				r.Warning = "Launched in the last week"
+			r.Original = r.Listing != nil
+			switch {
+			case r.Original:
+			case r.unchecked:
+				r.Warning = "CoinGecko's listings couldn't be checked, so this may be a copycat. Verify the address on the project's official site"
+			default:
+				r.Warning = "Not listed on CoinGecko, so nothing confirms it's the real one. Verify the address on the project's official site"
 			}
 		case r.AgeDays < 7 && r.Liquidity > 1_000_000 && r.Listing == nil:
 			r.Warning = "Brand-new token reporting huge liquidity: very likely fake. Verify the address on the project's official site"
@@ -875,6 +799,8 @@ func classifySearch(out []SearchResult, elsewhere map[string]Listing) []SearchRe
 			r.Warning = fmt.Sprintf("Not the CoinGecko-listed %s (%s): likely a copycat", strings.ToUpper(r.Symbol), l.listed.Name)
 		case l != nil && r.Liquidity < l.liq/20:
 			r.Warning = "Same name as a larger, older token: likely a copycat"
+		case l != nil && r.Liquidity > l.liq:
+			r.Warning = "An older token uses this name: make sure this is the address you want"
 		case l != nil:
 			r.Warning = "Another, larger token uses this name: make sure this is the address you want"
 		case r.AgeDays < 7:
@@ -883,20 +809,18 @@ func classifySearch(out []SearchResult, elsewhere map[string]Listing) []SearchRe
 			r.Warning = "Very little liquidity"
 		}
 	}
-	// Originals first (listed ones by CoinGecko rank), then established
-	// tokens by liquidity, then the rest.
+	// Originals first, then other listed coins by CoinGecko rank, then
+	// established tokens by liquidity, then the rest.
 	tier := func(r SearchResult) int {
 		switch {
-		case r.Original && r.Listing != nil:
-			return 0
 		case r.Original:
-			return 1
+			return 0
 		case r.Listing != nil:
-			return 2
+			return 1
 		case established(r):
-			return 3
+			return 2
 		}
-		return 4
+		return 3
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]

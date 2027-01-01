@@ -127,6 +127,10 @@ func (y *Yahoo) fetchFrom(ctx context.Context, symbol string, period1 int64) (*S
 		if a := at(adj, i); a > 0 {
 			factor = a / cl
 		}
+		// A futures day can come with only a close and no volume: the settlement
+		// of a thinly traded contract, or the latest price before Yahoo has the
+		// day's figures. Both are real prices (they follow the funds that hold the
+		// commodity as closely as other days do), so they stay.
 		o, h, l := at(quote.Open, i), at(quote.High, i), at(quote.Low, i)
 		if o <= 0 {
 			o = cl
@@ -156,6 +160,7 @@ func (y *Yahoo) fetchFrom(ctx context.Context, symbol string, period1 int64) (*S
 	if len(bars) == 0 {
 		return nil, fmt.Errorf("yahoo %s: no bars: %w", symbol, ErrNotFound)
 	}
+	price := m.RegularMarketPrice
 	if !looksDaily(bars) {
 		return nil, fmt.Errorf("yahoo %s: response is not daily bars", symbol)
 	}
@@ -163,7 +168,6 @@ func (y *Yahoo) fetchFrom(ctx context.Context, symbol string, period1 int64) (*S
 	if name == "" {
 		name = m.ShortName
 	}
-	price := m.RegularMarketPrice
 	if price == 0 {
 		price = bars[len(bars)-1].Close
 	}

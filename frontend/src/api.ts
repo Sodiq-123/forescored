@@ -80,7 +80,9 @@ export interface HorizonForecast {
   key: string
   label: string
   bars: number
-  targetDate: string
+  targetDate: string // corrected for holidays by the server
+  endsAt?: string // when that day closes; missing from replays
+  runOut?: boolean // see forecasts/runOut.ts
   available: boolean
   reason?: string
   pUp: number
@@ -98,12 +100,13 @@ export interface HorizonForecast {
   convictionParts: Record<string, number>
   trackAtConfidence?: ConfidenceRow
   expectedReturn: number
-  priceTargets: Record<string, number>
+  priceTargets: Record<string, number> // empty when we have no range to show
   returnRange: Record<string, number>
+  range?: RangeView // missing from older reports
+  standing?: { status: string; q: number; family: number }
   risk: {
     stopLoss: number // 0: no sensible level
     takeProfit: number // 0: no sensible level
-    rewardRisk: number
     kellyFraction: number
     suggestedSize: number
     onePctSize: number
@@ -126,38 +129,93 @@ export interface HorizonForecast {
   crossAsset?: CrossAsset
   earningsInside: boolean
   earningsNote?: string
+  earningsUnchecked?: boolean // we couldn't check whether a report falls inside; earningsNote says so
   options?: { expiry: string; impliedMove: number; impliedVol: number; modelMove: number }
   size?: SizeView
+  sizeNote?: string // why we make no call on size
 }
 
 /** The forecast of how far the price will move, whichever way. */
 export interface SizeView {
   usual: number // absolute log return
-  pBigger: number // chance of a bigger move than that
-  base: number // what a guess that ignores current conditions would say
-  tested: boolean // false: the model hasn't beaten guessing here, so it makes no call
-  right: number
-  guess: number
+  tested: boolean // false: the model hasn't passed its test here, so it makes no call
+  bigger?: boolean // we say to expect a bigger move than usual; missing from older reports
+  // The chance of a big move: over the limit, which four in five of its moves this past year were not.
+  limit?: number // absolute log return
+  pBig?: number
+  record?: WarnRecord
+  like?: WarnBand // what followed warnings about as strong as this one; missing when it isn't one
+  unchecked?: boolean // we couldn't check for an earnings report, as the tests behind the record could
+  // Reports made before that, instead: the chance of a move over the usual one.
+  pBigger?: number
+  base?: number // what a guess that ignores current conditions would say
+  right?: number
+  guess?: number
+}
+
+/** What followed the warnings of one strength in testing. */
+export interface WarnBand {
+  from: number
+  to: number // 1: no upper end
+  report?: boolean // only those with an earnings report due, or only those without
+  n: number
+  periods: number
+  follows: number
+  outside?: boolean // measured on large US shares the model never learned from, like this one
+}
+
+/** How warnings of a big move did on years the model hadn't seen. */
+export interface WarnRecord {
+  from: string
+  to: string
   n: number
   assets: number
-  testFrom: string
-  testTo: string
-  bigger?: boolean // we say to expect a bigger move than usual; missing from older reports
+  months: number
+  warned: number // share of days
+  follows: number // how often a big move followed a warning
+  normal: number // how often one follows any day
+  followsUsual: number // the same, for a move over the asset's usual one
+  normalUsual: number
+}
+
+/** How ranges made the same way did on every earlier day. */
+export interface RangeView {
+  shown: boolean // false: note says why there's no range
+  tested: boolean
+  reportDays: boolean // counts only days with an earnings report due, like today
+  note: string
+  aim: number
+  n: number
+  separate: number // stretches that don't overlap
+  held: number
+  heldLow: number
+  heldHigh: number
+  below: number
+  from: string
+  to: string
+  touchLow: number // how often the price got to the lower edge along the way
+  touchHigh: number
+  slipped: number // of those, how often the day opened well past the edge
+  // What may be said of it. Missing from older reports.
+  often?: number // how often such ranges held
+  highHolds?: number // how often it ended below the top edge
+  lowHolds?: number // and above the bottom one
 }
 
 export interface VolView {
-  horizon: number
   daily: number
   over: number
   naiveDaily: number
   longRunDaily: number
-  applied: boolean
-  ratio: number
+  loss?: number // how far off such forecasts were in testing; missing from older reports
+  naiveLoss?: number // and going by the last three months instead
   note: string
-  eval: { n: number; independent: number; qlike: number; naiveQlike: number; r2: number; naiveR2: number; coverage: number; naiveCoverage: number; better: boolean; testFrom?: string }
 }
 
 export interface Drift {
+  group?: 'stocks and funds' | 'crypto' | 'commodities' // set when all of a class is judged together
+  assets?: number
+  periods: number // separate ones: they don't overlap in time
   n: number
   brier: number
   baseBrier: number
@@ -253,6 +311,7 @@ export interface ReplayOutcome {
   wentUp: boolean
   correct?: boolean
   directionOk: boolean
+  hasRange: boolean
   inRange: boolean
   hitFirst: 'target' | 'stop' | 'neither'
   maxGain: number
@@ -269,7 +328,7 @@ export interface ReplayInfo {
 export interface ReplaySeries {
   symbol: string
   rows: { date: string; horizon: string; signal: string; status: string; pUp: number; return: number; complete: boolean; correct?: boolean; directionOk: boolean; inRange: boolean }[] | null
-  summary: { horizon: string; dates: number; directionHit: number; upRate: number; calls: number; callHit: number; avgCallReturn: number; inRange: number }[] | null
+  summary: { horizon: string; dates: number; directionHit: number; upRate: number; calls: number; callHit: number; avgCallReturn: number; ranges: number; inRange: number }[] | null
   failed?: string[]
 }
 
@@ -278,6 +337,8 @@ export interface TokenFlag {
   area: string
   title: string
   detail: string
+  /** When an earlier check found this, if today's couldn't look. */
+  seen?: string
 }
 
 export interface FundQuarter {
@@ -581,7 +642,15 @@ export interface TokenReport {
   summary: string
   noForecast: string
   notes?: string[]
+  /** What this report couldn't find out. `failed`: a check it normally makes had no answer. */
+  unchecked?: { title: string; detail: string; failed: boolean }[]
+  exit?: number // dollars in the main pool that sellers are paid from
+  /** What sales of a few sizes would fetch in the largest pool; absent when the pool doesn't allow an estimate. */
+  impact?: { dex: string; money: number; tax: number; sells: { usd: number; gets: number; lost: number }[] }
+  identity?: CoinIdentity
 }
+
+export type CoinIdentity = 'original' | 'different_project' | 'listed' | 'lookalike' | 'unlisted' | 'unknown'
 
 export interface TokenSearchResult {
   address: string
@@ -612,7 +681,8 @@ export interface TokenBrief {
   riskScore: number
   reds: number
   ambers: number
-  identity: 'original' | 'lookalike' | 'different_project' | 'unlisted' | 'unknown'
+  unchecked?: number // checks that had no answer
+  identity: CoinIdentity
   listing?: TokenListing
   checkedAt: string
 }
@@ -664,7 +734,8 @@ export interface CrossAsset {
 export interface EarningsInfo {
   covered: boolean
   note: string
-  next?: { date: string; time: string; barsAway: number; epsForecast?: number }
+  next?: { date: string; time: string; barsAway: number; epsForecast?: number; estimated?: boolean; listedOn?: string } // estimated: from Nasdaq's list on listedOn, or else from last year's date
+  checkedTo?: string // the last day up to which its reports are known
   history: { date: string; time: string; eps?: number; forecast?: number; surprisePct?: number; reaction: number; drift20?: number }[]
   reactions: number
   avgAbsMove: number
@@ -703,6 +774,15 @@ export interface SymbolRank {
   item: RankItem
 }
 
+/** What the top fifth earned over the group in one period, after fees and without the market's own moves. */
+export interface RankEdge {
+  mean: number
+  t: number
+  p: number
+  laterP: number
+  ic: number
+}
+
 export interface RankModel {
   universe: string
   label?: string
@@ -710,6 +790,8 @@ export interface RankModel {
   bars: number
   assets: string[]
   asOf: string
+  endsAt?: string // when the stretch it ranks is over
+  runOut?: boolean
   trainedAt: string
   live: RankItem[] | null
   validation: {
@@ -720,6 +802,7 @@ export interface RankModel {
     rows: number
     meanIc: number
     icTStat: number
+    icPValue?: number // missing from rankings trained before the test asked for it
     icHitRate: number
     periods: number
     hitRate: number
@@ -728,7 +811,9 @@ export interface RankModel {
     deciles: { decile: number; n: number; avgExcess: number; beatRate: number }[] | null
     topAlpha?: number
     topBeta?: number
-    components?: Record<string, { meanIc: number; icTStat: number }>
+    net?: RankEdge // missing from rankings tested by older rules, which aren't shown
+    calm?: RankEdge // the same for always buying the calmest fifth
+    overCalmP?: number
     strategy: {
       costPerTrade: number
       cagr: number
@@ -861,6 +946,7 @@ export interface Report {
   benchmark: string
   generatedAt: string
   asOf: string
+  daysSure?: boolean // the trading days ahead are known, holidays included
   price: number
   change1d: number
   historyFrom: string
@@ -910,7 +996,7 @@ export interface WatchItem {
   asOf?: string
   generatedAt?: string
   reportId?: number
-  horizons: { key: string; signal: string; pUp: number; status: string; conviction: number; available: boolean }[]
+  horizons: { key: string; signal: string; pUp: number; status: string; conviction: number; available: boolean; endsAt?: string; runOut?: boolean }[]
   warnings: number
 }
 
@@ -934,7 +1020,9 @@ export interface ScanItem {
   pValue: number
   fdrPass: boolean
   note?: string
-  error?: string
+  asOf?: string
+  endsAt?: string
+  runOut?: boolean
 }
 
 export interface ScanResult {
@@ -1005,18 +1093,6 @@ export interface TrackStats {
   baseBrier: number // Brier of always giving the usual rate
 }
 
-export interface SizeStats {
-  n: number
-  open: number
-  hitRate: number
-  guess: number // how often a guess that ignored current conditions was right
-  brier: number
-  baseBrier: number
-  bigger: number
-  sureN: number // forecasts at least 10 points from 50%
-  sureHit: number
-}
-
 /** Forecasts made by the rules in use now, scored apart from earlier ones. */
 export interface CurrentRecord {
   method: number
@@ -1025,13 +1101,69 @@ export interface CurrentRecord {
   open: number
   calls: TrackStats // a tested model said up or down
   noCall: TrackStats
-  size: SizeStats
-  sizeByHorizon: Record<string, SizeStats>
+}
+
+export type Verdict = 'better' | 'level' | 'early'
+
+/** Forecasts against guessing. low to high is what the true lead could be. */
+export interface Lead {
+  n: number
+  ours: number
+  guess: number
+  lead: number // above 0 is better than guessing
+  low: number
+  high: number
+}
+
+/** A lead in error score, as a share of what guessing scores, and what follows from it. */
+export interface Judged extends Lead {
+  days: number
+  periods: number // separate ones: they don't overlap in time
+  verdict: Verdict
+  moreDays: number // until it can be judged at all
+  showDays: number // until the lead so far would be proven, if it lasts; 0 without one
+}
+
+export interface RangeRecord {
+  n: number
+  periods: number
+  inside: number // should be 0.8
+  low: number
+  high: number
+  verdict: 'holds' | 'narrow' | 'wide' | 'early'
+  moreDays: number
+}
+
+export interface HorizonRecord {
+  horizon: string
+  open: number
+  chances?: Judged
+  right?: Lead // forecasts that said up or down
+  size?: Judged // a bigger or smaller move than usual
+  sizeRight?: Lead
+  warned?: Lead // how often a big move followed a warning, against any day
+  range?: RangeRecord
+}
+
+export interface MethodRecord {
+  method: number
+  inUse: boolean
+  since: string // YYYY-MM-DD, or '' before the first forecast
+  horizons: HorizonRecord[]
+}
+
+/** Whether every asset on the public list gets its daily forecast. */
+export interface Coverage {
+  assets: number
+  current: number // with a forecast from their latest close
+  since: string // YYYY-MM-DD, or '' before the first
+  days: { day: string; made: number; expected: number }[] // oldest first
 }
 
 export interface TrackRecord {
   counted: string // which forecasts count, in one sentence
-  current: CurrentRecord // the fields from total to byStatus cover the method before it
+  methods: MethodRecord[] // each judged on its own, newest first
+  current: CurrentRecord // the fields from total to byStatus cover the first method
   total: number
   open: number
   overall: TrackStats
@@ -1049,7 +1181,9 @@ export interface TrackRecord {
 /** The track record as anyone can see it, signed in or not. */
 export interface PublicTrackRecord {
   counted: string
-  current: CurrentRecord // the other figures cover the method before it
+  coverage: Coverage
+  methods: MethodRecord[] // each judged on its own, newest first
+  current: CurrentRecord // the other figures cover the first method
   assets: number // how many assets the record covers
   total: number
   open: number
@@ -1073,9 +1207,10 @@ export interface PublicForecast {
   right: boolean
   method: number
   called: boolean
-  pBigger?: number
-  usualMove?: number // as a share of the price
-  sizeRight?: boolean
+  sizeChance?: number // of a move beyond sizeLimit, up or down
+  sizeLimit?: number // as a share of the price
+  sizeWarned?: boolean
+  sizePassed?: boolean
 }
 
 export interface SearchResult {
@@ -1171,8 +1306,14 @@ export interface TodayRange {
   status: string
   signal: string
   verdict: string
+  target?: string // the day it is for
+  endsAt?: string
+  runOut?: boolean
   size?: SizeView
   bigger: boolean // we say to expect a bigger move than usual
+  often?: number // how often such a range held in testing, and each of its edges
+  highHolds?: number
+  lowHolds?: number
 }
 
 export interface TodayRow {
@@ -1184,6 +1325,7 @@ export interface TodayRow {
   analysed: boolean
   class: string // '' until analysed
   asOf: string // the day of the latest close
+  daysSure?: boolean // the trading days ahead are known, holidays included
   closes: { date: string; price: number }[] // up to 30, oldest first
   ranges: TodayRange[]
 }
@@ -1194,9 +1336,26 @@ export interface TodayMarked {
   name: string
   date: string
   said: 'up' | 'down' | 'bigger' | '' // '' when we said nothing
-  chance: number // of what we said
+  chance: number // of what we said; 0 when we didn't give one
   return: number
   right: boolean // false when we said nothing
+}
+
+/** A warning that an asset is likely to move unusually far, up or down. */
+export interface TodayBigMove {
+  symbol: string
+  name: string
+  horizon: '1d' | '1w' | '1m'
+  target: string // the day it runs to
+  limit: number // as a share of the price
+  chance: number
+  follows: number // of past warnings this strong, how many came true; 0 when that isn't known
+  likeFrom?: number // the strength they had
+  likeTo?: number
+  likeReport?: boolean // only those with an earnings report due, or only those without
+  normal: number
+  report?: string // the day of an earnings report due by then
+  unchecked?: boolean // we couldn't check whether one is
 }
 
 export interface Today {
@@ -1208,6 +1367,7 @@ export interface Today {
   rows: TodayRow[]
   tokens: (TokenBrief & { level: number; label: string })[]
   marked: TodayMarked[]
+  bigMoves: TodayBigMove[]
 }
 
 export interface Effect {
@@ -1569,7 +1729,7 @@ export const api = {
   backfillEarnings: () => req<EarningsProgress>('POST', '/api/earnings/backfill'),
   journal: () => req<Journal>('GET', '/api/journal'),
   openPosition: (p: OpenPosition) => req<Position>('POST', '/api/journal', p),
-  closePosition: (id: number, exit?: number) => req('POST', `/api/journal/${id}/close`, { exit: exit ?? 0 }),
+  closePosition: (id: number, exit?: number) => req('POST', `/api/journal/${id}/close`, { exit }),
   deletePosition: (id: number) => req('DELETE', `/api/journal/${id}`),
   saveJournalSettings: (s: JournalSettings) => req<JournalSettings>('PUT', '/api/journal/settings', s),
   businessVsPrice: (sym: string) => req<BusinessVsPrice>('GET', `/api/fundamentals/${enc(sym)}`),

@@ -12,12 +12,13 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/market"
 	"github.com/sodiq/financial-market/backend/internal/news"
+	"github.com/sodiq/financial-market/backend/internal/pooled"
 )
 
 func TestReportsAndPredictions(t *testing.T) {
 	st := OpenTest(t)
 	ctx := context.Background()
-	rep := &engine.Report{Symbol: "AAPL", AsOf: "2024-01-02", Headline: "h", GeneratedAt: time.Now().UTC(), UsedLLM: true,
+	rep := &engine.Report{Method: engine.Method, OnClose: true, Symbol: "AAPL", AsOf: "2024-01-02", Headline: "h", GeneratedAt: time.Now().UTC(), UsedLLM: true,
 		Horizons: []engine.HorizonForecast{
 			{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: 0.6, Signal: "BUY", Status: "validated"},
 			{Key: "1y", Available: false},
@@ -69,6 +70,13 @@ func TestWatchlistScansJudgmentsUsage(t *testing.T) {
 	sr := &engine.ScanResult{Horizon: "1w", Scanned: 3}
 	if err := st.SaveScan(ctx, sr); err != nil || sr.ID == 0 {
 		t.Fatalf("scan: %v id=%d", err, sr.ID)
+	}
+	if got, err := st.LatestScan(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a scan by an older method was shown: %+v %v", got, err)
+	}
+	sr.Method = engine.Method
+	if err := st.SaveScan(ctx, sr); err != nil {
+		t.Fatal(err)
 	}
 	if got, err := st.LatestScan(ctx); err != nil || got.Scanned != 3 {
 		t.Fatalf("latest scan: %+v %v", got, err)
@@ -144,7 +152,7 @@ func TestWatchTokens(t *testing.T) {
 func TestPredictionsResolveOnce(t *testing.T) {
 	st := OpenTest(t)
 	ctx := context.Background()
-	rep := &engine.Report{Symbol: "AAPL", AsOf: "2024-01-02", GeneratedAt: time.Now().UTC(),
+	rep := &engine.Report{OnClose: true, Symbol: "AAPL", AsOf: "2024-01-02", GeneratedAt: time.Now().UTC(),
 		Horizons: []engine.HorizonForecast{{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true}}}
 	if err := st.SaveReport(ctx, rep); err != nil {
 		t.Fatal(err)
@@ -168,7 +176,7 @@ func TestLatestScored(t *testing.T) {
 	ctx := context.Background()
 	for i, d := range []string{"2024-01-02", "2024-01-03", "2024-01-04"} { // the last one isn't scored
 		for _, sym := range []string{"AAPL", "SPY"} {
-			if err := st.SaveReport(ctx, &engine.Report{Symbol: sym, AsOf: d, GeneratedAt: time.Now().UTC(), Horizons: []engine.HorizonForecast{
+			if err := st.SaveReport(ctx, &engine.Report{OnClose: true, Symbol: sym, AsOf: d, GeneratedAt: time.Now().UTC(), Horizons: []engine.HorizonForecast{
 				{Key: "1d", Bars: 1, TargetDate: d, Available: true}, {Key: "1w", Bars: 5, TargetDate: d, Available: true}}}); err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +211,7 @@ func TestFirstForecastOfADayCounts(t *testing.T) {
 	made := time.Date(2024, 1, 2, 22, 0, 0, 0, time.UTC)
 	save := func(asOf string, at time.Time, pUp float64) {
 		t.Helper()
-		if err := st.SaveReport(ctx, &engine.Report{Symbol: "AAPL", AsOf: asOf, GeneratedAt: at,
+		if err := st.SaveReport(ctx, &engine.Report{OnClose: true, Symbol: "AAPL", AsOf: asOf, GeneratedAt: at,
 			Horizons: []engine.HorizonForecast{{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: pUp}, {Key: "1w", Bars: 5, TargetDate: "2024-01-09", Available: true, PUp: pUp}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -364,7 +372,7 @@ func TestSavePredictionsOncePerDay(t *testing.T) {
 	st := OpenTest(t)
 	ctx := context.Background()
 	rep := func(day string, pUp float64) *engine.Report {
-		return &engine.Report{Symbol: "SPY", AsOf: day, GeneratedAt: time.Now().UTC(), Method: engine.Method, Horizons: []engine.HorizonForecast{
+		return &engine.Report{Symbol: "SPY", AsOf: day, GeneratedAt: time.Now().UTC(), Method: engine.Method, OnClose: true, Horizons: []engine.HorizonForecast{
 			{Key: "1d", Bars: 1, TargetDate: "2024-01-09", Available: true, PUp: pUp, Signal: "HOLD", Status: "weak", Size: &engine.SizeView{Usual: 0.01, PBigger: 0.6, Base: 0.5, Tested: true}}}}
 	}
 	for _, r := range []*engine.Report{rep("2024-01-02", 0.6), rep("2024-01-02", 0.9), rep("2024-01-03", 0.7)} {
@@ -380,13 +388,88 @@ func TestSavePredictionsOncePerDay(t *testing.T) {
 	if p.PUp != 0.6 || p.ReportID != 0 || p.Method != engine.Method || p.PBigger == nil || *p.PBigger != 0.6 || !*p.SizeTested {
 		t.Errorf("first forecast of the day: %+v", p)
 	}
-	if ok, err := st.ForecastFrom(ctx, "SPY", "2024-01-03"); err != nil || !ok {
+	if ok, err := st.ForecastFrom(ctx, "SPY", "2024-01-03", engine.Method); err != nil || !ok {
 		t.Errorf("forecast from the 3rd: %v %v", ok, err)
 	}
-	if ok, _ := st.ForecastFrom(ctx, "SPY", "2024-01-04"); ok {
+	if ok, _ := st.ForecastFrom(ctx, "SPY", "2024-01-04", engine.Method); ok {
 		t.Error("no forecast was made from the 4th")
 	}
 	if _, err := st.LatestReport(ctx, "SPY"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("there should be no report: %v", err)
+	}
+}
+
+// A forecast made while the day was still trading is kept, but the one from the
+// final close is what counts, and each method has its own.
+func TestOnlyForecastsFromAFinalCloseCount(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	at := time.Date(2024, 1, 2, 12, 0, 0, 0, time.UTC)
+	for i, r := range []engine.Report{{Method: 2}, {Method: 2, OnClose: true}, {Method: 2, OnClose: true}, {Method: 3, OnClose: true}} {
+		r.Symbol, r.AsOf, r.GeneratedAt = "BTC-USD", "2024-01-02", at.Add(time.Duration(i)*time.Hour)
+		r.Horizons = []engine.HorizonForecast{{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: 0.5 + float64(i)/10, Signal: "HOLD", Status: "weak",
+			ReturnRange: map[string]float64{"p10": -0.02, "p90": 0.03}}}
+		if err := st.SaveReport(ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := st.ForecastFrom(ctx, "BTC-USD", "2024-01-02", 2); err != nil || ok != (i > 0) {
+			t.Errorf("after report %d: from the close %v, %v", i, ok, err)
+		}
+	}
+	open, err := st.OpenPredictions(ctx, 10)
+	if err != nil || len(open) != 2 || open[0].Method != 3 || open[1].PUp != 0.6 || *open[1].P10 != -0.02 || *open[1].P90 != 0.03 {
+		t.Errorf("%+v %v", open, err)
+	}
+}
+
+// The forecast of a big move comes back as it was made, whichever method made it.
+func TestSizeForecastsAreKept(t *testing.T) {
+	st := OpenTest(t)
+	ctx := context.Background()
+	want := map[string]*engine.SizeView{
+		"big":     {Usual: 0.01, Tested: true, Limit: 0.03, PBig: 0.41, Bigger: true, Record: &pooled.WarnRecord{Normal: 0.2}},
+		"calm":    {Usual: 0.01, Tested: true, Limit: 0.03, PBig: 0.29, Record: &pooled.WarnRecord{Normal: 0.2}},
+		"no call": {Usual: 0.01, Limit: 0.03, PBig: 0.6, Record: &pooled.WarnRecord{Normal: 0.2}},
+		"method2": {Usual: 0.01, Tested: true, PBigger: 0.61, Base: 0.5, Bigger: true},
+	}
+	for sym, z := range want {
+		if err := st.SavePredictions(ctx, &engine.Report{OnClose: true, Symbol: sym, AsOf: "2024-01-02", GeneratedAt: time.Now().UTC(), Horizons: []engine.HorizonForecast{
+			{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, Size: z}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open, err := st.OpenPredictions(ctx, 10)
+	if err != nil || len(open) != len(want) {
+		t.Fatalf("open: %+v %v", open, err)
+	}
+	for _, p := range open {
+		w := *want[p.Symbol]
+		if w.Record != nil && (p.BigBase == nil || *p.BigBase != 0.2) {
+			t.Errorf("%s: how often big moves follow any day wasn't kept", p.Symbol)
+		}
+		w.Record = nil // the test behind a forecast stays with the report
+		if got := p.Size(); got == nil || *got != w {
+			t.Errorf("%s: %+v, want %+v", p.Symbol, got, w)
+		}
+	}
+}
+
+// A saved analysis may not go on showing a pass from easier rules.
+func TestOldReportLosesItsPass(t *testing.T) {
+	st, ctx := OpenTest(t), t.Context()
+	rep := &engine.Report{OnClose: true, Symbol: "AAPL", AsOf: "2024-01-02", GeneratedAt: time.Now().UTC(), Method: engine.Method - 1, Horizons: []engine.HorizonForecast{
+		{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: 0.6, Status: "validated", Signal: "BUY"}}}
+	for _, method := range []int{engine.Method - 1, engine.Method} {
+		rep.Method = method
+		if err := st.SaveReport(ctx, rep); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.LatestReport(ctx, "AAPL")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if passed := got.Horizons[0].Status == "validated"; passed != (method == engine.Method) {
+			t.Errorf("method %d: passed %v", method, passed)
+		}
 	}
 }

@@ -49,8 +49,32 @@ ALTER TABLE predictions ADD COLUMN IF NOT EXISTS p_bigger DOUBLE PRECISION;
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS usual_move DOUBLE PRECISION;
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS bigger_base DOUBLE PRECISION;
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS size_tested BOOLEAN;
+-- From method 3 the forecast is of a big move instead: its chance, how big (absolute
+-- log return; more than four in five of the past year's), and how often one follows
+-- any day. usual_move and size_tested keep their meaning; p_bigger and bigger_base
+-- are NULL.
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS p_big DOUBLE PRECISION;
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS big_move DOUBLE PRECISION;
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS big_base DOUBLE PRECISION;
 -- Forecasts made only for the track record have no report.
 ALTER TABLE predictions ALTER COLUMN report_id DROP NOT NULL;
+-- The range four outcomes in five should fall in, as returns. NULL before it was saved.
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS p10 DOUBLE PRECISION;
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS p90 DOUBLE PRECISION;
+-- Whether the last price used was a day's final close. A forecast made while that
+-- day was still trading is kept but not scored in the track record; NULL (from
+-- before this column) counts as it always did.
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS on_close BOOLEAN;
+
+-- Each public asset's trading days: was a forecast made in time? A row never
+-- changes once written, so a missed day stays missed.
+CREATE TABLE IF NOT EXISTS forecast_days (
+  symbol  TEXT NOT NULL,
+  day     DATE NOT NULL,
+  made_at TIMESTAMPTZ,
+  reason  TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(symbol, day)
+);
 
 CREATE TABLE IF NOT EXISTS scans (
   id         BIGSERIAL PRIMARY KEY,
@@ -69,3 +93,24 @@ CREATE TABLE IF NOT EXISTS pooled_models (
   trained_at TIMESTAMPTZ NOT NULL,
   body       JSONB NOT NULL
 );
+
+-- Every asset's test of whether a model beats guessing at its direction, one
+-- per horizon, and how it stands once all of them are counted (package
+-- standing). The numbers are replaced by each analysis; the status only when
+-- the whole family is judged, after the daily run.
+CREATE TABLE IF NOT EXISTS direction_tests (
+  symbol    TEXT NOT NULL,
+  horizon   TEXT NOT NULL,
+  as_of     DATE NOT NULL, -- last price the test used
+  skill     DOUBLE PRECISION NOT NULL,
+  auc       DOUBLE PRECISION NOT NULL,
+  p         DOUBLE PRECISION NOT NULL,
+  periods   INTEGER NOT NULL,
+  status    TEXT NOT NULL,
+  q         DOUBLE PRECISION NOT NULL,
+  family    INTEGER NOT NULL,
+  judged_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (symbol, horizon)
+);
+-- The rules the test was run by. A test by older rules says nothing about today's.
+ALTER TABLE direction_tests ADD COLUMN IF NOT EXISTS method INTEGER NOT NULL DEFAULT 3;

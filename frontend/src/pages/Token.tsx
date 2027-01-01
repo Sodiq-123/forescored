@@ -4,13 +4,13 @@ import { api, type TokenFlag, type TokenReport } from '../api'
 import { TokenChart } from '../charts'
 import { copyText } from '../clipboard'
 import { Identity } from '../coin/Identity'
-import { coinPrice, shortAddress, usd } from '../coin/money'
+import { coinPrice, mainPool, shortAddress, usd } from '../coin/money'
 import { PriceLine } from '../coin/PriceLine'
 import { MemeRank, Risk } from '../coin/Risk'
 import { Supply } from '../coin/Supply'
 import { BackLink, Loading } from '../components'
 import { Move } from '../forecasts/Figures'
-import { ago, pct } from '../format'
+import { ago, longDate, pct } from '../format'
 import { useViewport } from '../stage/hooks'
 import '../coin/coin.css'
 
@@ -58,6 +58,7 @@ function TokenPage({ address }: { address: string }) {
             </div>
             <Actions rep={rep} busy={busy} onCheck={recheck} />
           </div>
+          {rep.unchecked && rep.unchecked.length > 0 && <Unchecked gaps={rep.unchecked} />}
           {err && <p role="alert" className="coin-lead">{err}</p>}
         </div>
         {rep.holders && rep.holders.length > 0
@@ -67,14 +68,16 @@ function TokenPage({ address }: { address: string }) {
 
       <div className="wrap coin-body">
         <section>
-          <h2 className="section-title">{reds.length + ambers.length ? 'What could hurt you' : 'We found no warning signs'}</h2>
+          <h2 className="section-title">{reds.length + ambers.length ? 'What could hurt you' : 'No warning signs in what we could check'}</h2>
           {reds.length + ambers.length > 0 && <ul className="plain-list coin-flags">{[...reds, ...ambers].map((f) => <Flag key={f.title} f={f} />)}</ul>}
-          {greens.length > 0 && <Passed flags={greens} />}
+          {greens.length > 0 && <Passed flags={greens} not={rep.lookalike && !rep.listing ? symbol : undefined} />}
           {rep.notes?.map((n) => <p key={n} className="soft coin-lead">{n}</p>)}
           <p className="sm soft coin-lead">
-            Red is a known way to lose your money: scam mechanics, a few owners, nothing to sell into. Amber is a risk to understand first. Each red adds 25 to the warning score and each amber 8, which makes {rep.riskScore} out of 100 here. The score counts signs. It isn’t the chance of a scam.
+            Red is a known way to lose your money: scam mechanics, a few owners, nothing to sell into. Amber is a risk to understand first. Each red adds 25 to the warning score, each amber 8 and each check with no answer 8, which makes {rep.riskScore} out of 100 here{rep.riskScore === 15 && ' (the least a coin can have unless everything was checked)'}. The score counts signs. It isn’t the chance of a scam.
           </p>
         </section>
+
+        {rep.impact && <Selling impact={rep.impact} symbol={symbol} pools={rep.pairs} />}
 
         <section className="coin-say">
           <h2 className="section-title">We don’t forecast this price.</h2>
@@ -123,33 +126,61 @@ function WatchButton({ address }: { address: string }) {
   return <button className="txt" disabled={state === 'busy'} onClick={add}>{state === 'failed' ? 'That didn’t work. Try again' : 'Add to watchlist'}</button>
 }
 
-const LEVEL = { red: 'Red', amber: 'Amber', green: 'Passed' }
-
-function Flag({ f }: { f: TokenFlag }) {
-  return <li className={f.level}><span>{LEVEL[f.level]}<small>{f.area}</small></span><div><h3>{f.title}</h3><p>{f.detail}</p></div></li>
+/** Said beside the verdict, because the verdict can only be as good as what was looked at. */
+function Unchecked({ gaps }: { gaps: NonNullable<TokenReport['unchecked']> }) {
+  return (
+    <section className="coin-gaps">
+      <h2>What we couldn’t check</h2>
+      <ul className="plain-list">{gaps.map((g) => <li key={g.title}><h3>{g.title}</h3><p>{g.detail}</p></li>)}</ul>
+    </section>
+  )
 }
 
-function Passed({ flags }: { flags: TokenFlag[] }) {
+function Selling({ impact: { dex, money, tax, sells }, symbol, pools }: { impact: NonNullable<TokenReport['impact']>; symbol: string; pools: number }) {
+  return (
+    <section>
+      <h2 className="section-title">What selling it would fetch</h2>
+      <p className="soft coin-lead">An estimate, from what the largest pool holds: {usd(money)} to pay sellers with, on {dex}. {tax > 0 && `The ${pct(tax, 0)} sell tax is taken off. `}The pool’s own fee isn’t, and comes on top.{pools > 1 && ` Splitting a sale over the ${pools === 2 ? 'other pool' : `${pools - 1} smaller pools`} could do a little better.`} It holds only while the money stays in the pool.</p>
+      <dl className="coin-facts coin-sells">
+        {sells.map((s) => <div key={s.usd}><dt>Sell ${s.usd.toLocaleString('en-US')} of {symbol}</dt><dd>${s.gets.toLocaleString('en-US', { maximumFractionDigits: s.usd < 1000 ? 2 : 0 })}<small>{s.lost < 0.001 ? 'under 0.1% lost' : `${pct(s.lost)} lost`}</small></dd></div>)}
+      </dl>
+    </section>
+  )
+}
+
+const LEVEL = { red: 'Red', amber: 'Amber', green: 'Clean' }
+
+function Flag({ f }: { f: TokenFlag }) {
+  return <li className={f.level}><span>{LEVEL[f.level]}<small>{f.area}</small></span><div><h3>{f.title}</h3><p>{f.detail}{f.seen && ` Found on ${longDate(f.seen)}. We couldn’t check again this time.`}</p></div></li>
+}
+
+function Passed({ flags, not }: { flags: TokenFlag[]; not?: string }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button className="txt coin-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Hide what passed' : `${flags.length} check${flags.length === 1 ? '' : 's'} passed`}</button>
+      <button className="txt coin-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Hide what came back clean' : `${flags.length} check${flags.length === 1 ? '' : 's'} came back clean`}</button>
+      {not && <p className="soft coin-lead">None of them makes this the real {not}.</p>}
       {open && <ul className="plain-list coin-flags passed">{flags.map((f) => <Flag key={f.title} f={f} />)}</ul>}
     </>
   )
 }
 
+const hoursOrDays = (days: number) => {
+  const n = Math.max(1, Math.round(days < 2 ? days * 24 : days))
+  return `${n} ${days < 2 ? 'hour' : 'day'}${n === 1 ? '' : 's'}`
+}
+
 function Numbers({ rep }: { rep: TokenReport }) {
-  const cap = rep.marketCap || rep.fdv
+  const cap = rep.marketCap || rep.fdv, main = mainPool(rep)
   const rows: [string, string, string?][] = [
     ['Market cap', usd(cap), rep.fdv && rep.fdv !== rep.marketCap ? `${usd(rep.fdv)} with every coin counted` : undefined],
     ['Money in the pools', usd(rep.totalLiquidity), cap ? `${pct(rep.totalLiquidity / cap)} of market cap; under about 2% is thin` : `across ${rep.pairs} pools`],
-    ['Main pool', usd(rep.liquidity), `on ${rep.dexId}; ${rep.pairs} pool${rep.pairs === 1 ? '' : 's'} in all`],
+    ['Main pool', usd(main), `on ${rep.dexId}${rep.exit ? `, with ${usd(rep.exit)} of it to pay sellers` : ''}${rep.liquidity > 2 * main ? `. It’s listed at ${usd(rep.liquidity)}, but most of that is ${rep.symbol.trim() || 'the coin'} itself` : ''}; ${rep.pairs} pool${rep.pairs === 1 ? '' : 's'} in all`],
     ['Traded in 24 hours', usd(rep.volume24h), `${rep.buys24h.toLocaleString()} buys, ${rep.sells24h.toLocaleString()} sells`],
-    ['Age', rep.ageDays >= 365 ? `${(rep.ageDays / 365).toFixed(1)} years` : `${Math.round(rep.ageDays)} days`, rep.launched && !rep.launched.startsWith('0001') ? `first pool ${rep.launched.slice(0, 10)}` : undefined],
+    ['Age', rep.ageDays <= 0 ? '–' : rep.ageDays >= 365 ? `${(rep.ageDays / 365).toFixed(1)} years` : hoursOrDays(rep.ageDays), rep.launched && !rep.launched.startsWith('0001') ? `first pool ${rep.launched.slice(0, 10)}` : undefined],
     ['Holders', rep.holderCount ? rep.holderCount.toLocaleString() : '–', undefined],
-    ['Ten largest wallets', pct(rep.top10, 0), 'of the supply'],
-    ['Largest wallet', pct(rep.top1), 'pools, locked and burned coins left out'],
+    ['Ten largest wallets', rep.top10 ? pct(rep.top10, 0) : '–', rep.top10 ? 'of the supply' : 'not known'],
+    ['Largest wallet', rep.top1 ? pct(rep.top1) : '–', rep.top1 ? 'pools, locked and burned coins left out' : 'not known'],
   ]
   return (
     <section>
@@ -168,7 +199,7 @@ function History({ rep }: { rep: TokenReport }) {
   return (
     <section>
       <h2 className="section-title">Where the price has been</h2>
-      <p className="soft coin-lead">{h.interval === 'day' ? 'Daily' : 'Hourly'} closes from the main pool, about {Math.round(h.windowDays)} days. Free data goes back about six months.</p>
+      <p className="soft coin-lead">{h.interval === 'day' ? 'Daily' : 'Hourly'} closes from the main pool, about {hoursOrDays(h.windowDays)}. Free data goes back about six months.</p>
       <div className="coin-history">{candles ? <TokenChart candles={h.candles} /> : <PriceLine candles={h.candles} now={rep.priceUsd} height={phone ? 260 : 400} />}</div>
       <button className="txt coin-toggle" onClick={() => setCandles(!candles)}>{candles ? 'Show the closes only' : 'Show each day’s range and volume'}</button>
       <dl className="coin-facts four">

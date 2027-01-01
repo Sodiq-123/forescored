@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RankItem, RankModel } from '../api'
+import { hasRunOut } from '../forecasts/runOut'
 import { ago, fmtDate, pct } from '../format'
 import { H_AHEAD, H_PER } from '../pages/universes'
 import { costsEatIt, itemsOf } from './ideas'
@@ -11,21 +12,23 @@ const FIRST = 8
 const went = (x: number) => `${x < 0 ? 'lost' : 'made'} ${pct(Math.abs(x))}`
 
 /** Today's order, and the test behind it. */
-export function RankingEvidence({ m }: { m: RankModel }) {
+export function RankingEvidence({ m, now }: { m: RankModel; now: number }) {
   const [all, setAll] = useState(false)
-  const v = m.validation, live = m.live ?? [], items = itemsOf(m.universe), per = H_PER[m.horizon] ?? 'period'
+  const v = m.validation, out = hasRunOut(m, now), live = out ? [] : m.live ?? [], items = itemsOf(m.universe), per = H_PER[m.horizon] ?? 'period'
   const wide = reach(live.map((i) => i.pOutperform))
-  const basket = `after costs, a basket of them ${went(v.strategy.cagr)} a year, while all ${items} ${went(v.strategy.benchCagr)}`
+  const basket = `after fees, a basket of them ${went(v.strategy.cagr)} a year, while all ${items} ${went(v.strategy.benchCagr)}`
   const found = v.status === 'validated'
-    ? `In testing since ${fmtDate(v.testFrom, { month: 'long', year: 'numeric' })}, the top fifth beat the group by ${pct(v.topExcess, 2)} a ${per}; ${basket}.`
+    ? `In testing since ${fmtDate(v.testFrom, { month: 'long', year: 'numeric' })}, the top fifth beat the group by ${pct(v.net?.mean ?? 0, 2)} a ${per} after fees and without the market’s own moves; ${basket}.`
     : v.status === 'weak'
-      ? `In testing, the top fifth beat the group by ${pct(v.topExcess, 2)} a ${per}. That isn’t enough to rely on, so this is shown for interest.`
-      : 'In testing, its top picks did not beat the rest. Today’s order is shown for interest only; don’t pick from it.'
+      ? v.strategy.cagr <= Math.max(0, v.strategy.benchCagr) || (v.net?.mean ?? 0) <= 0
+        ? `In testing, the order was better than guessing, but buying from it didn’t pay: ${basket}. It’s shown for interest only.`
+        : `${v.statusNote} It’s shown for interest only.`
+      : 'In testing, its top picks did not reliably beat the rest. The order is shown for interest only; don’t pick from it.'
   return (
     <>
-      <p className="ideas-lead">{live.length} {items}, in order of how likely each is to beat the middle one over {H_AHEAD[m.horizon] ?? 'the period'}. {found}</p>
+      <p className="ideas-lead">{(m.live ?? []).length} {items}, {out ? 'ordered by' : 'in order of'} how likely each is to beat the middle one over {H_AHEAD[m.horizon] ?? 'the period'}. {found}</p>
       {v.status === 'validated' && costsEatIt(m) && <p className="ideas-lead ideas-costs"><b>Trading it probably wouldn’t have paid.</b> It chose better than guessing, but its average gain only covers costs up to {pct(v.strategy.breakEvenCost ?? 0, 2)} a trade, and we assume {pct(v.strategy.costPerTrade, 1)}.</p>}
-      {live.length === 0 ? <p className="ideas-none">There is no order for today yet.</p> : (
+      {live.length === 0 ? <p className="ideas-none">{out ? `The last order has run out: it was made from prices on ${fmtDate(m.asOf)}. The next update makes a new one.` : 'There is no order for today yet.'}</p> : (
         <>
           <div className="ideas-scale-head sm soft" aria-hidden="true">
             <span />

@@ -5,16 +5,17 @@ import App from './App'
 import { ApiError, auth, publicApi, type AuthConfig, type InviteRequest, type Me, type PublicForecast, type PublicTrackRecord, type TrackStats } from './api'
 import { AuthProvider } from './auth'
 import Admin from './pages/Admin'
-import { caveats, finding } from './record/summary'
 import { AuthContext, type AuthState } from './session'
 import { useTestLetters } from './stage/testMeter'
 
 const config: AuthConfig = { signup: 'invite', email: true, needsSetup: false }
 const stats = (s: Partial<TrackStats> = {}): TrackStats => ({ n: 400, hitRate: 0.5, brier: 0.256, avgReturn: 0, baseRate: 0.4, baseBrier: 0.25, ...s })
 const none = { n: 0, hitRate: 0, brier: 0, avgReturn: 0, baseRate: 0, baseBrier: 0 }
-const current: PublicTrackRecord['current'] = { method: 2, since: '', total: 0, open: 0, calls: none, noCall: none, size: { n: 0, open: 0, hitRate: 0, guess: 0, brier: 0, baseBrier: 0, bigger: 0, sureN: 0, sureHit: 0 }, sizeByHorizon: {} }
+const current: PublicTrackRecord['current'] = { method: 2, since: '', total: 0, open: 0, calls: none, noCall: none }
 const record = (r: Partial<PublicTrackRecord> = {}): PublicTrackRecord => ({
   counted: 'Each asset counts once a day.', assets: 106, total: 400, open: 25, since: '2025-01-02', lastScored: '2025-03-04',
+  coverage: { assets: 106, current: 106, since: '2025-01-02', days: [{ day: '2025-01-02', made: 106, expected: 106 }] },
+  methods: [{ method: 2, inUse: true, since: '', horizons: [] }, { method: 1, inUse: false, since: '2025-01-02', horizons: [{ horizon: '1d', open: 0, chances: { n: 300, ours: 0.256, guess: 0.25, lead: -0.024, low: -0.05, high: 0.01, days: 40, periods: 40, verdict: 'level', moreDays: 0, showDays: 0 }, right: { n: 300, ours: 0.5, guess: 0.52, lead: -0.02, low: -0.08, high: 0.04 } }] }],
   current,
   overall: stats(), byHorizon: { '1d': stats({ n: 300 }), '1m': stats({ n: 100 }) }, noEdge: 300,
   recent: [
@@ -63,7 +64,7 @@ describe('signed out', () => {
 
   it('opens the public record at /track-record', async () => {
     open('/track-record')
-    expect(await screen.findByRole('heading', { level: 1, name: 'Our first method didn’t beat guessing.' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Our first method was no better than guessing.' })).toBeTruthy()
     expect(document.title).toBe('Track record · Forescored')
   })
 
@@ -125,7 +126,8 @@ describe('public track record', () => {
     expect(text).toContain('Each asset counts once a day.')
     expect(text).toContain('It leaned the right way 200 times and the wrong way 200 times.')
     expect(text).not.toMatch(/\bbuy\b|\bsell\b|NaN|undefined|—/i)
-    expect(within(screen.getByRole('table', { name: /ahead/i })).queryByText('A year')).toBeNull()
+    expect(text).toContain('No better than guessing. 300 forecasts, but only 40 separate days.')
+    expect(text).toContain('106 of 106 assets have a forecast from their latest close.')
     expect(screen.getByRole('link', { name: /CSV/ }).getAttribute('href')).toBe('/api/public/track-record.csv')
   })
 
@@ -155,12 +157,13 @@ describe('public track record', () => {
   })
 
   it('reports the method in use apart from the first one', async () => {
-    const size = { ...current.size, n: 200, open: 9, hitRate: 0.57, guess: 0.51, sureN: 60, sureHit: 0.63 }
-    vi.spyOn(publicApi, 'trackRecord').mockResolvedValue(record({ current: { ...current, since: '2026-12-29', total: 200, open: 9, size, noCall: stats({ n: 200, brier: 0.25 }) } }))
+    const size = { n: 200, ours: 0.24, guess: 0.25, lead: 0.04, low: -0.4, high: 0.5, days: 2, periods: 2, verdict: 'early' as const, moreDays: 26, showDays: 90 }
+    const methods = [{ method: 2, inUse: true, since: '2026-12-29', horizons: [{ horizon: '1d', open: 9, chances: { ...size, lead: 0.001 }, size }, { horizon: '1y', open: 200 }] }, record().methods[1]]
+    vi.spyOn(publicApi, 'trackRecord').mockResolvedValue(record({ methods, current: { ...current, since: '2026-12-29', total: 200, open: 9 } }))
     open('/track-record')
     expect(await screen.findByRole('heading', { name: 'A new method started on 29 December.' })).toBeTruthy()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Our first method')
-    expect(document.body.textContent).toContain('Right 57.0% of the time, against 51.0% for guessing, over 200 forecasts. When it was surer: 63.0%.')
+    expect(document.body.textContent).toContain('200 forecasts, but only 2 separate days. It takes 20 to judge: about 4 weeks more.')
   })
 
   it('doesn’t mark a forecast that made no call', async () => {
@@ -169,30 +172,6 @@ describe('public track record', () => {
     open('/track-record')
     const list = await screen.findByRole('table', { name: 'The same forecasts, newest first' })
     expect(within(list).queryByText('CCC')).toBeNull()
-  })
-})
-
-describe('how the record compares with guessing', () => {
-  const found = (s: Partial<TrackStats>) => finding(stats(s))
-
-  it('compares with the better of always up and always down', () => {
-    expect(found({ hitRate: 0.58, baseRate: 0.4, brier: 0.24 })).toBe('behind') // over half right, but always "down" gets 60%
-    expect(found({ hitRate: 0.58, baseRate: 0.6, brier: 0.24 })).toBe('behind')
-  })
-  it('does not call a small lead a win', () => {
-    expect(found({ hitRate: 0.53, baseRate: 0.5, brier: 0.24 })).toBe('level')
-    expect(found({ n: 100_000, hitRate: 0.515, baseRate: 0.5, brier: 0.24 })).toBe('level')
-  })
-  it('calls a clear lead a lead, if the chances were good too', () => {
-    expect(found({ hitRate: 0.6, baseRate: 0.5, brier: 0.24 })).toBe('ahead')
-    expect(found({ hitRate: 0.6, baseRate: 0.5, brier: 0.26 })).toBe('mixed')
-  })
-  it('says when there are too few', () => {
-    expect(found({ n: 12, hitRate: 0.9, baseRate: 0.5, brier: 0.1 })).toBe('few')
-  })
-  it('mentions labels and length only when they apply', () => {
-    expect(caveats(record())).toMatch(/no proven edge.*about 2 months/)
-    expect(caveats(record({ noEdge: 10, since: '2023-01-01' }))).not.toMatch(/no proven edge|which is short/)
   })
 })
 

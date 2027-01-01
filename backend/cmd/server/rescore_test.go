@@ -24,7 +24,7 @@ func TestRescore(t *testing.T) {
 	// Next-day forecasts made on 2 January, scored at the price given.
 	score := func(symbol string, r float64) {
 		t.Helper()
-		if err := st.SaveReport(ctx, &engine.Report{Symbol: symbol, AsOf: "2024-01-02", GeneratedAt: time.Now(),
+		if err := st.SaveReport(ctx, &engine.Report{OnClose: true, Symbol: symbol, AsOf: "2024-01-02", GeneratedAt: time.Now(),
 			Horizons: []engine.HorizonForecast{{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: 0.6}}}); err != nil {
 			t.Fatal(err)
 		}

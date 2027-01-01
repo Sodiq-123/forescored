@@ -62,8 +62,17 @@ func handleReport(log *slog.Logger, st *store.Store) http.Handler {
 			serverError(log, w, r, err)
 			return
 		}
-		respond(log, w, r, http.StatusOK, viewReport(r.Context(), log, st, uid(r), rep))
+		showReport(log, w, r, st, rep)
 	})
+}
+
+// showReport replies with a saved report as it stands now.
+func showReport(log *slog.Logger, w http.ResponseWriter, r *http.Request, st *store.Store, rep *engine.Report) {
+	if err := present(r.Context(), st, time.Now(), rep); err != nil {
+		serverError(log, w, r, err)
+		return
+	}
+	respond(log, w, r, http.StatusOK, viewReport(r.Context(), log, st, uid(r), rep))
 }
 
 func handleReportByID(log *slog.Logger, st *store.Store) http.Handler {
@@ -77,7 +86,7 @@ func handleReportByID(log *slog.Logger, st *store.Store) http.Handler {
 			storeError(log, w, r, err)
 			return
 		}
-		respond(log, w, r, http.StatusOK, viewReport(r.Context(), log, st, uid(r), rep))
+		showReport(log, w, r, st, rep)
 	})
 }
 
@@ -115,7 +124,7 @@ func handleReportRun(log *slog.Logger, cfg Config, st *store.Store, eng *engine.
 		}
 		rep, err := eng.Analyze(r.Context(), r.PathValue("symbol"), opt)
 		if err != nil {
-			respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+			lookupError(log, w, r, http.StatusUnprocessableEntity, err, strings.ToUpper(r.PathValue("symbol")))
 			return
 		}
 		if opt.UseLLM && rep.UsedLLM && !user(r).Admin() {
@@ -127,7 +136,7 @@ func handleReportRun(log *slog.Logger, cfg Config, st *store.Store, eng *engine.
 		if err := st.SaveReport(r.Context(), rep); err != nil {
 			log.Error("save report", "err", err)
 		}
-		respond(log, w, r, http.StatusOK, viewReport(r.Context(), log, st, uid(r), rep))
+		showReport(log, w, r, st, rep)
 	})
 }
 
@@ -136,8 +145,8 @@ func handleReportRun(log *slog.Logger, cfg Config, st *store.Store, eng *engine.
 func handleReplay(log *slog.Logger, st *store.Store, eng *engine.Engine, lim *limits) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		date := r.URL.Query().Get("date")
-		if !isDate(date) {
-			respondError(log, w, r, http.StatusBadRequest, "date must be YYYY-MM-DD")
+		if msg := pastDay(date, time.Now()); msg != "" {
+			respondError(log, w, r, http.StatusBadRequest, msg)
 			return
 		}
 		if !allowHeavy(log, w, r, lim) {
@@ -145,7 +154,7 @@ func handleReplay(log *slog.Logger, st *store.Store, eng *engine.Engine, lim *li
 		}
 		rep, err := eng.Analyze(r.Context(), r.PathValue("symbol"), engine.Options{AsOf: date})
 		if err != nil {
-			respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+			lookupError(log, w, r, http.StatusUnprocessableEntity, err, strings.ToUpper(r.PathValue("symbol")))
 			return
 		}
 		respond(log, w, r, http.StatusOK, viewReport(r.Context(), log, st, uid(r), rep))
@@ -164,7 +173,7 @@ func handleReplaySeries(log *slog.Logger, eng *engine.Engine, lim *limits) http.
 		if err != nil || every < 1 {
 			every = 30
 		}
-		dates, err := replayDates(q.Get("from"), q.Get("to"), every)
+		dates, err := replayDates(q.Get("from"), q.Get("to"), every, time.Now())
 		if err != nil {
 			respondError(log, w, r, http.StatusBadRequest, err.Error())
 			return
@@ -176,14 +185,28 @@ func handleReplaySeries(log *slog.Logger, eng *engine.Engine, lim *limits) http.
 	})
 }
 
-func replayDates(from, to string, every int) ([]string, error) {
+// pastDay says what's wrong with a day to go back to, or "".
+func pastDay(date string, now time.Time) string {
+	switch {
+	case !isDate(date):
+		return "Pick a day, written like 2026-03-31."
+	case date >= now.UTC().Format(time.DateOnly):
+		return "Pick a day before today. There's nothing to replay until a day is over."
+	}
+	return ""
+}
+
+func replayDates(from, to string, every int, now time.Time) ([]string, error) {
 	start, err1 := time.Parse(time.DateOnly, from)
 	end, err2 := time.Parse(time.DateOnly, to)
 	if err1 != nil || err2 != nil || !start.Before(end) {
-		return nil, errors.New("from and to must be YYYY-MM-DD with from < to")
+		return nil, errors.New("Pick two days, the first before the second.")
+	}
+	if msg := pastDay(to, now); msg != "" {
+		return nil, errors.New(msg)
 	}
 	if n := int(end.Sub(start).Hours()/24)/every + 1; n > maxReplays {
-		return nil, fmt.Errorf("%d dates requested; the maximum is %d (increase the step)", n, maxReplays)
+		return nil, fmt.Errorf("That's %d days to replay, and the most is %d. Leave more days between them.", n, maxReplays)
 	}
 	var dates []string
 	for d := start; !d.After(end); d = d.AddDate(0, 0, every) {

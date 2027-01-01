@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Link } from 'react-router-dom'
 import { api, track, type Status, type TodayRow, type WatchItem } from '../api'
 import { Loading, SearchBox } from '../components'
+import { lastEnd } from '../forecasts/runOut'
 import { fromToday } from '../forecasts/subject'
-import { useLatest } from '../hooks'
+import { useLatest, useNow } from '../hooks'
 import { useWidth } from '../kit/big'
 import type { SearchPick } from '../search'
 import { useMe } from '../session'
@@ -27,7 +28,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
   const [err, setErr] = useState('')
   const [loadErr, setLoadErr] = useState('')
   const [busy, setBusy] = useState<Record<string, boolean>>({})
-  const [now] = useState(() => Date.now())
+  const now = useNow()
   const me = useMe()
   const { settings } = me
   const isAdmin = me.user.role === 'admin'
@@ -93,12 +94,13 @@ export default function Dashboard({ status }: { status: Status | null }) {
   const { width: screen, phone } = useViewport()
   const narrow = screen <= NARROW
   const height = useWallHeight()
-  const subjects = useMemo(() => new Map((rows ?? []).filter((r) => r.analysed).map((r) => [r.symbol, fromToday(r)])), [rows])
+  const ended = lastEnd((rows ?? []).flatMap((r) => r.ranges), now)
+  const subjects = useMemo(() => new Map((rows ?? []).filter((r) => r.analysed).map((r) => [r.symbol, fromToday(r, ended)])), [rows, ended])
   const first = items?.find((it) => subjects.has(it.symbol))?.symbol
   const shown = chosen == null || (chosen && !items?.some((it) => it.symbol === chosen)) ? first : chosen
-  const [says, soft] = items && coins ? following(items, coins.length) : ['Watchlist', '']
+  const [says, soft] = items && coins ? following(items, coins.length, now.getTime()) : ['Watchlist', '']
   const empty = items?.length === 0 && coins?.length === 0
-  const nothing = busy[shown ?? ''] ? 'Working on its first forecast…' : 'No forecast yet. It needs 300 days of prices.'
+  const nothing = busy[shown ?? ''] ? 'Working on its first forecast…' : 'No forecast yet. It needs at least 300 days of prices, and about 1,090 for a chance up or down.'
 
   return (
     <>
@@ -112,7 +114,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
           </div>
         </div>
       </div>
-      <Notices err={err || loadErr} items={items} status={status} now={now} isAdmin={isAdmin} onErr={setErr} />
+      <Notices err={err || loadErr} items={items} status={status} now={now.getTime()} isAdmin={isAdmin} onErr={setErr} />
       {!items ? !loadErr && <Loading label="Loading your watchlist…" /> : items.length > 0 && (
         <div className="watch">
           <section className="watch-side" aria-labelledby="watch-names">
@@ -126,7 +128,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
               {(width) => items.map((it) => {
                 const on = shown === it.symbol
                 return (
-                  <Name key={it.symbol} it={it} view={view} width={width} narrow={narrow} on={on} busy={!!busy[it.symbol]}
+                  <Name key={it.symbol} it={it} now={now.getTime()} view={view} width={width} narrow={narrow} on={on} busy={!!busy[it.symbol]}
                     onChoose={() => setChosen(narrow && on ? '' : it.symbol)} onRefresh={() => refresh(it.symbol)} onRemove={() => remove(it.symbol)}>
                     {narrow && on && <div className="night"><Funnel subject={subjects.get(it.symbol)} view={view} height={phone ? 360 : 440} message={nothing} /></div>}
                   </Name>
@@ -134,7 +136,7 @@ export default function Dashboard({ status }: { status: Status | null }) {
               })}
             </Names>
             <p className="sm soft watch-legend">
-              ✓ tested, ◐ weak evidence, ○ not proven. Only a tested one has beaten guessing on past prices. Your own horizon is {LONG[settings.horizon] ?? 'a month'}. <Link to="/methodology">How it works</Link>
+              ✓ passed its test, ◐ weak evidence, ○ not proven. Only ✓ beat guessing on past prices by more than luck explains, and even that is no promise. Your own horizon is {LONG[settings.horizon] ?? 'a month'}. <Link to="/methodology">How it works</Link>
             </p>
           </section>
           {!narrow && (
@@ -190,7 +192,7 @@ function Notices({ err, items, status, now, isAdmin, onErr }: { err: string; ite
           {isAdmin && <button className="txt" disabled={sched?.running} onClick={() => api.runAll(false).then(() => onErr('')).catch((e) => onErr((e as Error).message))}>{sched?.running ? 'Running…' : 'Run all now'}</button>}
         </p>
       )}
-      {failed && <p>The last scheduled run reported: {sched.lastErr}</p>}
+      {failed && <p><b>The last scheduled run had trouble.</b> {sched.lastErr}</p>}
     </div>
   )
 }

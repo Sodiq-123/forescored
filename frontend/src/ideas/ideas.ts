@@ -1,5 +1,6 @@
 /** Everything we have tested, as claims that past prices either crossed out or didn't. */
 import type { RankModel, ScanResult, StrategyResults } from '../api'
+import { hasRunOut } from '../forecasts/runOut'
 import { byUniverse, H_NEXT, UNIVERSE_ITEMS, UNIVERSE_LABELS } from '../pages/universes'
 
 /** stands: beat guessing. half: signs of skill, not enough to rely on. gone: didn't beat guessing. */
@@ -8,11 +9,11 @@ export interface Idea { id: string; text: string; standing: Standing; model?: Ra
 
 export const GONE: Record<Standing, number> = { stands: 0, half: 0.5, gone: 1 }
 const MEANS: Record<Standing, string> = {
-  stands: 'Still standing: it beat guessing on past prices it hadn’t seen.',
+  stands: 'Still standing: on past prices it hadn’t seen, it beat guessing by more than luck explains. That is no promise about the next ones.',
   half: 'Crossed halfway: some sign of skill on past prices, not enough to rely on.',
   gone: 'Crossed out: it didn’t beat guessing on past prices.',
 }
-const LEVEL: Partial<Record<Standing, string>> = { stands: 'Still standing: past prices turned there more often than at ordinary levels.', gone: 'Crossed out: past prices treated it no better than the ordinary levels beside it.' }
+const LEVEL: Partial<Record<Standing, string>> = { stands: 'Still standing: past prices turned there more often than at the ordinary levels beside it.', gone: 'Crossed out: past prices treated it no better than the ordinary levels beside it.' }
 /** What an idea's crossing-out says, in a sentence. */
 export const meaning = (i: Idea) => (i.id === 'levels' && LEVEL[i.standing]) || MEANS[i.standing]
 const OF: Record<string, Standing> = { validated: 'stands', special: 'stands', weak: 'half' }
@@ -34,7 +35,8 @@ export function ideasOf(models: RankModel[], scan: ScanResult | null | undefined
 }
 
 /** The count at the top, in one or two sentences. */
-export function countOf(ideas: Idea[]): { lead: string; rest: string } {
+export function countOf(ideas: Idea[], retesting = false): { lead: string; rest: string } {
+  if (retesting && !ideas.some((i) => i.model)) return { lead: 'Our rankings are being tested again.', rest: 'It takes a few minutes, and they’ll appear here by themselves.' }
   const n = (s: Standing) => ideas.filter((i) => i.standing === s).length
   const [stands, half, gone] = [n('stands'), n('half'), n('gone')]
   const lead = `We tested ${ideas.length} ${ideas.length === 1 ? 'idea' : 'ideas'} against past prices. ${stands === 0 ? 'None still stands.' : `${stands} still ${stands === 1 ? 'stands' : 'stand'}.`}`
@@ -49,12 +51,15 @@ export const costsEatIt = (m?: RankModel) => {
 }
 
 /** How little even the ones left standing say, from their own top picks today. */
-export function modesty(ideas: Idea[]): string {
-  const tops = ideas.filter((i) => i.standing === 'stands').flatMap((i) => i.model?.live?.[0]?.pOutperform ?? [])
-  if (!ideas.some((i) => i.standing === 'stands')) return 'Nothing we tried has beaten guessing. Sitting out is a valid position.'
+export function modesty(ideas: Idea[], now: number, retesting = false): string {
+  if (retesting && !ideas.some((i) => i.model)) return 'Until then, these are the other ideas we’ve tested.'
+  const standing = ideas.filter((i) => i.standing === 'stands')
+  if (!standing.length) return `${ideas.some((i) => i.standing === 'half') ? 'Some showed a little skill, but not enough to act on.' : 'Nothing we tried has beaten guessing.'} Sitting out is a valid position.`
+  const tops = standing.flatMap((i) => (hasRunOut(i.model, now) ? [] : i.model?.live?.[0]?.pOutperform ?? []))
   if (!tops.length) return 'Beating guessing in a test is no promise about tomorrow.'
-  const eaten = ideas.filter((i) => i.standing === 'stands' && costsEatIt(i.model)).length
-  return `Even those are close to a coin toss. The strongest pick in them today has a ${Math.round(Math.max(...tops) * 100)}% chance of beating the middle of its group.${eaten ? ` And for ${eaten} of them, trading would have cost more than it gained.` : ''}`
+  const one = standing.length === 1, best = Math.max(...tops), eaten = standing.filter((i) => costsEatIt(i.model)).length
+  const pick = `the strongest pick in ${one ? 'it' : 'them'} today has a ${Math.round(best * 100)}% chance of beating the middle of its group.`
+  return `${best < 0.6 ? `${one ? 'It beats' : 'They beat'} guessing only by a little: ${pick}` : pick.replace('the', 'The')}${eaten ? ` ${one ? 'Trading it' : `For ${eaten} of them, trading`} would have cost more than it gained.` : ''}`
 }
 
 /** The idea to open first: the one a link asked for, else one standing a week ahead whose edge outlasts its costs, else the first of all. */

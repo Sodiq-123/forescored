@@ -113,7 +113,7 @@ type DirConfig struct {
 	Years    int // training window, years back from today
 	MinYears int // minimum history before the first out-of-sample forecast
 	Blocks   int
-	RankCost float64 // ranking strategy cost per trade, each side (0 = 0.1%)
+	RankCost float64 // ranking strategy cost per trade, each side (0: RankCost)
 }
 
 func DefaultDirConfig() DirConfig { return DirConfig{Years: 16, MinYears: 4, Blocks: 20} }

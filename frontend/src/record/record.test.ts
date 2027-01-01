@@ -14,8 +14,8 @@ const forecast = (f: Partial<PublicForecast> = {}): PublicForecast => ({
 
 describe('the list of marked forecasts', () => {
   it('reads the CSV by column name', () => {
-    const [f] = parseRecord('right,symbol,pUp,extra,pBigger,sizeRight\r\ntrue,BTC-USD,0.44,x,,false\r\n')
-    expect(f).toMatchObject({ right: true, symbol: 'BTC-USD', pUp: 0.44, pBigger: undefined, sizeRight: false })
+    const [f] = parseRecord('right,symbol,pUp,extra,sizeChance,sizePassed\r\ntrue,BTC-USD,0.44,x,,false\r\n')
+    expect(f).toMatchObject({ right: true, symbol: 'BTC-USD', pUp: 0.44, sizeChance: undefined, sizePassed: false })
   })
   it('knows which way each one leaned, and how strongly', () => {
     expect([forecast(), forecast({ pUp: 0.41 }), forecast({ signal: 'STRONG SELL', pUp: 0.55 })].map(saidUp)).toEqual([true, false, false])

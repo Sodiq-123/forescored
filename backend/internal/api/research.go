@@ -12,6 +12,7 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/auth"
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/research"
+	"github.com/sodiq/financial-market/backend/internal/say"
 	"github.com/sodiq/financial-market/backend/internal/store"
 	"github.com/sodiq/financial-market/backend/internal/token"
 )
@@ -152,7 +153,7 @@ func handleResearchStart(log *slog.Logger, cfg Config, st *store.Store, rs *rese
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rs == nil {
-			respondError(log, w, r, http.StatusServiceUnavailable, "research needs ANTHROPIC_API_KEY in .env")
+			respondError(log, w, r, http.StatusServiceUnavailable, "Research is switched off on this server.")
 			return
 		}
 		mu.Lock()
@@ -168,7 +169,8 @@ func handleResearchStart(log *slog.Logger, cfg Config, st *store.Store, rs *rese
 		}
 		job, err := rs.Start(r.Context(), researchKey(r.PathValue("subject")))
 		if err != nil {
-			respondError(log, w, r, http.StatusUnprocessableEntity, err.Error())
+			log.Warn("research not started", "err", err)
+			respondError(log, w, r, http.StatusUnprocessableEntity, say.Words(err, "We couldn't start this research. Try again in a few minutes."))
 			return
 		}
 		if !user(r).Admin() {

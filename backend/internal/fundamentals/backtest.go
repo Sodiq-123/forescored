@@ -199,13 +199,13 @@ func RunBacktest(items []Item, r Rules, from string) *Backtest {
 	switch {
 	case p.Months >= 36 && p.TStat >= 2 && p.MeanExcess > 0 && p.CAGR > p.BenchCAGR:
 		bt.Status = "validated"
-		bt.StatusNote = "Stocks matching the pattern beat the rest of the index out-of-sample, with statistical significance."
+		bt.StatusNote = "In the past, stocks matching the pattern beat the average stock by more than luck explains, before trading costs. That is no promise they will again."
 	case p.MeanExcess > 0 && p.CAGR > p.BenchCAGR:
 		bt.Status = "weak"
-		bt.StatusNote = "Stocks matching the pattern did better than the rest on average, but not reliably enough to rule out luck."
+		bt.StatusNote = "Stocks matching the pattern did better than the average stock in the past, but not by enough to rule out luck."
 	default:
 		bt.Status = "no_edge"
-		bt.StatusNote = "Stocks matching the pattern did not beat the rest of the index."
+		bt.StatusNote = "Stocks matching the pattern did not beat the average stock."
 	}
 	return bt
 }

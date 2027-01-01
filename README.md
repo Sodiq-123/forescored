@@ -8,11 +8,11 @@
 
 **Forescored** is a self-hosted, open-source **market forecasting app** for stocks on any exchange, ETFs, indices,
 commodities and crypto. It estimates the probability that a price will be higher in **a day, a week, a month and a
-year**. Every model is **walk-forward tested against history** (a hindcast) before it may show a signal. When a
-forecast is no better than how often the price usually rises, it says so plainly. A coin flip is called a coin flip.
+year**. Every model is **tested on past days it hadn't seen** before it may say up or down. On most assets it turns out no
+better than guessing, and the app says so. It does better at **how far** a price may move, and that is the best use of it.
 
-It also runs **meme-coin safety checks** (rug-pull, copycat and holder-concentration risks on Solana, Ethereum and
-Base) and writes **sourced AI due-diligence reports** with Claude. There's a **paper-trading journal** and **practice
+It also runs **meme-coin safety checks** (known signs of a trap, copycats and concentrated holders on Solana, Ethereum
+and Base, with a list of what couldn't be checked) and writes **sourced AI due-diligence reports** with Claude. There's a **paper-trading journal** and **practice
 rounds** on real past days, plus a personal model that learns from your own trades.
 
 > For research and education. Not financial advice.
@@ -25,18 +25,23 @@ rounds** on real past days, plus a personal model that learns from your own trad
 
 - **Probability forecasts with ranges.** Each one shows the chance the price is higher at each horizon, next to how
   often it usually rises, plus the likely price range (10th to 90th percentile).
-- **Tested before trusted.** Walk-forward validation with purged training windows. Every signal is marked ✓ tested
-  edge, ◐ weak evidence or ○ not proven.
-- **How big a move to expect.** Each forecast also says whether the move should be bigger or smaller than usual, which
-  is easier to forecast than direction, and only where that model passed its test.
+- **Tested before trusted.** Walk-forward validation with purged training windows. Every forecast is marked ✓ passed
+  its test, ◐ weak evidence or ○ not proven. Often nothing passes.
+- **When to expect a big move.** For six kinds of forecast (stocks and funds up to a month ahead, crypto a day ahead,
+  commodities up to a week ahead) it warns when an unusually big move is likely, up or down. In testing on 2023–2026, a
+  big move followed about 1 in 3 of the weakest warnings and a little under half of the strongest, against 1 in 5 normally. Each
+  warning quotes the record of those about as strong, on assets like it. Where that record falls under 30%, the test
+  failed, or the asset is unlike those tested, it says nothing.
 - **An honest track record.** Every forecast is stored unchanged and scored when its time is up, with calibration
-  charts and a drift monitor that demotes models doing worse live.
+  charts and a check that takes the ✓ away from forecasts doing worse than guessing. The first method did no better than
+  guessing live, and that record stays up.
 - **Plain-English explanations.** Every forecast is explained, from the drivers and similar past days to the news
   headlines and earnings.
 - **Opportunities.** Cross-asset ranking models and a direction scan with a false-discovery correction. Popular
   strategies are backtested before they're shown.
-- **Meme-coin and DEX token safety.** Search by name or contract address. It checks for copycats, owner powers in the
-  contract, holder concentration, liquidity and whether you could sell.
+- **Meme-coin and DEX token safety.** Search by name or contract address. It looks for copycats, owner powers in the
+  contract, concentrated holders and thin or unconfirmed liquidity, and estimates what a sale would fetch where the pool
+  allows it. Whatever it couldn't check is listed, and never counts in the coin's favour.
 - **AI research reports.** Claude searches and reads the web and writes a cited report on the fundamentals: team,
   token supply, real activity, roadmap against delivery, and red flags. A monthly budget caps the spend.
 - **Paper-trading journal.** Fees are included, and portfolio risk checks and "Worth a look" reminders draw on your
@@ -167,11 +172,12 @@ Ethereum/Base address (`0x…`) to open that token's safety report.
 | When | What |
 |---|---|
 | `RUN_TIMES` (default 07:30 and 19:30 local) | Score due predictions, refresh upcoming earnings dates, retrain the cross-asset models if older than `RETRAIN_AFTER` (20h), re-analyse every watchlist symbol with the AI analyst, then run the direction scan |
+| As each trading day closes, or soon after start-up | Forecast every asset of the public record (and everything watched) from the final close, retrying failures. A day missed stays missed |
 | "Run full analysis" on an asset page | Fresh data, full model and AI news analysis for that symbol |
 | "Run all now" on the watchlist | The scheduled cycle, on demand |
 | Opportunities → Rankings | Cross-asset ranking per universe (stocks, ETFs, crypto, commodities) and horizon, refreshed with each training |
-| Opportunities → Direction scan | Each asset's own model across a universe, keeping proven, positive-expectancy signals after a false-discovery correction |
-| After each scheduled run | Refresh the drift monitor (demote horizons whose live record is worse than the base rate); if Telegram is configured, send alerts for signal changes, demotions, journal stops and targets, and the circuit-breaker |
+| Opportunities → Direction scan | Each asset's own model across a universe, keeping only forecasts that passed their test, after a correction for how many were tried |
+| After each scheduled run | Check tested forecasts against their live results (for a week and a month ahead, all assets of a kind together; year-ahead forecasts aren't judged live) and take the ✓ from those doing worse than guessing; if Telegram is configured, send alerts for signal changes, demotions, journal stops and targets, and the circuit-breaker |
 | Token page / Journal page | Live: token checks are cached 10 minutes; journal positions are revalued on every load |
 
 Every analysis is saved. Every forecast is stored unchanged and later scored in **Track record**.
@@ -202,7 +208,7 @@ backend/
   internal/news/         RSS collection, finance lexicon, Claude analyst
   internal/engine/       orchestration, explanations, signals, risk plan, scanner, replay
   internal/vol/          HAR volatility forecasts, validated against 63-day volatility
-  internal/gbm/          gradient-boosted trees (used in rankings where they beat the linear model)
+  internal/gbm/          gradient-boosted trees (part of the big-move warnings for commodities)
   internal/token/        DEX token search and safety reports (DexScreener, GoPlus, GeckoTerminal)
   internal/journal/      paper-trading journal and portfolio risk checks
   internal/alert/        Telegram alerts
@@ -211,8 +217,9 @@ backend/
   internal/levels/       weekly Fibonacci and support levels, entry/stop plan, level test
   internal/strategies/   runs both strategy tests across the point-in-time S&P 500 and today's screen
   internal/store/        PostgreSQL persistence (all tables, incl. price cache and trained models)
-  internal/tracker/      live prediction scoring and drift monitor
-  internal/scheduler/    twice-daily runs
+  internal/tracker/      live prediction scoring, verdicts on each method and drift monitor
+  internal/evidence/     how much a live record proves: ranges that allow for overlap and daily looks
+  internal/scheduler/    twice-daily runs, and each asset's daily forecast for the record
   internal/api/          JSON API + static UI (every route is in routes.go; GET /healthz for uptime checks)
 frontend/src/
   pages/                 Watchlist, Asset (full reasoning), Token (safety report), Opportunities, Track record,
@@ -223,4 +230,4 @@ frontend/src/
 
 ## Licence
 
-[MIT](LICENSE). Forescored is for research and education. It is not financial advice, and past performance in testing does not guarantee future results.
+[MIT](LICENSE). Forescored is for research and education. It is not financial advice, and past results, tested or live, do not guarantee future ones. Tests here lean towards assets that survived.

@@ -242,7 +242,10 @@ func (s *Service) Summary(ctx context.Context, uid int64) (*Summary, error) {
 		price := p.Entry
 		r := row(p, price, today)
 		if q.err != nil {
-			r.PriceErr = q.err.Error()
+			r.PriceErr = "Try again in a few minutes."
+			if errors.Is(q.err, market.ErrUnknownSymbol) {
+				r.PriceErr = "Nobody we get prices from knows this symbol."
+			}
 		} else {
 			r = row(p, q.p, today)
 			if q.ser != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/sodiq/financial-market/backend/internal/model"
 	"github.com/sodiq/financial-market/backend/internal/news"
 	"github.com/sodiq/financial-market/backend/internal/pooled"
+	"github.com/sodiq/financial-market/backend/internal/vol"
 )
 
 func weekdaysFrom(start string, n int) []string {
@@ -83,6 +84,22 @@ func TestLastNightsReportIsStillAhead(t *testing.T) {
 	}
 }
 
+// The market is shut on New Year's Day, so a report on Monday 4 January comes in
+// the very next session after 31 December.
+func TestReportAfterAHolidayIsOneSessionAway(t *testing.T) {
+	var dates []string
+	for _, d := range weekdaysFrom("2025-01-01", 522) {
+		if d <= "2026-12-31" {
+			dates = append(dates, d)
+		}
+	}
+	p := &prepared{covered: true, mat: &features.Matrix{Dates: dates, Close: flat(len(dates))},
+		events: []earnings.Event{{Date: "2027-01-04", Time: "pre", EPS: math.NaN(), Forecast: math.NaN(), SurprisePct: math.NaN()}}}
+	if n := buildEarnings(p, "2010-01-01").Next; n == nil || n.BarsAway != 1 {
+		t.Errorf("next = %+v, want one session away", n)
+	}
+}
+
 func TestTargetDate(t *testing.T) {
 	// A year of weekdays minus ten holidays, as on the NYSE.
 	var dates []string
@@ -92,30 +109,69 @@ func TestTargetDate(t *testing.T) {
 		}
 	}
 	last, _ := time.Parse("2006-01-02", dates[len(dates)-1])
-	got, _ := time.Parse("2006-01-02", targetDate(dates, 252, market.ClassEquity))
+	got, _ := time.Parse("2006-01-02", targetDate(dates, 252, market.VenueOf("SAP.DE", market.ClassEquity), time.Time{}))
 	if days := got.Sub(last).Hours() / 24; days < 362 || days > 369 {
 		t.Errorf("252 trading days = %.0f calendar days, want about a year", days)
 	}
-	if got := targetDate([]string{"2026-12-18"}, 1, market.ClassEquity); got != "2026-12-21" {
+	stock, coin := market.VenueOf("AAPL", market.ClassEquity), market.VenueOf("BTC-USD", market.ClassCrypto)
+	if got := targetDate(dates, 252, stock, time.Time{}); !stock.Open(got) || stock.Between(dates[len(dates)-1], got) != 252 {
+		t.Errorf("252 trading days in New York = %s", got)
+	}
+	if got := targetDate([]string{"2026-12-31"}, 1, stock, time.Time{}); got != "2027-01-04" {
+		t.Errorf("the day after New Year's Eve = %s", got)
+	}
+	if got := targetDate([]string{"2026-12-18"}, 1, stock, time.Time{}); got != "2026-12-21" {
 		t.Errorf("a bar after Friday = %s", got)
 	}
-	if got := targetDate([]string{"2026-12-18"}, 7, market.ClassCrypto); got != "2026-12-25" {
+	if got := targetDate([]string{"2026-12-18"}, 7, coin, time.Time{}); got != "2026-12-25" {
 		t.Errorf("crypto week = %s", got)
 	}
 }
 
+func shownRange(lo, hi, gain, loss float64) (*HorizonForecast, *vol.Range) {
+	hf := &HorizonForecast{PUp: 0.55, Signal: "BUY", Range: &RangeView{Shown: true}}
+	return hf, &vol.Range{Quantiles: map[string]float64{"p10": lo, "p90": hi}, Gain: gain, Loss: loss}
+}
+
 func TestRiskPlanLevelsStraddlePrice(t *testing.T) {
-	up := map[string]float64{"p05": -0.02, "p10": 0.03, "p25": 0.1, "p50": 0.2, "p75": 0.3, "p90": 0.4, "p95": 0.5}
-	if rp := riskPlan(100, 0.8, up, nil, "BUY"); rp.StopLoss >= 100 || rp.StopLoss == 0 {
-		t.Errorf("stop %.2f is not below the entry", rp.StopLoss)
+	hf, r := shownRange(0.03, 0.4, 0.2, 0.05)
+	if rp := riskPlan(100, hf, r); rp.StopLoss != 0 || !strings.Contains(rp.Note, "No poor-case price is given") {
+		t.Errorf("the poor case is above the price, yet: %+v", rp)
 	}
-	up["p05"] = 0.01
-	if rp := riskPlan(100, 0.8, up, nil, "BUY"); rp.StopLoss != 0 || rp.RewardRisk != 0 || !strings.Contains(rp.Note, "No poor-case price is given") {
-		t.Errorf("no percentile is below the price, yet: %+v", rp)
+	hf, r = shownRange(-0.4, -0.01, 0.05, 0.2)
+	if rp := riskPlan(100, hf, r); rp.TakeProfit != 0 || rp.StopLoss >= 100 {
+		t.Errorf("the good case is below the price, yet: %+v", rp)
 	}
-	down := map[string]float64{"p05": -0.5, "p10": -0.4, "p75": -0.01, "p90": 0.02, "p95": 0.05}
-	if rp := riskPlan(100, 0.2, down, nil, "SELL"); rp.TakeProfit <= 100 {
-		t.Errorf("target %.2f is not above the entry", rp.TakeProfit)
+	hf.Range.Shown = false
+	if rp := riskPlan(100, hf, r); rp.StopLoss != 0 || rp.SuggestedSize != 0 || rp.OnePctSize != 0 {
+		t.Errorf("levels from a range we don't show: %+v", rp)
+	}
+}
+
+// A range is shown only with a record that backs it.
+func TestRangeNeedsARecord(t *testing.T) {
+	rec := func(held float64, n int, lo, hi float64) vol.Record {
+		return vol.Record{N: 1000, Separate: n, Held: held, HeldLow: lo, HeldHigh: hi, From: "2004-05-06"}
+	}
+	for _, c := range []struct {
+		name  string
+		rec   vol.Record
+		hi    float64
+		shown bool
+		says  string
+	}{
+		{"holds", rec(0.79, 500, 0.75, 0.83), 0.1, true, "held 79% of the time"},
+		{"few periods", rec(0.88, 40, 0.75, 0.95), 0.1, true, "only 40 separate years, so the true figure could be anywhere from 75% to 95%"},
+		{"too few", rec(0.80, 8, 0.5, 0.95), 0.1, false, "only be tested on 8 separate years"},
+		{"misses", rec(0.63, 100, 0.53, 0.72), 0.1, false, "held 63% of the time, too far"},
+		{"far off, though few periods can't rule 80% out", rec(0.65, 20, 0.43, 0.82), 0.1, false, "too far"},
+		{"useless", rec(0.80, 100, 0.7, 0.87), 2.1, false, "18% below today's price to 717% above it, too wide"},
+		{"untested", vol.Record{}, 0.1, false, "isn't enough price history"},
+	} {
+		v := viewRange("1y", &vol.Range{Record: c.rec, Quantiles: map[string]float64{"p10": -0.2, "p90": c.hi}})
+		if v.Shown != c.shown || !strings.Contains(v.Note, c.says) {
+			t.Errorf("%s: shown %v, %q", c.name, v.Shown, v.Note)
+		}
 	}
 }
 
@@ -278,16 +334,14 @@ func TestSignalsAreMeasuredFromTheBaseRate(t *testing.T) {
 		{0.45, 0.50, "SELL"},
 		{0.45, 0.40, "HOLD"}, // better than usual, yet a fall is likelier
 	} {
-		if _, _, got := classify(proven, c.p, c.base); got != c.want {
+		if got := signalFor("validated", c.p, c.base); got != c.want {
 			t.Errorf("%.0f%% against a usual %.0f%%: %s, want %s", 100*c.p, 100*c.base, got, c.want)
 		}
 	}
-	weak := proven
-	weak.Ensemble.PValue = 0.4
-	if _, _, got := classify(weak, 0.70, 0.68); got != "HOLD" {
-		t.Errorf("weak evidence, barely above the usual rate: %s", got)
+	if got := signalFor("weak", 0.90, 0.50); Called(got) {
+		t.Errorf("weak evidence called %s", got)
 	}
-	if line := yardstick(&HorizonForecast{PUp: 0.62, BaseRate: 0.75}); !strings.Contains(line, "-13.0 pp") || !strings.Contains(line, "count as a lean down") {
+	if line := yardstick(&HorizonForecast{PUp: 0.62, BaseRate: 0.75}); !strings.Contains(line, "13.0 points below") || !strings.Contains(line, "isn't a lean down") {
 		t.Errorf("explained as %q", line)
 	}
 }
@@ -302,10 +356,9 @@ func TestConvictionIgnoresWhatGuessingAchieves(t *testing.T) {
 
 // Stop, target and position size must come from the same widened range.
 func TestKellyShrinksWithTheRangeShown(t *testing.T) {
-	outcomes := []float64{-0.04, -0.02, -0.01, 0, 0.01, 0.02, 0.04}
-	size := func(factor float64) RiskPlan {
-		x := widen(outcomes, factor)
-		return riskPlan(100, 0.55, model.Quantiles(x), x, "BUY")
+	size := func(wider float64) RiskPlan {
+		hf, r := shownRange(-0.03*wider, 0.03*wider, 0.02*wider, 0.02*wider)
+		return riskPlan(100, hf, r)
 	}
 	calm, wild := size(1), size(2)
 	if calm.KellyFraction <= 0 || math.Abs(calm.KellyFraction/wild.KellyFraction-2) > 0.2 {
@@ -326,16 +379,15 @@ func TestUncalibratedForecastSaysSo(t *testing.T) {
 	}
 	for _, h := range rep.Horizons {
 		n := h.Validation.Ensemble.NEffective
-		told := strings.Contains(strings.Join(h.Why, "\n"), "not calibrated")
+		told := strings.Contains(strings.Join(h.Why, "\n"), "rough figure")
 		if few := n < model.MinPeriods; !h.Available || few != told || few && math.Abs(h.PModel-h.PRaw) > 1e-12 {
 			t.Errorf("%s: %d periods, raw %.4f, shown %.4f, told %v, available %v", h.Key, n, h.PRaw, h.PModel, told, h.Available)
 		}
 	}
 }
 
-// News is noted beside a forecast but doesn't move it, and evidence short of a
-// passed test makes no call.
-func TestNewsAndWeakEvidenceMoveNothing(t *testing.T) {
+// News is noted beside a forecast but doesn't move it.
+func TestNewsMovesNothing(t *testing.T) {
 	e := testEngine(t, map[string]*market.Series{"TEST": gen("TEST", 1500, 0.0003, 0.015, 1, market.ClassEquity)})
 	p, err := e.begin(t.Context(), "TEST", Options{NoNews: true})
 	if err != nil {
@@ -346,8 +398,16 @@ func TestNewsAndWeakEvidenceMoveNothing(t *testing.T) {
 	if h := p.rep.Horizons[0]; h.NewsShift <= 0 || h.PUp != h.PModel || p.rep.Method != Method {
 		t.Errorf("news shift %v, chance %v, model %v, method %d", h.NewsShift, h.PUp, h.PModel, p.rep.Method)
 	}
-	weak := model.Validation{Ensemble: model.Metrics{BrierSkill: 0.01, AUC: 0.55, PValue: 0.4, NEffective: 100}}
-	if st, _, sig := classify(weak, 0.8, 0.5); st != "weak" || Called(sig) || sig != "HOLD" {
-		t.Errorf("weak evidence: %s %s", st, sig)
+}
+
+func TestNoWordOnTestResultsWithoutATest(t *testing.T) {
+	r := &Report{HistoryBars: 697, Horizons: []HorizonForecast{{Key: "1d"}, {Key: "1w"}}}
+	ser, mat := &market.Series{FetchedAt: time.Now()}, &features.Matrix{}
+	if w := dataWarnings(r, ser, mat); len(w) != 0 {
+		t.Errorf("no horizon was tested, yet: %q", w)
+	}
+	r.Horizons[0].Available = true
+	if w := dataWarnings(r, ser, mat); len(w) != 1 {
+		t.Errorf("a short test should come with a warning, got %q", w)
 	}
 }

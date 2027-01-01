@@ -119,7 +119,7 @@ export function WorthALook({ symbol, amount, entry, stop, fee }: { symbol: strin
       {why && (
         <ul className="sm soft">
           <li>These are counts from your own closed trades, not predictions.</li>
-          <li>Comparisons, such as tested against untested signals, wait until each side has at least 8 trades, and appear only if the difference is unlikely to be luck.</li>
+          <li>Comparisons, such as trades with and without a forecast that passed its test, wait until each side has at least 8 trades, and appear only if the difference is unlikely to be luck.</li>
           <li>“Not on {set.classLabel} trades” turns these off for that kind of trade. Turn them back on under About you.</li>
         </ul>
       )}

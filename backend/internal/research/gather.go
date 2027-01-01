@@ -45,6 +45,9 @@ func (s *Service) gather(ctx context.Context, rep *Report) (string, error) {
 				fmt.Fprintf(&b, "  - %s flag: %s\n", f.Level, f.Title)
 			}
 		}
+		for _, g := range tr.Unchecked {
+			fmt.Fprintf(&b, "  - not checked: %s\n", g.Title)
+		}
 		if r := tr.Risk; r != nil {
 			fmt.Fprintf(&b, "Measured over %d days: typical day ±%.1f%%, worst week %.0f%%, biggest fall from a high %.0f%%.\n", r.Days, 100*r.TypicalDay, 100*r.WorstWeek.Return, 100*r.MaxDrawdown)
 		}
@@ -64,7 +67,9 @@ func (s *Service) gather(ctx context.Context, rep *Report) (string, error) {
 				}
 				fmt.Fprintf(&b, "%s (%s), %s on %s. Price %.6g %s on %s; %d years of daily history.\n", a.Name, a.Symbol, a.Class, a.Exchange, a.Price, a.Currency, a.AsOf, a.HistoryBars/int(market.BarsPerYear(market.AssetClass(a.Class))))
 				fmt.Fprintf(&b, "Platform forecast summary: %s\n", a.Headline)
-				if e := a.Earnings; e.Next != nil {
+				if e := a.Earnings; e.Next == nil || e.Next.Estimated {
+					fmt.Fprintf(&b, "Next earnings report: %s\n", e.Note)
+				} else {
 					fmt.Fprintf(&b, "Next earnings report %s; past reports moved the stock ±%.1f%% on average; beat estimates %.0f%% of the time.\n", e.Next.Date, 100*e.AvgAbsMove, 100*e.BeatRate)
 				}
 			}

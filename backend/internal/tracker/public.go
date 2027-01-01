@@ -21,7 +21,9 @@ const (
 // price levels, report ids or forecasts still open beyond their count.
 type PublicRecord struct {
 	Counted    string           `json:"counted"`
-	Current    CurrentRecord    `json:"current"` // the method in use; the figures below cover the one before it
+	Coverage   Coverage         `json:"coverage"`
+	Methods    []MethodRecord   `json:"methods"` // each method judged on its own, newest first
+	Current    CurrentRecord    `json:"current"` // the method in use; the figures below cover the first one
 	Assets     int              `json:"assets"`  // how many assets the record covers, scored yet or not
 	Total      int              `json:"total"`
 	Open       int              `json:"open"`
@@ -50,9 +52,20 @@ type PublicForecast struct {
 	Called   bool    `json:"called"` // it said up or down; the current method does so only with a tested model
 
 	// The size-of-move forecast, when a tested model made one.
-	PBigger   *float64 `json:"pBigger,omitempty"`
-	UsualMove *float64 `json:"usualMove,omitempty"` // as a share of the price
-	SizeRight *bool    `json:"sizeRight,omitempty"`
+	SizeChance *float64 `json:"sizeChance,omitempty"` // of a move beyond SizeLimit, up or down
+	SizeLimit  *float64 `json:"sizeLimit,omitempty"`  // as a share of the price
+	SizeWarned *bool    `json:"sizeWarned,omitempty"` // the app said to expect a bigger move than usual
+	SizePassed *bool    `json:"sizePassed,omitempty"` // the move went beyond the limit
+
+	// What it takes to work out the figures again; in the CSV only.
+	Class     string   `json:"-"`
+	AsOf      string   `json:"-"` // the day whose close it was made from
+	UsualRate *float64 `json:"-"` // how often the asset rose over this stretch, as known then
+	SizeBase  *float64 `json:"-"` // the chance that guessing gives
+	Low       *float64 `json:"-"` // the range meant for four outcomes in five, as returns
+	High      *float64 `json:"-"`
+	Inside    *bool    `json:"-"`
+	OnClose   *bool    `json:"-"`
 }
 
 type publicCache struct {
@@ -77,12 +90,18 @@ func (t *Tracker) Public(ctx context.Context) (*PublicRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.public.rec, t.public.at = publicRecord(rec, res), time.Now()
+	days, err := t.Store.ForecastDays(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pub := publicRecord(rec, res)
+	pub.Coverage = coverage(days)
+	t.public.rec, t.public.at = pub, time.Now()
 	return t.public.rec, nil
 }
 
 func publicRecord(rec *Record, res []store.Prediction) *PublicRecord {
-	out := &PublicRecord{Counted: rec.Counted, Current: rec.Current, Assets: len(publicAssets), Total: rec.Total, Open: rec.Open, Overall: rec.Overall, ByHorizon: rec.ByHorizon,
+	out := &PublicRecord{Counted: rec.Counted, Methods: rec.Methods, Current: rec.Current, Assets: len(publicAssets), Total: rec.Total, Open: rec.Open, Overall: rec.Overall, ByHorizon: rec.ByHorizon,
 		NoEdge: rec.ByStatus["no_edge"].N, Scored: make([]PublicForecast, 0, len(res))}
 	for _, p := range res {
 		if p.RealizedReturn == nil || p.ExitDate == nil {
@@ -90,13 +109,17 @@ func publicRecord(rec *Record, res []store.Prediction) *PublicRecord {
 		}
 		f := PublicForecast{Symbol: p.Symbol, Horizon: p.Horizon, MadeOn: p.CreatedAt[:len(time.DateOnly)], ScoredOn: *p.ExitDate,
 			Signal: p.Signal, Status: p.Status, PUp: p.PUp, Return: *p.RealizedReturn, Right: right(p.Signal, p.PUp, *p.RealizedReturn),
-			Method: p.Method, Called: engine.Called(p.Signal)}
-		if sized(p) {
-			usual, ok := math.Expm1(*p.UsualMove), (*p.PBigger > 0.5) == wasBigger(p)
-			f.PBigger, f.UsualMove, f.SizeRight = p.PBigger, &usual, &ok
+			Method: p.Method, Called: engine.Called(p.Signal),
+			Class: p.Class, AsOf: p.AsOf, UsualRate: p.BaseRate, Low: p.P10, High: p.P90, OnClose: p.OnClose}
+		if in, ok := insideRange(p); ok {
+			f.Inside = &in
+		}
+		if c, ok := sizeCallOf(p); ok {
+			limit := math.Expm1(c.limit)
+			f.SizeChance, f.SizeLimit, f.SizePassed, f.SizeWarned, f.SizeBase = &c.chance, &limit, &c.passed, &c.warned, &c.base
 		}
 		out.Scored = append(out.Scored, f)
-		if p.Method >= engine.Method {
+		if p.Method > 1 {
 			continue
 		}
 		if out.Since == "" || f.MadeOn < out.Since {

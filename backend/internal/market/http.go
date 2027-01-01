@@ -22,6 +22,10 @@ var ErrRateLimited = errors.New("rate limited by provider")
 // ErrNotFound means the provider does not know the symbol.
 var ErrNotFound = errors.New("symbol not found")
 
+// ErrUnknownSymbol means nobody trades the symbol, as opposed to the providers
+// being out of reach. Only Series says so.
+var ErrUnknownSymbol = errors.New("no provider knows the symbol")
+
 // PoliteClient is the exported form for other packages that call free
 // public APIs (earnings calendars) and need the same politeness.
 type PoliteClient = politeClient

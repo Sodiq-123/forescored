@@ -17,6 +17,11 @@ type PriceSource interface {
 	DailyCloses(ctx context.Context, symbol string) (dates []string, closes []float64, err error)
 }
 
+// sizingDays is the shortest history a bad week is sized from. A year holds 52
+// separate weeks, so about three bad ones in 20; half a year holds one, and a
+// coin's quiet start would then pass for safety.
+const sizingDays = 365
+
 // Move is a return over a period ending on Date.
 type Move struct {
 	Date   string  `json:"date"`
@@ -57,8 +62,19 @@ type RiskStats struct {
 	CrashWeekRate float64     `json:"crashWeekRate"` // share of 7-day stretches down 20%+
 	Bad1in20Day   float64     `json:"bad1in20Day"`   // 5th percentile daily return
 	Bad1in20Week  float64     `json:"bad1in20Week"`  // 5th percentile 7-day return
-	SizeFor1Pct   float64     `json:"sizeFor1Pct"`   // position where a 1-in-20 bad week costs 1% of the account
+	SizeFor1Pct   float64     `json:"sizeFor1Pct"`   // position where a 1-in-20 bad week costs 1% of the account; 0 under sizingDays
 	Bench         []BenchStat `json:"bench"`
+}
+
+// noHistory says which prices are missing, once both sources have been tried.
+func (r *Report) noHistory() {
+	switch {
+	case r.History != nil:
+	case r.Risk != nil: // measured from another source, so only the pool's own prices are missing
+		r.missed("How the price has behaved in its pool", "The pool's price history didn't come back, so we couldn't look for a recent collapse there. The daily swings on this page come from another source.")
+	default:
+		r.missed("How the price has behaved", "No price history came back, so we can't say how far it swings or how far it has fallen.")
+	}
 }
 
 // risk gathers the longest reliable daily history and measures it.
@@ -216,7 +232,7 @@ func computeRisk(dates []string, c []float64) *RiskStats {
 		}
 		st.CrashWeekRate = float64(crash) / float64(len(weeks))
 		st.Bad1in20Week = quantile(weeks, 0.05)
-		if st.Bad1in20Week < 0 {
+		if st.Bad1in20Week < 0 && n >= sizingDays {
 			st.SizeFor1Pct = math.Min(1, 0.01/-st.Bad1in20Week)
 		}
 	}

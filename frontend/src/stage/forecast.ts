@@ -9,10 +9,14 @@ export const HORIZONS: HorizonKey[] = ['1d', '1w', '1m', '1y']
 
 /** What is said about one asset at one distance ahead. Moves are in per cent, chances from 0 to 1. */
 export interface Outlook {
-  low?: number // 8 in 10 are expected between these two
+  low?: number // we expect it to end between these two
   high?: number
+  often?: number // how often such a range held in testing, and each of its ends; 8 in 10 and 9 in 10 when missing
+  highHolds?: number
+  lowHolds?: number
   usual?: number // the size of its usual move
-  chance?: number // of a bigger move than that; missing when the model hasn't passed its test
+  limit?: number // the size of a big move for it, one in five
+  chance?: number // of a move over the limit, or over the usual one when there is no limit; missing when the model hasn't passed its test
   usualChance?: number
   bigger: boolean // we say to expect a bigger move than usual
   up?: number // chance it ends higher

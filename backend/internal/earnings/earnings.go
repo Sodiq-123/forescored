@@ -34,6 +34,27 @@ type Event struct {
 	SurprisePct float64 `json:"surprisePct"` // NaN until reported / unknown
 	Fiscal      string  `json:"fiscal"`
 	Upcoming    bool    `json:"upcoming"`
+
+	Listed string `json:"-"` // the day Nasdaq was last asked about this date
+	Stale  bool   `json:"-"` // that was too long before the date to rely on it
+}
+
+// freshFor is how long a downloaded day of the calendar is believed. Companies
+// set and move their dates in the weeks before a report.
+const freshFor = 7 * 24 * time.Hour
+
+// stale reports whether a day of the calendar, downloaded at `at`, was
+// downloaded too early to rely on: over a week ago, or for a day that has
+// passed, over a week before it.
+func stale(day string, at, now time.Time) bool {
+	d, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return true
+	}
+	if d.After(now) {
+		d = now
+	}
+	return at.Before(d.Add(-freshFor))
 }
 
 // Tables (earnings, earnings_days) are created by the store's schema.
@@ -381,6 +402,31 @@ func (s *Service) CoveredFrom() string {
 
 // -------------------------------------------------------------- queries
 
+// CheckedTo returns the last day up to which every company's reports are known,
+// from `from` and at most `days` days on, or "" if not even the first is. A day
+// that was never downloaded, or too long ago, ends it: no report on record
+// there doesn't mean that none is due.
+func (s *Service) CheckedTo(ctx context.Context, from string, days int) string {
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return ""
+	}
+	got, err := s.fetchedDays(ctx)
+	if err != nil {
+		s.log.Warn("read earnings days", "err", err)
+		return ""
+	}
+	to, now := "", time.Now().UTC()
+	all := weekdays(start, start.AddDate(0, 0, days))
+	for _, d := range slices.Backward(all) {
+		if at, ok := got[d]; !ok || stale(d, at, now) {
+			break
+		}
+		to = d
+	}
+	return to
+}
+
 // Events returns every known report for a Yahoo symbol, oldest first, and
 // whether the symbol is in Nasdaq's coverage at all. If they can't be read it
 // says "not covered": "covered, no reports" would be a false input to models.
@@ -389,25 +435,31 @@ func (s *Service) Events(ctx context.Context, yahoo string) ([]Event, bool) {
 	if !ok {
 		return nil, false
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT symbol, date::text, time, eps, forecast, surprise, fiscal FROM earnings WHERE symbol = $1 ORDER BY date`, sym)
+	rows, err := s.db.QueryContext(ctx, `SELECT symbol, date::text, time, eps, forecast, surprise, fiscal, fetched_at
+		FROM earnings LEFT JOIN earnings_days USING (date) WHERE symbol = $1 ORDER BY date`, sym)
 	if err != nil {
 		s.log.Warn("read earnings", "symbol", sym, "err", err)
 		return nil, false
 	}
 	defer rows.Close()
-	today := time.Now().UTC().Format("2006-01-02")
+	now := time.Now().UTC()
+	today := now.Format("2006-01-02")
 	var out []Event
 	for rows.Next() {
 		var e Event
 		var eps, fc, sp sql.NullFloat64
 		var fiscal sql.NullString
-		if err := rows.Scan(&e.Symbol, &e.Date, &e.Time, &eps, &fc, &sp, &fiscal); err != nil {
+		var at sql.NullTime
+		if err := rows.Scan(&e.Symbol, &e.Date, &e.Time, &eps, &fc, &sp, &fiscal, &at); err != nil {
 			s.log.Warn("read earnings", "symbol", sym, "err", err)
 			return nil, false
 		}
 		e.EPS, e.Forecast, e.SurprisePct = nf(eps), nf(fc), nf(sp)
 		e.Fiscal = fiscal.String
 		e.Upcoming = e.Date >= today && math.IsNaN(e.EPS)
+		if e.Stale = !at.Valid || stale(e.Date, at.Time, now); at.Valid {
+			e.Listed = at.Time.UTC().Format("2006-01-02")
+		}
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {

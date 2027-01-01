@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { publicApi, PUBLIC_RECORD_CSV, type PublicForecast, type PublicTrackRecord, type TrackStats } from '../api'
+import { publicApi, PUBLIC_RECORD_CSV, type PublicForecast, type PublicTrackRecord, type Verdict } from '../api'
 import { Loading } from '../components'
 import { dayMonth, fullDay } from '../forecasts/days'
 import { pct } from '../format'
-import { CurrentRecord } from './CurrentRecord'
+import { DailyCount } from './DailyCount'
+import { Evidence } from './Evidence'
+import { n, overall, plural } from './judged'
 import { calls, parseRecord, saidUp, standings } from './marked'
 import { RunningShare } from './RunningShare'
-import { caveats, ENOUGH, finding, guessing, guessWord, type Finding } from './summary'
+import { ENOUGH, guessing, guessWord } from './summary'
 import { Wall } from './Wall'
 import './record.css'
 
@@ -35,25 +37,21 @@ export function Record({ more }: { more?: ReactNode }) {
       </div></div>
     )
   }
-  return <><Top {...loaded} /><div className="wrap record">{loaded.rec.total + loaded.rec.current.total > 0 && <Body {...loaded} onRetry={retry} />}<NewMethod rec={loaded.rec} />{more}</div></>
+  return <><Top {...loaded} /><div className="wrap record"><DailyCount c={loaded.rec.coverage} />{loaded.rec.total + loaded.rec.current.total > 0 && <Body {...loaded} onRetry={retry} />}<NewMethod rec={loaded.rec} />{more}</div></>
 }
 
-const says: { [f in Finding]: (who: string) => string } = {
-  few: (who) => `${who} has too few results to judge.`,
-  behind: (who) => `${who} didn’t beat guessing.`,
-  level: (who) => `${who} was about level with guessing.`,
-  mixed: (who) => `${who} had mixed results.`,
-  ahead: (who) => `${who} beat guessing.`,
+const says: { [v in Verdict]: (who: string) => string } = {
+  better: (who) => `${who} beat guessing.`,
+  level: (who) => `${who} was no better than guessing.`,
+  early: (who) => `It’s too early to judge ${who.replace(/^Our/, 'our')}.`,
 }
-const n = (x: number) => x.toLocaleString()
-const plural = (x: number, one: string, many = `${one}s`) => `${n(x)} ${x === 1 ? one : many}`
 
 function Top({ rec, all }: Loaded) {
   const { current } = rec
   // The page is about the method with results: the one in use once it has enough calls.
   const now = current.calls.n >= ENOUGH || rec.total === 0
   const stats = now ? current.calls : rec.overall
-  const chosen = useMemo(() => all && calls(all).filter((f) => (now ? f.method >= 2 : f.method < 2)), [all, now])
+  const chosen = useMemo(() => all && calls(all).filter((f) => (now ? f.method === current.method : f.method < 2)), [all, now, current.method])
   const days = useMemo(() => standings(chosen ?? []), [chosen])
 
   if (stats.n === 0) {
@@ -73,7 +71,8 @@ function Top({ rec, all }: Loaded) {
 
   const right = Math.round(stats.hitRate * stats.n)
   const assets = chosen && new Set(chosen.map((f) => f.symbol)).size
-  const found = finding(stats)
+  const judged = rec.methods.find((m) => (now ? m.inUse : m.method === 1))
+  const found = overall(judged?.horizons.map((h) => h.chances) ?? [])
   const guess = guessing(stats)
   return (
     <div className="sky record-top">
@@ -86,7 +85,7 @@ function Top({ rec, all }: Loaded) {
           </p>
         </div>
         {/* "Guessing" on the chart is a coin toss. When guessing the usual way did better, only claim the coin toss. */}
-        {days.length > 2 && <RunningShare days={days} text={stats.hitRate <= 0.5 || found === 'ahead' ? 'Beats guessing.' : 'Beats a coin toss.'} />}
+        {days.length > 2 && <RunningShare days={days} text={stats.hitRate <= 0.5 || found === 'better' ? 'Beats guessing.' : 'Beats a coin toss.'} />}
       </div>
     </div>
   )
@@ -94,15 +93,6 @@ function Top({ rec, all }: Loaded) {
 
 const newMethod = ({ current }: PublicTrackRecord) =>
   !current.since ? 'A new method takes over with the next forecasts.' : `A new method started on ${dayMonth(current.since)} and has ${current.total ? `${plural(current.total, 'result')} so far` : 'no results yet'}.`
-
-const AHEAD: [key: string, row: string, title: string][] = [['1d', 'A day', 'A day ahead'], ['1w', 'A week', 'A week ahead'], ['1m', 'A month', 'A month ahead'], ['1y', 'A year', 'A year ahead']]
-
-/** Names the distance that did worst, if one clearly did. */
-function worst(rec: PublicTrackRecord): string {
-  const ranked = AHEAD.filter(([k]) => rec.byHorizon[k]?.n >= ENOUGH).sort((a, b) => rec.byHorizon[a[0]].hitRate - rec.byHorizon[b[0]].hitRate)
-  const clear = ranked.length > 1 && rec.byHorizon[ranked[1][0]].hitRate - rec.byHorizon[ranked[0][0]].hitRate >= 0.03
-  return clear ? `${ranked[0][2]} was the worst.` : 'By how far ahead.'
-}
 
 function Body({ rec, all, onRetry }: Loaded & { onRetry: () => void }) {
   const words = useMemo(() => calls(all ?? rec.recent ?? []), [all, rec])
@@ -124,30 +114,17 @@ function Body({ rec, all, onRetry }: Loaded & { onRetry: () => void }) {
           <p className="soft sm record-note">{rec.counted} {rec.lastScored && `Marked up to ${fullDay(rec.lastScored)}. `}<a href={PUBLIC_RECORD_CSV} download>Download all of them (CSV)</a></p>
         </section>
       )}
-      {rec.total > 0 && (
-        <section className="record-split" aria-labelledby="by-distance">
-          <h2 id="by-distance">{worst(rec)}</h2>
-          <div>
-            <table className="plain-table" aria-labelledby="by-distance">
-              <thead><tr><th scope="col">How far ahead</th><th scope="col" className="r">Marked</th><th scope="col" className="r">Right</th><th scope="col" className="r">Share right</th></tr></thead>
-              <tbody>{AHEAD.filter(([k]) => rec.byHorizon[k]?.n > 0).map(([k, label]) => <ShareRow key={k} label={label} s={rec.byHorizon[k]} />)}</tbody>
-            </table>
-            <p className="soft sm">
-              {first.length > 0 && `It leaned up on ${n(ups)} of the ${n(first.length)}${o.baseRate < 0.45 ? ', and prices mostly fell' : o.baseRate > 0.55 ? ', and prices mostly rose' : ''}. `}
-              Many forecasts overlap, so they aren’t {n(rec.total)} separate tests. {rec.open > 0 && `Another ${n(rec.open)} ${rec.open === 1 ? 'is' : 'are'} still open. `}
-              {all && `Our list has ${n(rec.assets)} assets${missing > 0 ? `, and the other ${n(missing)} ${missing === 1 ? 'has' : 'have'} no results yet` : ''}. `}
-              Nothing leaves the list because of how it did.
-            </p>
-            <p className="soft sm">{caveats(rec)} Its chances scored {o.brier.toFixed(3)} (Brier score, lower is better); always saying 50% scores 0.250.</p>
-          </div>
-        </section>
-      )}
+      <Evidence methods={rec.methods} />
+      <section className="record-split" aria-labelledby="in-the-count">
+        <h2 id="in-the-count">What’s in the count.</h2>
+        <div>
+          {first.length > 0 && <p>The first method leaned up on {n(ups)} of its {n(first.length)}{o.baseRate < 0.45 ? ', and prices mostly fell' : o.baseRate > 0.55 ? ', and prices mostly rose' : ''}.{rec.noEdge > rec.total / 2 && ' Most of its forecasts were labelled “no proven edge” when they were made.'}</p>}
+          <p>{all && `Our list has ${n(rec.assets)} assets${missing > 0 ? `, and ${n(missing)} of them ${missing === 1 ? 'has' : 'have'} no results yet` : ''}. `}Nothing leaves the list because of how it did.</p>
+          <p className="soft sm">The CSV has what you need to work all this out again: the chance we gave, each asset’s usual rate at the time, the range, and what the price did.</p>
+        </div>
+      </section>
     </>
   )
-}
-
-function ShareRow({ label, s }: { label: string; s: TrackStats }) {
-  return <tr><th scope="row">{label}</th><td className="r">{n(s.n)}</td><td className="r">{n(Math.round(s.hitRate * s.n))}</td><td className="r">{pct(s.hitRate)}</td></tr>
 }
 
 function NewMethod({ rec: { current } }: { rec: PublicTrackRecord }) {
@@ -155,9 +132,8 @@ function NewMethod({ rec: { current } }: { rec: PublicTrackRecord }) {
     <section className="record-split" aria-labelledby="current-title">
       <h2 id="current-title">{!current.since ? 'A new method starts with the next forecasts.' : `A new method started on ${dayMonth(current.since)}.${current.total ? '' : ' It has no results yet.'}`}</h2>
       <div>
-        <p>It claims less. It says up or down only when a model that passed its test backs it. Otherwise it makes no call. It leaves the news out.</p>
-        <p>What it does say is when to expect a bigger move than usual. On the chart that’s “not this calm”.{current.total ? '' : ' When the first forecasts come due, we’ll mark them here.'}</p>
-        {current.total > 0 && <CurrentRecord rec={current} />}
+        <p>It claims less about which way. It says up or down only when a model passes a test that allows for every asset we try. So far none has, so it makes no call. It leaves the news out.</p>
+        <p>What it does say is how far: a price range that held in testing, and a warning when a big move is likelier than usual. On the chart that’s “not this calm”.{current.total ? '' : ' When the first forecasts come due, we’ll mark them here.'}</p>
       </div>
     </section>
   )

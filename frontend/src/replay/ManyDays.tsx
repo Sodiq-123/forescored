@@ -31,8 +31,8 @@ export function ManyDays({ symbol }: { symbol: string }) {
         <p className="soft">This runs the replay on a regular schedule, up to 40 days, and counts how the calls turned out: the most direct test of whether the signals work on {symbol || 'this asset'}.</p>
       </div>
       <form className="slabs" onSubmit={(e) => { e.preventDefault(); run() }}>
-        <label className="slab"><span>From</span><input type="date" required value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label className="slab"><span>To</span><input type="date" required value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <label className="slab"><span>From</span><input type="date" required value={from} max={daysAgo(2)} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="slab"><span>To</span><input type="date" required value={to} max={daysAgo(1)} onChange={(e) => setTo(e.target.value)} /></label>
         <label className="slab"><span>Every how many days</span><input type="number" min={1} value={every} onChange={(e) => setEvery(Number(e.target.value))} /></label>
         <button className="slab-go" disabled={busy || !symbol}>{busy ? 'Replaying…' : `Replay ${symbol}`}</button>
       </form>
@@ -53,7 +53,7 @@ function Tally({ s }: { s: ReplaySeries }) {
           <p className="big">{pct(r.directionHit, 0)}</p>
           <p>on the right side. {pct(r.upRate, 0)} went up: the bar to beat.</p>
           <dl>
-            <div><dt>Inside its 80% range</dt><dd>{pct(r.inRange, 0)}</dd></div>
+            <div><dt>Inside its 80% range</dt><dd>{r.ranges ? pct(r.inRange, 0) : 'No range given'}</dd></div>
             <div><dt>Up or down calls</dt><dd>{r.calls}</dd></div>
             <div><dt>Calls right</dt><dd>{r.calls ? pct(r.callHit, 0) : '–'}</dd></div>
             <div><dt>Average return a call</dt><dd>{r.calls ? <Move percent={r.avgCallReturn * 100} /> : '–'}</dd></div>

@@ -27,7 +27,7 @@ export function funnelLayout(s: Subject, width: number, height: number, phone: b
       const [, words, price = ''] = c.text.match(/^(not \w+) ?(.*)$/)!
       return { words, price, at: c.at }
     }
-    return { key, high: part('high'), low: part('low'), missing: claims.length ? undefined : o?.up == null ? 'no forecast' : 'no range' }
+    return { key, high: part('high'), low: part('low'), missing: claims.length ? undefined : s.ranOut?.[key] != null ? 'run out' : o?.up == null ? 'no forecast' : 'no range' }
   })
 
   // A phone has no room to repeat "not above" four times: the furthest pair says it, and the prices get the space.

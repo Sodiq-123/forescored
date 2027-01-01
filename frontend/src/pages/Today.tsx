@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Today as TodayData, type TodayMarked, type TodayRow, type TodayStep } from '../api'
+import { api, type Today as TodayData, type TodayBigMove, type TodayMarked, type TodayRow, type TodayStep } from '../api'
 import { Loading, SearchBox } from '../components'
 import { ForecastList, type ListRow } from '../forecasts/ForecastList'
-import { dayAhead, localDate, pastDay, pastDayShort, weekday } from '../forecasts/days'
+import { dayAhead, dayMonth, localDate, pastDay, pastDayShort, weekday } from '../forecasts/days'
 import { examples } from '../forecasts/examples'
-import { Move } from '../forecasts/Figures'
-import { byInterest, footnote, headline, markedSummary, names } from '../forecasts/headline'
-import { expired, fromToday, tradesEveryDay, type Subject } from '../forecasts/subject'
-import { ago } from '../format'
+import { Chance, Move } from '../forecasts/Figures'
+import { bigMovesTest, byInterest, footnote, headline, markedSummary, names } from '../forecasts/headline'
+import { lastEnd } from '../forecasts/runOut'
+import { fromToday, tradesEveryDay, type Subject } from '../forecasts/subject'
+import { ago, fmtDate } from '../format'
 import { useLatest } from '../hooks'
 import { SuggestionCard } from '../learn'
 import type { SearchPick } from '../search'
@@ -40,11 +41,13 @@ export default function Today() {
     return () => clearInterval(id)
   }, [load])
 
-  const list = useMemo(() => (data?.rows ?? []).map((row) => ({ row, subject: fromToday(row) })), [data])
-  const fresh = list.filter(({ row }) => row.analysed && !expired(row.asOf, tradesEveryDay(row.class), '1d', now))
+  const ended = lastEnd((data?.rows ?? []).flatMap((r) => r.ranges), now)
+  const list = useMemo(() => (data?.rows ?? []).map((row) => ({ row, subject: fromToday(row, ended) })), [data, ended])
+  const analysed = list.filter(({ row }) => row.analysed)
+  const fresh = analysed.filter(({ subject }) => subject.ranOut?.[horizon] == null)
   const subjects = fresh.map((x) => x.subject)
   const empty = !!data && !list.length
-  const day = dayAhead(subjects.map((s) => s.target), now)
+  const day = dayAhead(analysed.flatMap(({ subject: s }) => (s.ranOut?.['1d'] == null ? [s.target] : [])), now)
 
   const togglePlain = () => {
     localStorage.setItem(PLAIN, plain ? 'no' : 'yes')
@@ -56,10 +59,10 @@ export default function Today() {
       <div className="sky">
         <div className="wrap today-top">
           <h1>
-            {data ? <Headline list={subjects} empty={empty} waiting={list.length > subjects.length} horizon={horizon} day={day} now={now} /> : 'Today'}
+            {data ? <Headline list={subjects} empty={empty} waiting={list.length > analysed.length} ranOut={analysed.length > 0} horizon={horizon} day={day} now={now} /> : 'Today'}
           </h1>
           <div className="today-side sm">
-            <p className="soft"><When rows={fresh.map((x) => x.row)} data={data} now={now} /></p>
+            <p className="soft"><When rows={analysed.map((x) => x.row)} data={data} now={now} /></p>
             {data && !empty && <OneThing step={data.step} onChange={load} />}
           </div>
         </div>
@@ -85,8 +88,9 @@ export default function Today() {
   )
 }
 
-function Headline({ list, empty, waiting, horizon, day, now }: { list: Subject[]; empty: boolean; waiting: boolean; horizon: HorizonKey; day: ReturnType<typeof dayAhead>; now: Date }) {
+function Headline({ list, empty, waiting, ranOut, horizon, day, now }: { list: Subject[]; empty: boolean; waiting: boolean; ranOut: boolean; horizon: HorizonKey; day: ReturnType<typeof dayAhead>; now: Date }) {
   if (empty) return <>Your list is empty. <span className="soft">Below is an example of what this page will show.</span></>
+  if (!list.length && ranOut) return <>These forecasts have run out. <span className="soft">Ask for new ones below, or wait for the next update.</span></>
   if (!list.length) return <>{waiting ? 'Your forecasts aren’t ready yet.' : 'Today'}</>
   return headline(list, horizon, day, now).map((s, i) => <span key={i} className={s.soft ? 'soft' : undefined}>{i ? ' ' : ''}{s.text}</span>)
 }
@@ -112,19 +116,20 @@ function rowsOf(list: { row: TodayRow; subject: Subject }[], h: HorizonKey, now:
   return order.map((subject) => {
     const { row } = list.find((x) => x.subject === subject)!
     let message: ReactNode
-    if (!row.analysed) message = 'No forecast yet. It needs 300 days of prices.'
-    else if (expired(row.asOf, tradesEveryDay(row.class), h, now)) message = <Expired row={row} now={now} reload={reload} />
+    if (!row.analysed) message = 'No forecast yet. It needs at least 300 days of prices.'
+    else if (subject.ranOut?.[h] != null) message = <RunOut row={row} target={subject.ranOut[h]} reload={reload} />
     return { subject, message, moved: row.asOf && pastDayShort(row.asOf, now) }
   })
 }
 
-function Expired({ row, now, reload }: { row: TodayRow; now: Date; reload: () => Promise<void> }) {
-  const [state, setState] = useState<'' | 'busy' | 'failed'>('')
+function RunOut({ row, target, reload }: { row: TodayRow; target: string; reload: () => Promise<void> }) {
+  const [state, setState] = useState<'' | 'busy' | 'failed' | 'same'>('')
   const again = async () => {
     setState('busy')
     try {
       await api.runReport(row.symbol, true, true)
       await reload()
+      setState('same') // still here: there were no newer prices
     } catch {
       setState('failed')
     }
@@ -132,8 +137,8 @@ function Expired({ row, now, reload }: { row: TodayRow; now: Date; reload: () =>
   if (state === 'busy') return <>Working on a new forecast…</>
   return (
     <span className="expired">
-      {state === 'failed' ? 'That didn’t work. ' : `This forecast has run out. It’s from ${pastDay(row.asOf, now).replace('on ', '')}. `}
-      <button className="txt" onClick={again}>{state === 'failed' ? 'Try again' : 'Analyse again'}</button>
+      {state === 'failed' ? 'That didn’t work. ' : state === 'same' ? 'There are no newer prices yet. ' : `This one ran out${target ? ` on ${dayMonth(target)}` : ''}. `}
+      <button className="txt" onClick={again}>{state ? 'Try again' : 'Get a new one'}</button>
     </span>
   )
 }
@@ -211,12 +216,13 @@ const SHOWN = ['EARNINGS', 'DATA'] // the rest of the briefing is already in the
 
 function After({ data, now }: { data: TodayData; now: Date }) {
   const lines = data.lines.filter((l) => SHOWN.includes(l.tag))
-  if (!data.marked.length && !data.tokens.length && !lines.length) return null
+  if (!data.marked.length && !data.tokens.length && !lines.length && !data.bigMoves.length) return null
   return (
     <div className="today-after">
       {data.marked.length > 0 && <Marked marked={data.marked} now={now} />}
-      {(data.tokens.length > 0 || lines.length > 0) && (
+      {(data.tokens.length > 0 || lines.length > 0 || data.bigMoves.length > 0) && (
         <div>
+          {data.bigMoves.length > 0 && <BigMoves moves={data.bigMoves} />}
           {lines.length > 0 && (
             <section>
               <h2>Worth knowing</h2>
@@ -244,7 +250,7 @@ function Marked({ marked, now }: { marked: TodayMarked[]; now: Date }) {
       <h2>{title}</h2>
       <ul className="plain-list marked">
         {marked.map((m) => {
-          const text = m.said && `${SAID[m.said]}, ${Math.round(m.chance * 100)}%`
+          const text = m.said && `${SAID[m.said]}${m.chance ? `, ${Math.round(m.chance * 100)}%` : ''}`
           return (
             <li key={m.symbol}>
               <Link to={`/asset/${encodeURIComponent(m.symbol)}`}>{m.name}</Link>
@@ -258,6 +264,25 @@ function Marked({ marked, now }: { marked: TodayMarked[]; now: Date }) {
         {markedSummary(marked.length, said.length, right)}{' '}
         <Link to="/track-record">Track record</Link>
       </p>
+    </section>
+  )
+}
+
+/** Every warning on the list, whichever distance ahead it is for. */
+function BigMoves({ moves }: { moves: TodayBigMove[] }) {
+  const date = (d: string) => fmtDate(d, { day: 'numeric', month: 'short' })
+  return (
+    <section>
+      <h2>Big moves likelier than usual</h2>
+      <ul className="plain-list">
+        {moves.map((m) => (
+          <li key={m.symbol}>
+            <span><Link to={`/asset/${encodeURIComponent(m.symbol)}?h=${m.horizon}`}>{m.name}</Link> <span className="soft">over {(m.limit * 100).toFixed(1)}% by {date(m.target)}{m.report && `. Reports on ${date(m.report)}`}{m.unchecked && '. We couldn’t confirm its earnings date'}</span></span>
+            <span><Chance chance={m.chance} usual={m.normal} /></span>
+          </li>
+        ))}
+      </ul>
+      <p className="sm soft">Up or down, we can’t say which. {bigMovesTest(moves)}</p>
     </section>
   )
 }

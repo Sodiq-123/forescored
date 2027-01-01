@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { mainPool } from './money'
 import { inside, share, supply } from './shares'
 
 const h = (address: string, percent: number, more = {}) => ({ address, percent, locked: false, isPool: false, ...more })
@@ -20,5 +21,13 @@ describe('the whole supply', () => {
   it('leaves out a share that can’t be read in its slab', () => {
     expect(inside(2, { across: 40, down: 300 }, 132)).toBe(0)
     expect(inside(2, { across: 600, down: 300 }, 132)).toBe(132)
+  })
+})
+
+describe('the main pool', () => {
+  it('counts the coin itself only up to the money that could pay for it', () => {
+    expect(mainPool({ liquidity: 34_200_000, totalLiquidity: 34.92, exit: 17.46 })).toBeCloseTo(34.92)
+    expect(mainPool({ liquidity: 900_000, totalLiquidity: 2_000_000, exit: 450_000 })).toBe(900_000)
+    expect(mainPool({ liquidity: 34_200_000, totalLiquidity: 16_300 })).toBe(16_300) // checked before we kept what pays sellers
   })
 })

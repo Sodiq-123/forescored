@@ -32,7 +32,7 @@ export function Models() {
     <div className="ideas-models">
       {isAdmin && <p>They train again every day. {!train?.running && <button className="txt" onClick={() => api.trainModels().then(setTrain).catch(failed)}>Train them now</button>}</p>}
       {train?.running && <Running done={train.done} total={train.total}>{`${train.stage}. ${train.done} of ${train.total} assets loaded`}</Running>}
-      {train?.lastError && <p role="alert">The last training failed: {train.lastError}</p>}
+      {train?.lastError && <p role="alert">{train.lastError}</p>}
       {err && <p role="alert">{err}</p>}
       {usage && usage.calls30 > 0 && <p><b>Claude spend.</b> ${usage.todayUsd.toFixed(2)} today, ${usage.last7Usd.toFixed(2)} in 7 days, ${usage.last30Usd.toFixed(2)} in 30. {usage.calls30} analyses, ${usage.avgPerCallUsd.toFixed(3)} each on average, {pct(usage.batchShare30, 0)} at the half-price batch rate.</p>}
       {earn && (
@@ -43,11 +43,11 @@ export function Models() {
         </p>
       )}
       {dir.length > 0 && (
-        <FoldTable plain label="Models that learn from many assets" head={['Up or down, learnt from', 'Ahead', ['Assets', 'r'], ['Right', 'r'], ['Guessing', 'r'], ['Brier skill', 'r'], ['AUC', 'r'], ['p', 'r'], ['Tested', 'wide']]}>
+        <FoldTable plain label="Models that learn from many assets" head={['Up or down, learnt from', 'Ahead', ['Assets', 'r'], ['Right', 'r'], ['Guessing', 'r'], ['Closer than guessing', 'r'], ['Telling a rise from a fall', 'r'], ['Chance it’s luck', 'r'], ['Tested', 'wide']]}>
               {dir.map((d) => (
                 <tr key={d.pool + d.horizon}>
                   <th scope="row">{d.pool}</th><td>{H_NEXT[d.horizon] ?? d.horizon}</td><td className="r">{d.assets}</td><td className="r">{pct(d.accuracy)}</td><td className="r">{pct(d.baseAccuracy)}</td>
-                  <td className="r">{spct(d.brierSkill, 2)}</td><td className="r">{d.auc.toFixed(3)}</td><td className="r">{d.pValue.toFixed(3)}</td><td className="sm soft">{d.testFrom} to {d.testTo}</td>
+                  <td className="r">{spct(d.brierSkill, 2)}</td><td className="r">{pct(d.auc)}</td><td className="r">{pct(d.pValue)}</td><td className="sm soft">{d.testFrom} to {d.testTo}</td>
                 </tr>
               ))}
             </FoldTable>

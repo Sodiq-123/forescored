@@ -116,7 +116,7 @@ export function signalClass(signal: string) {
 }
 
 export const statusLabel: Record<string, string> = {
-  validated: 'Validated edge',
+  validated: 'Passed its test',
   weak: 'Weak evidence',
   no_edge: 'No proven edge',
 }

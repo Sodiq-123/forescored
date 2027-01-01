@@ -8,6 +8,12 @@ const CHAIN: Record<string, string> = { solana: 'Solana', ethereum: 'Ethereum', 
 export function Identity({ rep }: { rep: TokenReport }) {
   const sym = rep.symbol.trim().toUpperCase(), l = rep.listing, o = rep.lookalike
   const rank = (r?: number) => (r ? ` (#${r} by market cap)` : '')
+  if (rep.identity === 'listed' && l)
+    return (
+      <div className="sky"><p className="coin-identity">
+        <b>CoinGecko lists this address as <a href={l.url} target="_blank" rel="noreferrer">{l.name}</a>.</b> We couldn’t check whether a bigger coin is also called {sym}.
+      </p></div>
+    )
   if (l && !o)
     return (
       <div className="sky"><p className="coin-identity">
@@ -29,7 +35,13 @@ export function Identity({ rep }: { rep: TokenReport }) {
         <Link to={`/token/${o.address}`}>Open the original</Link>
       </Warning>
     )
-  if (rep.flags.some((f) => f.area === 'Identity'))
+  if (rep.identity === 'unknown')
+    return (
+      <Warning title={`We couldn’t check whether this is the real ${sym}.`}>
+        CoinGecko’s listings didn’t answer. Try again in a minute, or copy the address from the project’s own website or account and check that it matches: <span className="coin-address">{rep.address}</span>
+      </Warning>
+    )
+  if (rep.identity === 'unlisted' || rep.flags.some((f) => f.area === 'Identity'))
     return (
       <Warning title={`We can’t confirm this is the original ${sym}.`}>
         It isn’t listed on CoinGecko, so nothing independent ties this address to the name. Copy the address from the project’s own website or account and check that it matches: <span className="coin-address">{rep.address}</span>

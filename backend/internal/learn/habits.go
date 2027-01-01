@@ -163,7 +163,7 @@ func testedPattern(ts []Trade) Pattern {
 			untested = append(untested, t.PnLPct)
 		}
 	}
-	p := Pattern{Key: "tested", Title: "Tested signals against untested ones",
+	p := Pattern{Key: "tested", Title: "With a forecast that passed its test, and without",
 		Need:     fmt.Sprintf("needs %d trades on each side · you have %d and %d", EachSide, len(tested), len(untested)),
 		Progress: math.Min(1, float64(min(len(tested), len(untested)))/EachSide)}
 	if len(tested) < EachSide || len(untested) < EachSide {
@@ -175,7 +175,7 @@ func testedPattern(ts []Trade) Pattern {
 		p.Found = true
 		// The averages, because they are what was tested: totals depend on
 		// trade sizes and can point the other way.
-		p.Text = fmt.Sprintf("Your %d trades on signals without a tested edge %s on average. Your %d on tested signals %s.",
+		p.Text = fmt.Sprintf("Your %d trades without a forecast that passed its test %s on average. Your %d with one %s.",
 			len(untested), madeLost(mean(untested)), len(tested), madeLost(mean(tested)))
 		p.Detail = " A gap that size would come from luck less than 1 time in 20."
 		p.Count = fmt.Sprintf("%d trades", len(tested)+len(untested))

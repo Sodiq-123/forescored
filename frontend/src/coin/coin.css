@@ -22,6 +22,14 @@
 .coin-warning p { margin-top: 14px; font-size: 18px; line-height: 27px; max-width: 48em; }
 .coin-warning a { text-decoration-color: currentColor; }
 
+/* What the verdict had to do without: read before the drawing, not after it. */
+.coin-gaps { margin: 0 0 40px; }
+.coin-gaps h2 { font-size: clamp(28px, 3.2vw, 44px); line-height: 1; letter-spacing: -.04em; font-weight: 600; }
+.coin-gaps ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 48px; margin-top: 18px; }
+.coin-gaps li { border-top: 1px solid var(--hair); padding: 12px 0 20px; }
+.coin-gaps h3 { font-size: 18px; line-height: 24px; letter-spacing: -.01em; font-weight: 500; }
+.coin-gaps p { margin-top: 4px; font-size: 16px; line-height: 23px; color: var(--soft); text-wrap: pretty; }
+
 .coin-supply { margin: 0; padding-bottom: 20px; }
 .coin-supply figcaption { padding-top: 12px; }
 .coin-band { display: flex; overflow: clip; }
@@ -49,7 +57,7 @@
 .coin-flags li > span small { display: block; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--soft); }
 .coin-flags h3 { font-size: 24px; line-height: 30px; letter-spacing: -.02em; font-weight: 500; }
 .coin-flags .red h3 { font-size: clamp(30px, 4.4vw, 60px); line-height: 1; letter-spacing: -.045em; font-weight: 600; }
-.coin-flags p { margin-top: 8px; max-width: 44em; }
+.coin-flags p { margin-top: 8px; max-width: 44em; overflow-wrap: anywhere; }
 .coin-flags.passed h3 { font-size: 18px; line-height: 26px; letter-spacing: 0; padding-top: 6px; }
 .coin-flags.passed p { margin-top: 2px; color: var(--soft); }
 .coin-say { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 64px; }
@@ -95,5 +103,8 @@
   .coin-facts, .coin-facts.four { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
   .coin-facts dd { font-size: 26px; line-height: 32px; }
   .coin-facts > div { padding: 10px 0 18px; }
+  .coin-gaps { margin-bottom: 28px; }
+  .coin-gaps li { padding: 10px 0 14px; }
+  .coin-facts.coin-sells { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 360px) { .coin-facts dd { font-size: 22px; } }

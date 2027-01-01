@@ -15,11 +15,12 @@
 .today-after section + section { margin-top: 48px; }
 .today-after li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; border-top: 1px solid var(--hair); padding: 8px 0; }
 .today-after .marked li { grid-template-columns: minmax(0, 1fr) auto minmax(72px, auto); }
-.today-after li > :last-child { text-align: right; }
+.today-after li > :last-child:not(:first-child) { text-align: right; }
 .today-after li > a:first-child, .today-after li b { font-weight: 400; }
 .today-after li a { text-decoration-color: transparent; }
 .today-after li a:hover, .today-after li > a:last-child { text-decoration-color: currentColor; }
 .today-after p { margin-top: 12px; }
+.today-after .usually { color: var(--soft); }
 
 .add-first { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 64px; padding: 32px 0 40px; align-items: start; }
 .add-first p { margin-top: 8px; }

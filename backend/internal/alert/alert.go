@@ -127,12 +127,18 @@ func (n *Notifier) SignalChanges(ctx context.Context, prev, cur *engine.Report) 
 	n.once(ctx, "signal|"+cur.Symbol+"|"+cur.AsOf+"|"+strings.Join(lines, ""), 7*24*time.Hour, text)
 }
 
-// Drift alerts once a month per newly drifting symbol and horizon.
+var aheadWords = map[string]string{"1d": "a day", "1w": "a week", "1m": "a month", "1y": "a year"}
+
+// Drift alerts once a month per newly drifting symbol, or class of assets, and horizon.
 func (n *Notifier) Drift(ctx context.Context, rows []tracker.DriftRow) {
 	for _, d := range rows {
-		n.once(ctx, "drift|"+d.Symbol+"|"+d.Horizon, 30*24*time.Hour, fmt.Sprintf(
-			"⚠️ <b>%s %s</b>: the last %d live forecasts scored worse than the base rate (Brier %.3f vs %.3f). Its signals are shown as “No proven edge” until the live record recovers.",
-			html.EscapeString(d.Symbol), d.Horizon, d.N, d.Brier, d.BaseBrier))
+		who := d.Symbol
+		if d.Group != "" {
+			who = "All " + d.Group
+		}
+		n.once(ctx, "drift|"+who+"|"+d.Horizon, 30*24*time.Hour, fmt.Sprintf(
+			"⚠️ Live forecasts for <b>%s, %s ahead</b>, have done worse than guessing (last %d results). They no longer count as tested until that changes.",
+			html.EscapeString(who), aheadWords[d.Horizon], d.N))
 	}
 }
 
@@ -175,8 +181,9 @@ func (n *Notifier) TokenChanges(ctx context.Context, prev, cur *token.Report) {
 			lines = append(lines, "• 🔴 "+html.EscapeString(f.Title))
 		}
 	}
-	if cur.RiskScore >= prev.RiskScore+15 {
-		lines = append(lines, fmt.Sprintf("• Warning score %d → %d (%s)", prev.RiskScore, cur.RiskScore, html.EscapeString(cur.Verdict)))
+	// Warning signs only: a service that didn't answer isn't news about the coin.
+	if was, now := prev.FlagScore(), cur.FlagScore(); now >= was+15 {
+		lines = append(lines, fmt.Sprintf("• Warning signs %d → %d (%s)", was, now, html.EscapeString(cur.Verdict)))
 	}
 	if len(lines) == 0 {
 		return

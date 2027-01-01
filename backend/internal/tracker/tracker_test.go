@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/engine"
 	"github.com/sodiq/financial-market/backend/internal/market"
+	"github.com/sodiq/financial-market/backend/internal/pooled"
 	"github.com/sodiq/financial-market/backend/internal/store"
 )
 
@@ -28,7 +31,7 @@ func TestResolveAndSummarise(t *testing.T) {
 	ser := &market.Series{Meta: market.Meta{Symbol: "X"}, FetchedAt: time.Now(), Bars: []market.Bar{
 		{Date: "2024-01-01", Close: 90}, {Date: "2024-01-02", Close: 100}, {Date: "2024-01-03", Close: 105}, {Date: "2024-01-04", Close: 110},
 	}}
-	rep := &engine.Report{Symbol: "X", Class: "equity", AsOf: "2024-01-02", Price: 100, GeneratedAt: time.Now(),
+	rep := &engine.Report{OnClose: true, Symbol: "X", Class: "equity", AsOf: "2024-01-02", Price: 100, GeneratedAt: time.Now(),
 		Horizons: []engine.HorizonForecast{{Key: "2d", Bars: 2, TargetDate: "2024-01-04", Available: true, PUp: 0.6, PModel: 0.58, Signal: "BUY", Status: "validated"}}}
 	if err := st.SaveReport(ctx, rep); err != nil {
 		t.Fatal(err)
@@ -54,7 +57,7 @@ func TestResolveAndSummarise(t *testing.T) {
 func openTracker(t *testing.T, ser *market.Series) *Tracker {
 	t.Helper()
 	st := store.OpenTest(t)
-	rep := &engine.Report{Symbol: "X", Class: "crypto", AsOf: "2024-01-02", Price: 100, GeneratedAt: time.Now(),
+	rep := &engine.Report{OnClose: true, Symbol: "X", Class: "crypto", AsOf: "2024-01-02", Price: 100, GeneratedAt: time.Now(),
 		Horizons: []engine.HorizonForecast{{Key: "1d", Bars: 1, TargetDate: "2024-01-03", Available: true, PUp: 0.6, PModel: 0.4, NewsShift: 0.2, Signal: "BUY", Status: "validated"}}}
 	if err := st.SaveReport(context.Background(), rep); err != nil {
 		t.Fatal(err)
@@ -100,7 +103,7 @@ func TestResolveWaitsForTheClose(t *testing.T) {
 func TestSummaryCountsEveryOpenForecast(t *testing.T) {
 	ctx := context.Background()
 	st := store.OpenTest(t)
-	rep := &engine.Report{Symbol: "X", Class: "equity", AsOf: "2024-01-02", Price: 100, GeneratedAt: time.Now()}
+	rep := &engine.Report{OnClose: true, Symbol: "X", Class: "equity", AsOf: "2024-01-02", Price: 100, GeneratedAt: time.Now()}
 	for i := range pendingShown + 5 {
 		rep.Horizons = append(rep.Horizons, engine.HorizonForecast{Key: fmt.Sprint(i), Bars: 1, TargetDate: "2099-01-01", Available: true, PUp: 0.5, PModel: 0.5, Signal: "HOLD", Status: "weak"})
 	}
@@ -132,21 +135,21 @@ func TestCurrentMethodIsScoredApart(t *testing.T) {
 	st := store.OpenTest(t)
 	tested, untested := true, false
 	size := func(p float64, ok bool) *engine.SizeView {
-		return &engine.SizeView{Usual: 0.02, PBigger: p, Base: 0.48, Tested: ok}
+		return &engine.SizeView{Usual: 0.02, Limit: 0.04, PBig: p, Tested: ok, Record: &pooled.WarnRecord{Normal: 0.2}}
 	}
 	save := func(day string, method int, hs ...engine.HorizonForecast) {
 		t.Helper()
 		for i := range hs {
 			hs[i].Bars, hs[i].TargetDate, hs[i].Available = 1, "2024-02-01", true
 		}
-		if err := st.SavePredictions(ctx, &engine.Report{Symbol: "SPY", AsOf: day, GeneratedAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Method: method, Horizons: hs}); err != nil {
+		if err := st.SavePredictions(ctx, &engine.Report{OnClose: true, Symbol: "SPY", AsOf: day, GeneratedAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Method: method, Horizons: hs}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	save("2024-01-01", 0, engine.HorizonForecast{Key: "1d", PUp: 0.6, BaseRate: 0.5, Signal: "LEAN UP", Status: "weak"})
 	save("2024-01-02", engine.Method,
 		engine.HorizonForecast{Key: "1d", PUp: 0.6, BaseRate: 0.5, Signal: "BUY", Status: "validated", Size: size(0.65, tested)},
-		engine.HorizonForecast{Key: "1w", PUp: 0.6, BaseRate: 0.5, Signal: "HOLD", Status: "weak", Size: size(0.3, tested)},
+		engine.HorizonForecast{Key: "1w", PUp: 0.6, BaseRate: 0.5, Signal: "HOLD", Status: "weak", Size: size(0.25, tested)},
 		engine.HorizonForecast{Key: "1m", PUp: 0.4, BaseRate: 0.5, Signal: "NO EDGE", Status: "no_edge", Size: size(0.9, untested)})
 	due, err := st.DuePredictions(ctx, "2024-03-01")
 	if err != nil || len(due) != 4 {
@@ -165,8 +168,29 @@ func TestCurrentMethodIsScoredApart(t *testing.T) {
 	if rec.Total != 1 || rec.Overall.N != 1 || c.Total != 3 || c.Calls.N != 1 || c.NoCall.N != 2 || c.Calls.HitRate != 0 || c.NoCall.BaseBrier != 0.25 {
 		t.Errorf("methods or calls mixed up: first %+v, current %+v", rec.Overall, c)
 	}
-	// The 1-day "bigger" was right though the price fell; the 1-week "smaller" was wrong; the untested one doesn't count.
-	if s := c.Size; s.N != 2 || s.HitRate != 0.5 || s.Bigger != 1 || s.SureN != 2 || s.Guess != 0 || c.SizeByHorizon["1d"].HitRate != 1 || c.SizeByHorizon["1m"].N != 0 {
-		t.Errorf("size: %+v by horizon %+v", s, c.SizeByHorizon)
+	// The 1-day warning was right though the price fell; the 1-week forecast gave
+	// no warning; the untested one doesn't count.
+	hs := rec.Methods[0].Horizons
+	if len(hs) != 3 || hs[0].Warned == nil || hs[0].Warned.Ours != 1 || hs[0].Warned.Guess != 0.2 || hs[0].SizeHit != nil || hs[1].Size == nil || hs[1].Warned != nil || hs[2].Size != nil {
+		t.Errorf("size: %+v", hs)
+	}
+}
+
+// With a day missing from a coin's prices, the next one isn't the result.
+func TestCoinResultNeedsItsOwnDay(t *testing.T) {
+	bar := func(d string, c float64) market.Bar { return market.Bar{Date: d, Close: c} }
+	ser := &market.Series{FetchedAt: time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC), Bars: []market.Bar{bar("2026-12-01", 100), bar("2026-12-03", 90), bar("2026-12-04", 80)}}
+	p := store.Prediction{Class: "crypto", AsOf: "2026-12-01", Bars: 1}
+	if day, _, ok := outcome(ser, p); ok {
+		t.Errorf("marked on %s", day)
+	}
+	p.Class = "equity" // a share may have had a holiday
+	if day, _, ok := outcome(ser, p); !ok || day != "2026-12-03" {
+		t.Errorf("a share: %s %v", day, ok)
+	}
+	ser.Bars = slices.Insert(ser.Bars, 1, bar("2026-12-02", 110))
+	p.Class = "crypto"
+	if day, r, ok := outcome(ser, p); !ok || day != "2026-12-02" || math.Abs(r-0.1) > 1e-9 {
+		t.Errorf("once the day is there: %s %v %v", day, r, ok)
 	}
 }
