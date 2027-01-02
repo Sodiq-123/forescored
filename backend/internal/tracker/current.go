@@ -70,8 +70,17 @@ type sizeCall struct {
 // sizeCallOf returns the size forecast of a scored prediction; ok is false
 // without a tested one.
 func sizeCallOf(p store.Prediction) (c sizeCall, ok bool) {
+	if c, ok = sizeForecast(p); !ok || p.RealizedReturn == nil {
+		return c, false
+	}
+	c.passed = math.Abs(math.Log1p(*p.RealizedReturn)) > c.limit
+	return c, true
+}
+
+// sizeForecast is the same before the outcome is known.
+func sizeForecast(p store.Prediction) (c sizeCall, ok bool) {
 	z := p.Size()
-	if z == nil || !z.Tested || p.RealizedReturn == nil {
+	if z == nil || !z.Tested {
 		return c, false
 	}
 	c = sizeCall{chance: z.PBigger, base: z.Base, limit: z.Usual, warned: z.Bigger}
@@ -81,6 +90,5 @@ func sizeCallOf(p store.Prediction) (c sizeCall, ok bool) {
 		}
 		c.chance, c.base, c.limit = z.PBig, *p.BigBase, z.Limit
 	}
-	c.passed = math.Abs(math.Log1p(*p.RealizedReturn)) > c.limit
 	return c, true
 }

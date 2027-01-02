@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -68,6 +69,8 @@ type Service struct {
 	http getter
 	log  *slog.Logger
 	from string // backfill start date
+
+	PlannedKey string // Alpha Vantage's free key; "" means no planned dates
 
 	mu   sync.Mutex
 	prog Progress
@@ -229,10 +232,11 @@ func weekdays(from, to time.Time) []string {
 func (s *Service) RefreshUpcoming(ctx context.Context, ahead int) error {
 	ctx, cancel := context.WithTimeout(ctx, upcomingLimit)
 	defer cancel()
+	planned := s.refreshPlanned(ctx) // first: it is one request, and Nasdaq may use up the time
 	now := time.Now().UTC()
 	days := weekdays(now.AddDate(0, 0, -7), now.AddDate(0, 0, ahead))
 	slices.Reverse(days)
-	return s.fetchDays(ctx, days, 3, func() {})
+	return errors.Join(planned, s.fetchDays(ctx, days, 3, func() {}))
 }
 
 // upcomingLimit is a var so a test can shorten it.

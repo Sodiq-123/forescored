@@ -461,6 +461,12 @@ the current ones, and explains why the stock average here (+21.9%) was wrong.
     Warnings aren't withheld: with only last year's dates they did a little worse in testing, but still beat the
     yardsticks (§8.28).
   - Stocks listed outside the US have no dates at all, and now say so. Their ranges were tested without dates too.
+  - **Alpha Vantage's free list** (1 Jan 2027), if `ALPHAVANTAGE_API_KEY` is set: one download a day gives about 2,700
+    companies' next expected report. It beats last year's date and an old Nasdaq listing, and loses to a fresh one. It
+    doesn't say which dates are confirmed and can miss companies, so it is shown as an estimate and never counts as having
+    checked. How often its dates are right hasn't been measured,
+    and much of it looks projected: 88% of its dates equal last year's plus 364 days, which real dates do 40% of the time.
+    The gain is mostly in the next two weeks (67%), and for about 400 companies with no date last year. Its terms allow one person's private use only.
   - Yahoo has the dates, but only behind a session token (401 "Invalid Crumb"). The app has never had one, so it isn't used.
   - Not covered: `earn_soon` still reads old listings, and reports since the last download are missing from the inputs.
 
@@ -1566,6 +1572,18 @@ asks again every hour until midday, and then records the day as missed. Older co
 `go run ./cmd/server -rescore` lists any that would change, and `-apply` corrects them.
 A day left out altogether, as when the computer slept through it, goes in once a later download has it, and a coin's result
 is only marked with the price of the very day its forecast was for.
+
+### 8.30 Forecasts that can't be changed unnoticed, and retries that don't wait for a sleeping Mac (2 Jan 2027)
+
+- **Fingerprints.** `-fingerprints ../record` writes the SHA-256 of every open public forecast, one file per day, to be
+  pushed before the results. `record/verify.py` checks them against the public CSV. One hash per forecast, not one per
+  day, so a single missing result can't hold up the rest. They cover only what was said and can be recomputed from the CSV.
+  `sizeLimit` is rounded to 9 decimals, because `Expm1` differs in its last digits between processors. A published line
+  is never rewritten: if its forecast changed or is gone, the command fails. When GitHub received the push is the proof of
+  time; commit dates can be made up.
+- **Retries.** On 2 Jan the coin forecasts due at 00:15 UTC were still missing at 09:40, with the Mac awake for 20 minutes.
+  Retry times carried Go's monotonic clock, which stops while a Mac sleeps, so a wait of up to an hour only ran down while
+  it was awake. They now go by the wall clock, and no wait after a failure is longer than 15 minutes.
 
 ## 9. Where to change things
 

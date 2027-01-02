@@ -23,6 +23,7 @@ type Config struct {
 	LLMModel       string
 	LLMEffort      string
 	TwelveDataKey  string
+	PlannedKey     string // Alpha Vantage, for the dates of coming earnings reports
 	CoinGeckoKey   string
 	BackgroundJobs bool     // the scheduler, history download and first training; off in tests
 	RunTimes       []string // "HH:MM" local times for the scheduled run
@@ -68,6 +69,7 @@ func Load(getenv func(string) string) (Config, error) {
 		LLMEffort:      e.str("LLM_EFFORT", "high"),
 		TwelveDataKey:  e.str("TWELVEDATA_API_KEY", ""),
 		CoinGeckoKey:   e.str("COINGECKO_API_KEY", ""),
+		PlannedKey:     e.str("ALPHAVANTAGE_API_KEY", ""),
 		TelegramToken:  e.str("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChat:   e.str("TELEGRAM_CHAT_ID", ""),
 		AppURL:         strings.TrimRight(e.str("APP_URL", "http://localhost:8080"), "/"),

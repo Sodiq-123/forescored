@@ -70,7 +70,7 @@ rounds** on real past days, plus a personal model that learns from your own trad
 - **Backend:** Go (`backend/`), standard-library HTTP, PostgreSQL (everything is stored there). No ML dependencies:
   ridge logistic regression, k-NN analogs, gradient-boosted trees and HAR volatility models are written in Go.
 - **Frontend:** React + TypeScript + Vite (`frontend/`).
-- **Data:** Yahoo Finance, Twelve Data, Nasdaq, SEC EDGAR, CoinGecko, DexScreener, GoPlus and GeckoTerminal. Claude
+- **Data:** Yahoo Finance, Twelve Data, Nasdaq, Alpha Vantage, SEC EDGAR, CoinGecko, DexScreener, GoPlus and GeckoTerminal. Claude
   is optional, for news analysis and research.
 - **Why things are built this way, plus the roadmap:** [DECISIONS.md](DECISIONS.md). Read it before trading.
 - **How to use it:** [TUTORIAL.md](TUTORIAL.md). New to investing? Start with the step-by-step guide
@@ -92,6 +92,12 @@ Single-binary mode (the Go server also serves the built UI):
 ```bash
 make run                      # open http://localhost:8080
 ```
+
+To miss none of the daily forecasts, have the app running and the computer awake for about 15 minutes each day between
+05:15 and 12:00 UTC (weekends too, for coins). On mains power with the lid open, `make run` keeps a Mac awake.
+
+To be able to prove later that no forecast was changed, run `make fingerprints` once a day after that, then commit and push
+`record/` before 21:00 UTC. See [record/README.md](record/README.md).
 
 On first start the server downloads the earnings history (about an hour, in the background, resumable) and trains the
 cross-asset models (a few minutes). You can do both ahead of time:

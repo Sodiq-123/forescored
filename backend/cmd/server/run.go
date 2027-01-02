@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/sodiq/financial-market/backend/internal/config"
 	"github.com/sodiq/financial-market/backend/internal/earnings"
@@ -38,6 +39,7 @@ type options struct {
 	resetFor      string
 	rescore       bool
 	refetch       bool
+	fingerprints  string
 	apply         bool
 }
 
@@ -55,6 +57,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.resetFor, "reset-link", "", "print a one-hour password reset link for this account's email, and exit (for a locked-out admin)")
 	fs.BoolVar(&o.rescore, "rescore", false, "work out the outcome of every scored forecast again from stored prices, print what would change, and exit; nothing is written without -apply")
 	fs.BoolVar(&o.refetch, "refetch", false, "list cached price histories that may join two providers at different levels or lost most of their bars, and exit; nothing is downloaded or changed without -apply")
+	fs.StringVar(&o.fingerprints, "fingerprints", "", "write the fingerprints of the public forecasts still open to this folder (../record), to publish before their results, and exit")
 	fs.BoolVar(&o.apply, "apply", false, "with -rescore: save the corrected outcomes; with -refetch: download the listed histories again and replace the sound ones")
 	if err := fs.Parse(args[1:]); err != nil {
 		return o, err
@@ -98,6 +101,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return printResetLink(ctx, stdout, cfg, st, opts.resetFor)
 	case opts.rescore:
 		return rescore(ctx, stdout, st, opts.apply)
+	case opts.fingerprints != "":
+		return writeFingerprints(ctx, stdout, &tracker.Tracker{Store: st, Log: log}, opts.fingerprints, time.Now())
 	case opts.importDir != "":
 		return importSQLite(ctx, st, opts.importDir, log, stdout)
 	}
@@ -118,6 +123,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		if eng.Earnings, err = earnings.New(st.DB(), cfg.EarningsFrom, log); err != nil {
 			return fmt.Errorf("earnings history: %w", err)
 		}
+		eng.Earnings.PlannedKey = cfg.PlannedKey
 	}
 	trainer := pooled.NewTrainer(eng.MatrixSource, st, engine.Universes, log)
 	trainer.Warn = eng

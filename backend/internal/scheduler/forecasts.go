@@ -25,10 +25,10 @@ const (
 	settle       = 15 * time.Minute // after a day ends, before its close is asked for
 	recheck      = time.Hour        // when a weekday brought no new close: a holiday, or a slow provider
 	firstRetry   = 5 * time.Minute  // after a failure; doubled each time, up to lastRetry
-	lastRetry    = time.Hour
-	modelsWait   = 2 * time.Hour // how long a new install's forecasts wait for its first training
-	minHistory   = 300           // days of prices the engine needs before it forecasts
-	forecastJobs = 2             // assets worked on at once: each already fits its horizons side by side
+	lastRetry    = 15 * time.Minute // a laptop may be awake for no longer than this
+	modelsWait   = 2 * time.Hour    // how long a new install's forecasts wait for its first training
+	minHistory   = 300              // days of prices the engine needs before it forecasts
+	forecastJobs = 2                // assets worked on at once: each already fits its horizons side by side
 )
 
 // owed is what the forecaster remembers about one asset between passes. It is
@@ -67,7 +67,7 @@ func (s *Scheduler) now() time.Time {
 	if s.clock != nil {
 		return s.clock()
 	}
-	return time.Now()
+	return time.Now().Round(0) // the wall clock alone: Go's other clock stops while a Mac sleeps, and waits would too
 }
 
 func (s *Scheduler) untrained() bool {

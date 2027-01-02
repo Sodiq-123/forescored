@@ -2,7 +2,6 @@ package tracker
 
 import (
 	"context"
-	"math"
 	"sort"
 	"sync"
 	"time"
@@ -107,16 +106,13 @@ func publicRecord(rec *Record, res []store.Prediction) *PublicRecord {
 		if p.RealizedReturn == nil || p.ExitDate == nil {
 			continue
 		}
-		f := PublicForecast{Symbol: p.Symbol, Horizon: p.Horizon, MadeOn: p.CreatedAt[:len(time.DateOnly)], ScoredOn: *p.ExitDate,
-			Signal: p.Signal, Status: p.Status, PUp: p.PUp, Return: *p.RealizedReturn, Right: right(p.Signal, p.PUp, *p.RealizedReturn),
-			Method: p.Method, Called: engine.Called(p.Signal),
-			Class: p.Class, AsOf: p.AsOf, UsualRate: p.BaseRate, Low: p.P10, High: p.P90, OnClose: p.OnClose}
+		f := forecastOf(p)
+		f.ScoredOn, f.Return, f.Right, f.Called = *p.ExitDate, *p.RealizedReturn, right(p.Signal, p.PUp, *p.RealizedReturn), engine.Called(p.Signal)
 		if in, ok := insideRange(p); ok {
 			f.Inside = &in
 		}
 		if c, ok := sizeCallOf(p); ok {
-			limit := math.Expm1(c.limit)
-			f.SizeChance, f.SizeLimit, f.SizePassed, f.SizeWarned, f.SizeBase = &c.chance, &limit, &c.passed, &c.warned, &c.base
+			f.SizePassed = &c.passed
 		}
 		out.Scored = append(out.Scored, f)
 		if p.Method > 1 {

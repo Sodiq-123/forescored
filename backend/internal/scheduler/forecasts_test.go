@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,6 +149,15 @@ func TestFailedForecastIsTriedAgain(t *testing.T) {
 	s.forecastDue(ctx, due) // the other assets have no prices and don't hold it up
 	if got := daysOf(t, s); len(got) != 1 || due["BTC-USD"].fails != 0 {
 		t.Errorf("days %v", got)
+	}
+}
+
+// Go's other clock stops while a Mac sleeps: a wait measured with it would be
+// as long as the Mac is awake, and a laptop opened for a few minutes a day would
+// never get to the end of it.
+func TestWaitsGoByTheWallClock(t *testing.T) {
+	if now := (&Scheduler{}).now(); strings.Contains(now.String(), " m=") {
+		t.Errorf("%s would stand still during sleep", now)
 	}
 }
 

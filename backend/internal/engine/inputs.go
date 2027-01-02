@@ -22,8 +22,9 @@ type prepared struct {
 	benchmark string
 	mat       *features.Matrix
 	events    []earnings.Event
-	covered   bool   // symbol is within the earnings calendar's coverage
-	checkedTo string // the last day up to which its reports are known; "" when nothing ahead is
+	covered   bool              // symbol is within the earnings calendar's coverage
+	checkedTo string            // the last day up to which its reports are known; "" when nothing ahead is
+	planned   *earnings.Planned // its next report as listed by Alpha Vantage; nil in replays
 	warnings  []string
 	final     bool // the last bar's close can't change any more
 }
@@ -142,6 +143,9 @@ func (e *Engine) prepare(ctx context.Context, symbol string, force bool, asOf st
 		p.events, p.covered = evs, covered
 		if covered {
 			p.checkedTo = e.Earnings.CheckedTo(ctx, ser.Bars[len(ser.Bars)-1].Date, calendarDays)
+			if asOf == "" {
+				p.planned = e.Earnings.Planned(ctx, symbol)
+			}
 		}
 		if from := e.Earnings.CoveredFrom(); covered && from != "" {
 			ei := &features.EarningsInput{CoveredFrom: from}

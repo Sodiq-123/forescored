@@ -43,10 +43,12 @@ type EarningsNext struct {
 	BarsAway    int      `json:"barsAway"`
 	EPSForecast *float64 `json:"epsForecast,omitempty"`
 
-	// Estimated: nobody has confirmed the date lately. It is the one Nasdaq
-	// listed on the day ListedOn, or without that, the date of last year's report.
+	// Estimated: nobody has confirmed the date lately. It is the one Nasdaq, or
+	// Alpha Vantage if Planned, listed on the day ListedOn, or without that, the
+	// date of last year's report.
 	Estimated bool   `json:"estimated,omitempty"`
 	ListedOn  string `json:"listedOn,omitempty"`
+	Planned   bool   `json:"planned,omitempty"`
 }
 
 type EarningsPast struct {
@@ -180,6 +182,15 @@ func buildEarnings(p *prepared, coveredFrom string) EarningsInfo {
 	if len(info.History) > 12 {
 		info.History = info.History[:12]
 	}
+	// A date listed this week beats one Nasdaq listed longer ago.
+	if pl, last := p.planned, dates[n-1]; pl != nil && (info.Next == nil || info.Next.Estimated) && pl.Date > info.CheckedTo &&
+		(pl.Date > last || pl.Date == last && pl.Time == "after") {
+		k := market.US.Between(last, pl.Date)
+		if at := features.SettleTimes(dates, c, append(timed, features.EarningsEvent{Date: pl.Date, Time: pl.Time})); at[len(timed)].Time != "pre" {
+			k++
+		}
+		info.Next = &EarningsNext{Date: pl.Date, Time: pl.Time, BarsAway: k, Estimated: true, ListedOn: pl.Listed, Planned: true}
+	}
 	if info.Next == nil {
 		if d := expectedReport(p.events, dates[n-1]); d > info.CheckedTo {
 			k := market.US.Between(dates[n-1], d)
@@ -227,6 +238,8 @@ func estimate(n *EarningsNext) string {
 	switch {
 	case n == nil || !n.Estimated:
 		return ""
+	case n.Planned:
+		return fmt.Sprintf(" Alpha Vantage expects the next around %s. That may not be confirmed by the company.", longDay(n.Date))
 	case n.ListedOn != "":
 		return fmt.Sprintf(" When we last could, on %s, the next was listed for %s. It may have moved.", longDay(n.ListedOn), longDay(n.Date))
 	}

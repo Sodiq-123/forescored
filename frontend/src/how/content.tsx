@@ -123,7 +123,7 @@ export const SECTIONS: { title: string; sum: string; body: ReactNode }[] = [
         <li>US company reports since 2010, from Nasdaq’s public calendar: the date, the profit per share and what analysts expected.</li>
         <li>When a report falls inside a forecast of up to a month, we widen the range by how much that company’s past reports have moved it.</li>
         <li>The calendar often leaves out the time of day. We then go by whether the company’s past reports moved its price the same day or the day after.</li>
-        <li>When we can’t check the calendar, we say so. We then go by the date of last year’s report, which since 2024 was within a week of the real one about 9 times in 10.</li>
+        <li>When we can’t check the calendar, we say so. We then go by the date Alpha Vantage expects, if that is set up, or else by the date of last year’s report, which since 2024 was within a week of the real one about 9 times in 10.</li>
         <li>We checked it on the reports of 53 companies since 2022, using only what was known before each one. Ranges meant to hold 8 moves in 10 held about 76 in 100 a day ahead, 77 a week ahead and 76 a month ahead, and about 75 on more than 550 other large US shares. Without the widening they held 32, 53 and 69. So with a report due we say about 3 times in 4, or whatever that company’s own reports showed if it’s worse. None of this says which way the price goes.</li>
       </ul>
     ),

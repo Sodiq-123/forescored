@@ -122,6 +122,40 @@ func TestFresherSourceWins(t *testing.T) {
 	}
 }
 
+// A date Alpha Vantage lists beats older sources, but never counts as checked.
+func TestPlannedDateIsABetterEstimate(t *testing.T) {
+	p, last := company("")
+	p.events = []earnings.Event{dated(addDays(last, 10-364))}
+	p.planned = &earnings.Planned{Date: addDays(last, 14), Time: "unknown", Listed: last}
+	info := buildEarnings(p, "2010-01-01")
+	if n := info.Next; n == nil || !n.Planned || !n.Estimated || n.Date != addDays(last, 14) || n.ListedOn != last {
+		t.Errorf("it beats last year's date: %+v", n)
+	}
+	hf := HorizonForecast{Key: "1m", Bars: 21, TargetDate: addDays(last, 30)}
+	applyEarnings(&hf, info, 1)
+	if !hf.EarningsUnchecked || !hf.EarningsInside || !strings.Contains(hf.EarningsNote, "Alpha Vantage expects") {
+		t.Errorf("a report is expected inside, unconfirmed: %+v", hf)
+	}
+	stale := dated(addDays(last, 7))
+	stale.Stale, stale.Listed = true, addDays(last, -30)
+	p.events = append(p.events, stale)
+	if n := buildEarnings(p, "2010-01-01").Next; n == nil || !n.Planned {
+		t.Errorf("it beats an old Nasdaq listing: %+v", n)
+	}
+	p.events[1].Stale = false
+	if n := buildEarnings(p, "2010-01-01").Next; n == nil || n.Planned || n.Estimated {
+		t.Errorf("a fresh Nasdaq listing beats it: %+v", n)
+	}
+	p.events, p.checkedTo = p.events[:1], addDays(last, 45)
+	if n := buildEarnings(p, "2010-01-01").Next; n != nil {
+		t.Errorf("Nasdaq checked that day and lists nothing: %+v", n)
+	}
+	p.checkedTo, p.planned.Date = "", addDays(last, -1)
+	if n := buildEarnings(p, "2010-01-01").Next; n == nil || n.Planned {
+		t.Errorf("a date that has passed is no use: %+v", n)
+	}
+}
+
 func TestSizeLineQuotesItsOwnStrength(t *testing.T) {
 	z := &SizeView{Tested: true, Limit: 0.05, PBig: 0.25, Unchecked: true, Record: &pooled.WarnRecord{Follows: 0.41, Normal: 0.2}}
 	hf := &HorizonForecast{Size: z}

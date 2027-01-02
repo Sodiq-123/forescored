@@ -13,6 +13,11 @@ backup.
 
 - **A server with 4 GB of memory** (model training needs it), Ubuntu 24.04, and about 20 GB of disk. For example
   Hetzner CX22 (about €5 a month) or a DigitalOcean 4 GB droplet (about $24 a month).
+  **Free:** an Oracle Cloud "Always Free" Arm server (2 CPUs, 12 GB; checked 2 Jan 2027) is big enough, and every image here
+  has an Arm version. Sign-up needs a card that isn't prepaid or virtual, and can be refused. Oracle may take back a server
+  whose CPU, network and memory use all stay under 20% for a week. This setup hasn't been tried there yet.
+  **Not Render's free plan:** it has 512 MB of memory, sleeps after 15 minutes without visitors, deletes its free database
+  after 30 days and blocks the ports that email needs.
 - **A domain name**, with an A record pointing at the server's IP address (and AAAA for IPv6, if it has one).
 - **Somewhere off the server for backups**: an S3-compatible bucket (Backblaze B2, Cloudflare R2) or a Hetzner
   Storage Box, reached with [rclone](https://rclone.org).
@@ -48,6 +53,9 @@ In `app.env` set at least:
 | `SCHEDULED_AI_LIMIT` | how many symbols each scheduled run sends to Claude (default 40) |
 | `RESEARCH_BUDGET_USD`, `MEMBER_*` | the spending caps |
 | `SMTP_*` | for password-reset emails |
+
+**Leave `ALPHAVANTAGE_API_KEY` empty** on a server other people use, invited or not: its free key is licensed for one
+person's private use only.
 
 Leave `DATABASE_URL`, `ADDR` and `TRUSTED_PROXIES` out: `compose.yml` sets them. Both `.env` and `app.env` hold
 secrets and are kept out of git.

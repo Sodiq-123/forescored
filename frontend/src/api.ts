@@ -734,7 +734,7 @@ export interface CrossAsset {
 export interface EarningsInfo {
   covered: boolean
   note: string
-  next?: { date: string; time: string; barsAway: number; epsForecast?: number; estimated?: boolean; listedOn?: string } // estimated: from Nasdaq's list on listedOn, or else from last year's date
+  next?: { date: string; time: string; barsAway: number; epsForecast?: number; estimated?: boolean; listedOn?: string; planned?: boolean } // estimated: from Nasdaq's list (Alpha Vantage's if planned) on listedOn, or else from last year's date
   checkedTo?: string // the last day up to which its reports are known
   history: { date: string; time: string; eps?: number; forecast?: number; surprisePct?: number; reaction: number; drift20?: number }[]
   reactions: number

@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS earnings_days (
   rows       INTEGER NOT NULL
 );
 
+-- Each company's next expected report, from Alpha Vantage's free list (replaced daily).
+CREATE TABLE IF NOT EXISTS earnings_planned (
+  symbol    TEXT PRIMARY KEY,
+  date      DATE NOT NULL,
+  time      TEXT NOT NULL,
+  listed_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS fundamentals (
   symbol     TEXT PRIMARY KEY,
   cik        INTEGER NOT NULL,
